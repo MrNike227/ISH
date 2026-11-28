@@ -373,7 +373,7 @@ class ChatInterfaceMixin:
         return "break"
 
     def _on_global_mousewheel(self, event: tk.Event, linux_direction: int = 0) -> str | None:
-        """Scroll the containing page before an inner text/list widget."""
+        """Route wheel input to the widget under the pointer without moving chat cards."""
         try:
             widget = self.root.winfo_containing(event.x_root, event.y_root)
         except tk.TclError:
@@ -388,27 +388,33 @@ class ChatInterfaceMixin:
             if steps == 0:
                 steps = -1 if delta > 0 else 1
 
-        # A Text widget embedded in the Settings page receives the pointer
-        # first and otherwise captures the wheel, preventing its parent
-        # Canvas from scrolling. Prefer the nearest ancestor Canvas so the
-        # whole settings page moves over fields such as "Мои дополнительные
-        # правила". Standalone Text/Listbox widgets keep their own scrolling.
-        ancestor = widget
-        while ancestor is not None and ancestor is not self.root:
-            try:
-                if isinstance(ancestor, tk.Canvas):
-                    ancestor.yview_scroll(steps, "units")
-                    return "break"
-                ancestor = ancestor.master
-            except (tk.TclError, AttributeError):
-                return None
-
+        # Text and list controls get the wheel before a containing Canvas.
+        # chat_view and input_box live inside RoundedCard canvases: scrolling
+        # those decorative canvases moves the whole card out of view.
         ancestor = widget
         while ancestor is not None and ancestor is not self.root:
             try:
                 if isinstance(ancestor, (tk.Text, tk.Listbox, ttk.Treeview)):
                     ancestor.yview_scroll(steps, "units")
                     return "break"
+                ancestor = ancestor.master
+            except (tk.TclError, AttributeError):
+                return None
+
+        # Scroll real page/list canvases, but skip RoundedCard's decorative
+        # canvas, which is not a scrollable viewport.
+        ancestor = widget
+        while ancestor is not None and ancestor is not self.root:
+            try:
+                if isinstance(ancestor, tk.Canvas):
+                    owner = getattr(ancestor, "master", None)
+                    is_card_canvas = (
+                        getattr(owner, "canvas", None) is ancestor
+                        and hasattr(owner, "content")
+                    )
+                    if not is_card_canvas:
+                        ancestor.yview_scroll(steps, "units")
+                        return "break"
                 ancestor = ancestor.master
             except (tk.TclError, AttributeError):
                 return None

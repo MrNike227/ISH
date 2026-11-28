@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+import unittest.mock
 
 import main
 import app_configuration
@@ -207,6 +208,86 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertGreaterEqual(min(points[1::2]), 0)
         self.assertLessEqual(max(points[0::2]), 120)
         self.assertLessEqual(max(points[1::2]), 80)
+
+    def test_mousewheel_over_chat_text_scrolls_text_not_rounded_card_canvas(self):
+        class FakeRoot:
+            def __init__(self, widget):
+                self.widget = widget
+            def winfo_containing(self, _x, _y):
+                return self.widget
+
+        class FakeCanvas:
+            def __init__(self, master=None):
+                self.master = master
+                self.scrolls = []
+            def yview_scroll(self, steps, units):
+                self.scrolls.append((steps, units))
+
+        class FakeText:
+            def __init__(self, master=None):
+                self.master = master
+                self.scrolls = []
+            def yview_scroll(self, steps, units):
+                self.scrolls.append((steps, units))
+
+        class FakeListbox:
+            pass
+
+        class FakeTreeview:
+            pass
+
+        card = types.SimpleNamespace(content=object())
+        card_canvas = FakeCanvas(card)
+        card.canvas = card_canvas
+        text = FakeText(card_canvas)
+        app = object.__new__(chat_interface.ChatInterfaceMixin)
+        app.root = FakeRoot(text)
+        event = types.SimpleNamespace(x_root=10, y_root=10, delta=-120, num=0)
+        with unittest.mock.patch.object(chat_interface.tk, "Canvas", FakeCanvas), \
+             unittest.mock.patch.object(chat_interface.tk, "Text", FakeText), \
+             unittest.mock.patch.object(chat_interface.tk, "Listbox", FakeListbox), \
+             unittest.mock.patch.object(chat_interface.ttk, "Treeview", FakeTreeview):
+            result = app._on_global_mousewheel(event)
+        self.assertEqual(result, "break")
+        self.assertEqual(text.scrolls, [(1, "units")])
+        self.assertEqual(card_canvas.scrolls, [])
+
+    def test_mousewheel_over_recent_dialogs_scrolls_the_list_canvas(self):
+        class FakeRoot:
+            def __init__(self, widget):
+                self.widget = widget
+            def winfo_containing(self, _x, _y):
+                return self.widget
+
+        class FakeCanvas:
+            def __init__(self, master=None):
+                self.master = master
+                self.scrolls = []
+            def yview_scroll(self, steps, units):
+                self.scrolls.append((steps, units))
+
+        class FakeText:
+            pass
+
+        class FakeListbox:
+            pass
+
+        class FakeTreeview:
+            pass
+
+        sidebar = object()
+        list_canvas = FakeCanvas(sidebar)
+        hovered_card = types.SimpleNamespace(master=list_canvas)
+        app = object.__new__(chat_interface.ChatInterfaceMixin)
+        app.root = FakeRoot(hovered_card)
+        event = types.SimpleNamespace(x_root=10, y_root=10, delta=120, num=0)
+        with unittest.mock.patch.object(chat_interface.tk, "Canvas", FakeCanvas), \
+             unittest.mock.patch.object(chat_interface.tk, "Text", FakeText), \
+             unittest.mock.patch.object(chat_interface.tk, "Listbox", FakeListbox), \
+             unittest.mock.patch.object(chat_interface.ttk, "Treeview", FakeTreeview):
+            result = app._on_global_mousewheel(event)
+        self.assertEqual(result, "break")
+        self.assertEqual(list_canvas.scrolls, [(-1, "units")])
 
     def test_modern_workspace_features_are_part_of_existing_mixins(self):
         self.assertIn("RoundedCard", chat_interface.__dict__)

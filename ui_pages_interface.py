@@ -189,7 +189,9 @@ class UIPageMixin:
 
     def _build_chat_page(self) -> None:
         page = self.pages["chat"]
+        page.rowconfigure(0, weight=0)
         page.rowconfigure(1, weight=1)
+        page.rowconfigure(2, weight=0)
         page.columnconfigure(0, weight=1)
         header = ttk.Frame(page, style="Main.TFrame")
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
