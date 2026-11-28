@@ -341,6 +341,21 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn('"cloud_backup_listbox"', theme)
         self.assertIn('"supabase_backup_listbox"', theme)
 
+
+    def test_full_workspace_redesign_uses_modern_sections_and_settings_navigation(self):
+        components = Path(ui_components.__file__).read_text(encoding="utf-8")
+        pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("class ModernSection(tk.Frame)", components)
+        self.assertIn("from ui_components import ModernSection, RoundedCard", pages)
+        self.assertIn("def _make_section(", pages)
+        self.assertNotIn("ttk.LabelFrame(", pages)
+        self.assertIn("def _jump_settings_to(", pages)
+        self.assertIn("self.settings_nav_buttons", pages)
+        self.assertIn('"Резервные копии"', pages)
+        self.assertIn("section.set_palette(colors)", theme)
+        self.assertIn('"SectionNav.Active.TButton"', theme)
+
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
         voice = Path(voice_interface.__file__).read_text(encoding="utf-8")
@@ -350,6 +365,7 @@ class InterfaceModuleTests(unittest.TestCase):
     def test_modern_workspace_features_are_part_of_existing_mixins(self):
         self.assertIn("RoundedCard", chat_interface.__dict__)
         self.assertIn("RoundedCard", ui_pages_interface.__dict__)
+        self.assertIn("ModernSection", ui_pages_interface.__dict__)
         self.assertIn("_apply_responsive_layout", ui_pages_interface.UIPageMixin.__dict__)
         self.assertIn("_animate_nav_selection", chat_interface.ChatInterfaceMixin.__dict__)
 
