@@ -1237,6 +1237,8 @@ class UIPageMixin:
         self.research_list.grid(row=0, column=0, sticky="nsew")
         research_scroll.grid(row=0, column=1, sticky="ns")
         self.research_list.bind("<<ListboxSelect>>", self._show_selected_research)
+        self._bind_nested_text_scrolling(self.research_list, canvas)
+        self._bind_nested_text_scrolling(research_scroll, canvas, text_widget=self.research_list)
         research_preview_frame = ttk.Frame(library, style="Panel.TFrame")
         research_preview_frame.pack(fill="both", expand=True, pady=(0, 8))
         research_preview_frame.rowconfigure(0, weight=1)

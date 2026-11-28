@@ -333,6 +333,7 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("skill_scroll", pages)
         self.assertIn("improvement_list_scroll", pages)
         self.assertIn("self._bind_nested_text_scrolling(self.instructions_box, canvas)", pages)
+        self.assertIn("self._bind_nested_text_scrolling(self.research_list, canvas)", pages)
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
