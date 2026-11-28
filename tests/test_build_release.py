@@ -172,6 +172,20 @@ class ReleaseBuildTests(unittest.TestCase):
         source = (ROOT / "app_configuration.py").read_text(encoding="utf-8")
         self.assertIn('APP_VERSION = "4.3.3"', source)
 
+    def test_retired_assistant_name_is_migrated_to_ish(self):
+        from main import migrate_assistant_name
+        for legacy_name in ("Ишка", "Моя ИИшка", " моя иишка "):
+            with self.subTest(name=legacy_name):
+                config = {"assistant_name": legacy_name}
+                self.assertTrue(migrate_assistant_name(config))
+                self.assertEqual(config["assistant_name"], "ISH")
+
+    def test_custom_assistant_name_is_preserved(self):
+        from main import migrate_assistant_name
+        config = {"assistant_name": "Астра"}
+        self.assertFalse(migrate_assistant_name(config))
+        self.assertEqual(config["assistant_name"], "Астра")
+
     def test_legacy_update_repository_is_migrated(self):
         from main import migrate_update_repository
         config = {"update_repo": "MrNike227/MoyaIshka_v4.1.1"}

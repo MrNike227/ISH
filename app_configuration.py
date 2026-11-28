@@ -41,6 +41,15 @@ def migrate_update_repository(config: dict[str, Any]) -> bool:
     return changed
 
 
+def migrate_assistant_name(config: dict[str, Any]) -> bool:
+    """Replace only retired built-in assistant names; preserve user-defined names."""
+    current = str(config.get("assistant_name", "ISH")).strip()
+    if current.casefold() in {"ишка", "моя иишка"}:
+        config["assistant_name"] = "ISH"
+        return True
+    return False
+
+
 def user_data_dir() -> Path:
     base = os.environ.get("APPDATA")
     directory = Path(base) / "ISH" if base else Path.home() / ".ish"
