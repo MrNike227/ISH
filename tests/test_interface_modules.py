@@ -334,6 +334,12 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("improvement_list_scroll", pages)
         self.assertIn("self._bind_nested_text_scrolling(self.instructions_box, canvas)", pages)
         self.assertIn("self._bind_nested_text_scrolling(self.research_list, canvas)", pages)
+        backup = Path(backup_interface.__file__).read_text(encoding="utf-8")
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("cloud_list_scroll", backup)
+        self.assertIn("supabase_list_scroll", backup)
+        self.assertIn('"cloud_backup_listbox"', theme)
+        self.assertIn('"supabase_backup_listbox"', theme)
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")

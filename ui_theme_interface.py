@@ -169,7 +169,7 @@ class UIThemeMixin:
                 is_composer = widget is getattr(self, "input_box", None)
                 bg = colors["surface"] if is_chat else (colors["input"] if is_composer else colors["panel2"])
                 widget.configure(bg=bg, fg=colors["text"], insertbackground=colors["text"], selectbackground=colors["select"], selectforeground=colors["text"], highlightbackground=colors["border"], highlightcolor=colors["accent"])
-        for name in ("memory_list", "skill_list", "research_list", "improvement_listbox"):
+        for name in ("memory_list", "skill_list", "research_list", "improvement_listbox", "cloud_backup_listbox", "supabase_backup_listbox"):
             widget = getattr(self, name, None)
             if widget:
                 widget.configure(bg=colors["panel2"], fg=colors["text"], selectbackground=colors["select"], selectforeground=colors["text"], highlightbackground=colors["border"], highlightcolor=colors["accent"], borderwidth=0)
