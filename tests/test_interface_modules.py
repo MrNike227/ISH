@@ -195,5 +195,20 @@ class InterfaceModuleTests(unittest.TestCase):
     def test_custom_checkbox_is_reexported_from_main(self):
         self.assertIs(main.PurpleCheckbox, ui_components.PurpleCheckbox)
 
+    def test_rounded_card_geometry_stays_inside_canvas_bounds(self):
+        points = ui_components.RoundedCard._rounded_points(120, 80, 12)
+        self.assertTrue(points)
+        self.assertEqual(len(points) % 2, 0)
+        self.assertGreaterEqual(min(points[0::2]), 0)
+        self.assertGreaterEqual(min(points[1::2]), 0)
+        self.assertLessEqual(max(points[0::2]), 120)
+        self.assertLessEqual(max(points[1::2]), 80)
+
+    def test_modern_workspace_features_are_part_of_existing_mixins(self):
+        self.assertIn("RoundedCard", chat_interface.__dict__)
+        self.assertIn("RoundedCard", ui_pages_interface.__dict__)
+        self.assertIn("_apply_responsive_layout", ui_pages_interface.UIPageMixin.__dict__)
+        self.assertIn("_animate_nav_selection", chat_interface.ChatInterfaceMixin.__dict__)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
