@@ -2,18 +2,73 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+from ui_components import RoundedCard
+
+
 class ChatInterfaceMixin:
     def show_page(self, key: str) -> None:
         self.pages[key].tkraise()
         self.active_page = key
-        for name, button in self.nav_buttons.items():
-            button.state(["pressed"] if name == key else ["!pressed"])
+        self._animate_nav_selection(key)
         if key == "memory":
             self._refresh_memory_list()
         elif key == "workshop":
             self._refresh_skill_list()
         elif key == "research":
             self._refresh_research_list()
+
+    @staticmethod
+    def _blend_ui_color(start: str, end: str, ratio: float) -> str:
+        """Blend two #RRGGBB colors for a lightweight Tk navigation transition."""
+        ratio = max(0.0, min(1.0, float(ratio)))
+        try:
+            left = tuple(int(start[index:index + 2], 16) for index in (1, 3, 5))
+            right = tuple(int(end[index:index + 2], 16) for index in (1, 3, 5))
+            values = tuple(round(a + (b - a) * ratio) for a, b in zip(left, right))
+            return "#" + "".join(f"{value:02x}" for value in values)
+        except (TypeError, ValueError):
+            return end
+
+    def _animate_nav_selection(self, key: str) -> None:
+        """Animate only the selected navigation item; chat work remains untouched."""
+        pending = getattr(self, "_nav_animation_after_id", None)
+        if pending:
+            try:
+                self.root.after_cancel(pending)
+            except tk.TclError:
+                pass
+        self._nav_animation_after_id = None
+        for name, button in self.nav_buttons.items():
+            button.state(["pressed"] if name == key else ["!pressed"])
+            self.style.configure(
+                f"Nav.{name}.TButton",
+                background=self.colors["sidebar"],
+                foreground=self.colors["muted"],
+            )
+        if key not in self.nav_buttons or not bool(self.config.get("ui_animations", True)):
+            return
+
+        style_name = f"Nav.{key}.TButton"
+        start_bg, end_bg = self.colors["sidebar"], self.colors["select"]
+        start_fg, end_fg = self.colors["muted"], self.colors["text"]
+
+        def animate(step: int = 0) -> None:
+            if not self.root.winfo_exists():
+                return
+            progress = min(1.0, step / 6.0)
+            self.style.configure(
+                style_name,
+                background=self._blend_ui_color(start_bg, end_bg, progress),
+                foreground=self._blend_ui_color(start_fg, end_fg, progress),
+            )
+            if step < 6:
+                self._nav_animation_after_id = self.root.after(
+                    18, lambda: animate(step + 1),
+                )
+            else:
+                self._nav_animation_after_id = None
+
+        self._nav_animation_after_id = self.root.after(0, animate)
 
     # ---------- chat navigation ----------
     def _short_chat_time(self, value: str) -> str:
@@ -40,7 +95,9 @@ class ChatInterfaceMixin:
         is_hovered = bool(parts.get("hovered", False)) and not selected
         background = self.colors["recent_selected"] if selected else (self.colors["recent_hover"] if is_hovered else self.colors["recent_card"])
         border = self.colors["recent_selected_border"] if selected else (self.colors["recent_hover"] if is_hovered else self.colors["recent_border"])
-        parts["card"].configure(bg=background, highlightbackground=border, highlightcolor=border, highlightthickness=2 if selected else 1)
+        parts["card"].set_colors(
+            fill=background, border=border, surface=self.colors["sidebar"],
+        )
         parts["marker"].configure(bg=self.colors["accent"] if selected else background)
         parts["body"].configure(bg=background)
         parts["top"].configure(bg=background)
@@ -93,15 +150,14 @@ class ChatInterfaceMixin:
             selected = identifier == self.current_chat_id
             bg = self.colors["recent_selected"] if selected else self.colors["recent_card"]
             border = self.colors["recent_selected_border"] if selected else self.colors["recent_border"]
-            card = tk.Frame(
-                self.chat_list_inner, bg=bg, bd=0, relief="flat",
-                highlightthickness=2 if selected else 1,
-                highlightbackground=border, highlightcolor=border,
+            card = RoundedCard(
+                self.chat_list_inner, surface=self.colors["sidebar"], fill=bg,
+                border=border, radius=11, inset=11, min_height=84,
             )
-            card.pack(fill="x", padx=4, pady=6)
-            marker = tk.Frame(card, width=4, bg=self.colors["accent"] if selected else bg, bd=0)
+            card.pack(fill="x", padx=4, pady=4)
+            marker = tk.Frame(card.content, width=4, bg=self.colors["accent"] if selected else bg, bd=0)
             marker.pack(side="left", fill="y")
-            body = tk.Frame(card, bg=bg, bd=0)
+            body = tk.Frame(card.content, bg=bg, bd=0)
             body.pack(side="left", fill="both", expand=True, padx=(13, 11), pady=(12, 12))
             top = tk.Frame(body, bg=bg, bd=0)
             top.pack(fill="x")
