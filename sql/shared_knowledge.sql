@@ -1,4 +1,4 @@
--- MoyaIshka 4.3.3: shared public knowledge catalogue.
+-- ISH 4.3.3: shared public knowledge catalogue.
 -- Run in Supabase SQL Editor. Never add private chats, memories, user settings or credentials.
 create extension if not exists pgcrypto;
 

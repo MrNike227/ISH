@@ -106,7 +106,7 @@ class SharedKnowledgeClient:
             "apikey": self.publishable_key,
             "Authorization": "Bearer " + self.access_token,
             "Accept": "application/json",
-            "User-Agent": "MoyaIshka/4.3.3-shared-knowledge",
+            "User-Agent": "ISH/4.3.3-shared-knowledge",
         }
         data = None
         if payload is not None:

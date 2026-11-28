@@ -657,7 +657,7 @@ class BackupInterfaceMixin:
             return
         folder = self._backup_directory()
         selected = filedialog.askopenfilename(
-            title="Выбери резервную копию Моей ИИшки",
+            title="Выбери резервную копию ISH",
             initialdir=str(folder if folder.exists() else folder.parent),
             filetypes=[("Резервные копии ISH", "*.zip")],
         )

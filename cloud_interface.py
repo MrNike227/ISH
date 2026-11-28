@@ -425,7 +425,7 @@ class CloudInterfaceMixin:
         projected = max(0, usage - old_size) + new_size
         if projected > limit_bytes:
             raise CloudSyncError(
-                f"Достигнут мягкий лимит папки ИИшки в Google Drive ({limit_gb} ГБ). "
+                f"Достигнут мягкий лимит каталога ISH в Google Drive ({limit_gb} ГБ). "
                 "Новые данные не загружены и не удалены. Увеличь лимит, освободи место в папке или подключи резервное облако."
             )
         return projected, limit_bytes
@@ -538,7 +538,7 @@ class CloudInterfaceMixin:
             drive_usage_note = ""
             if provider == "google_drive":
                 projected, limit_bytes = self._enforce_google_drive_soft_quota(client, encrypted)
-                drive_usage_note = f" · папка ИИшки: {projected / (1024**2):.1f} МБ из {limit_bytes / (1024**3):.0f} ГБ"
+                drive_usage_note = f" · каталог ISH: {projected / (1024**2):.1f} МБ из {limit_bytes / (1024**3):.0f} ГБ"
             if provider == "google_drive" and expected_updated_at == "__new__":
                 updated = client.create_vault(encrypted)
             else:
