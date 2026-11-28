@@ -397,8 +397,8 @@ class ChatInterfaceMixin:
                 if isinstance(ancestor, (tk.Text, tk.Listbox, ttk.Treeview)):
                     ancestor.yview_scroll(steps, "units")
                     return "break"
-                ancestor = ancestor.master
-            except (tk.TclError, AttributeError):
+                ancestor = getattr(ancestor, "master", None)
+            except tk.TclError:
                 return None
 
         # Scroll real page/list canvases, but skip RoundedCard's decorative
@@ -415,8 +415,8 @@ class ChatInterfaceMixin:
                     if not is_card_canvas:
                         ancestor.yview_scroll(steps, "units")
                         return "break"
-                ancestor = ancestor.master
-            except (tk.TclError, AttributeError):
+                ancestor = getattr(ancestor, "master", None)
+            except tk.TclError:
                 return None
         return None
 
