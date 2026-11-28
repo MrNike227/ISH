@@ -23,6 +23,11 @@ import ui_pages_interface
 import ui_theme_interface
 import update_interface
 import voice_interface
+import app_runtime
+import subprocess
+import sys
+import types
+from pathlib import Path
 
 
 class InterfaceModuleTests(unittest.TestCase):
@@ -68,8 +73,12 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("create_skill", plugin_interface.PluginInterfaceMixin.__dict__)
         self.assertIn("save_settings", settings_interface.SettingsInterfaceMixin.__dict__)
 
-    def test_runtime_globals_are_bound_in_new_modules(self):
-        self.assertIs(app_initialization_interface.APP_VERSION, main.APP_VERSION)
+    def test_runtime_globals_are_selectively_bound_in_new_modules(self):
+        self.assertIs(app_initialization_interface.APP_NAME, main.APP_NAME)
+        self.assertNotIn("APP_VERSION", app_initialization_interface.__dict__)
+        init_report = main._FEATURE_MODULE_BINDING_REPORT["app_initialization_interface"]
+        self.assertIn("APP_NAME", init_report["required"])
+        self.assertNotIn("APP_VERSION", init_report["bound"])
         self.assertIs(ui_pages_interface.tk, main.tk)
         self.assertIs(model_settings_interface.normalize_url, main.normalize_url)
         self.assertIs(app_lifecycle_interface.DATA_DIR, main.DATA_DIR)
@@ -81,8 +90,129 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIs(main.prepare_source_workspace, app_helpers.prepare_source_workspace)
         self.assertIs(main.main, app_startup.main)
 
+    def test_feature_mixin_inheritance_order_is_explicit_and_stable(self):
+        expected_bases = (
+            app_initialization_interface.ApplicationInitializationMixin,
+            ui_theme_interface.UIThemeMixin,
+            ui_pages_interface.UIPageMixin,
+            chat_interface.ChatInterfaceMixin,
+            research_interface.ResearchInterfaceMixin,
+            cloud_interface.CloudInterfaceMixin,
+            settings_interface.SettingsInterfaceMixin,
+            backup_interface.BackupInterfaceMixin,
+            voice_interface.VoiceInterfaceMixin,
+            memory_interface.MemoryInterfaceMixin,
+            plugin_interface.PluginInterfaceMixin,
+            self_improvement_interface.SelfImprovementInterfaceMixin,
+            update_interface.UpdateInterfaceMixin,
+            model_settings_interface.ModelSettingsMixin,
+            app_lifecycle_interface.AppLifecycleMixin,
+        )
+        self.assertEqual(main.ISHApp.__bases__, expected_bases)
+        self.assertEqual(len(main.ISHApp.__mro__), len(set(main.ISHApp.__mro__)))
+
+    def test_runtime_binds_only_globals_referenced_by_each_feature_module(self):
+        module = types.ModuleType("contract_test_feature")
+        exec("def read_value(): return REQUIRED_VALUE", module.__dict__)
+        report = app_runtime.bind_main_globals(
+            {"REQUIRED_VALUE": 42, "UNUSED_VALUE": "must not leak"},
+            module,
+        )
+        self.assertEqual(module.read_value(), 42)
+        self.assertNotIn("UNUSED_VALUE", module.__dict__)
+        self.assertEqual(report[module.__name__]["required"], ("REQUIRED_VALUE",))
+        self.assertEqual(report[module.__name__]["bound"], ("REQUIRED_VALUE",))
+        self.assertEqual(report[module.__name__]["missing"], ())
+
+    def test_runtime_rejects_missing_feature_dependency_with_actionable_error(self):
+        module = types.ModuleType("broken_contract_test_feature")
+        exec("def run(): return MISSING_FEATURE_SERVICE", module.__dict__)
+        with self.assertRaises(app_runtime.FeatureModuleDependencyError) as raised:
+            app_runtime.bind_main_globals({}, module)
+        self.assertEqual(raised.exception.module_name, module.__name__)
+        self.assertEqual(raised.exception.missing, ("MISSING_FEATURE_SERVICE",))
+        self.assertIn("MISSING_FEATURE_SERVICE", str(raised.exception))
+
+    def test_all_production_feature_dependencies_are_reported_and_bound(self):
+        report = main._FEATURE_MODULE_BINDING_REPORT
+        modules = (
+            app_configuration, app_helpers, app_initialization_interface,
+            app_lifecycle_interface, app_startup, backup_interface,
+            chat_interface, cloud_interface, memory_interface,
+            model_settings_interface, plugin_interface, research_interface,
+            self_improvement_interface, settings_interface,
+            ui_pages_interface, ui_theme_interface, update_interface,
+            voice_interface,
+        )
+        self.assertEqual(set(report), {module.__name__ for module in modules})
+        for module in modules:
+            with self.subTest(module=module.__name__):
+                entry = report[module.__name__]
+                self.assertEqual(entry["missing"], ())
+                self.assertEqual(entry["required"], entry["bound"])
+                self.assertTrue(set(entry["bound"]).issubset(vars(main)))
+
+        total_bound = sum(len(item["bound"]) for item in report.values())
+        self.assertLess(total_bound, len(vars(main)) * len(modules))
+
+    def test_runtime_audit_finds_globals_in_nested_functions_and_comprehensions(self):
+        module = types.ModuleType("nested_contract_test_feature")
+        source = "\n".join((
+            "class Feature:",
+            "    def read(self):",
+            "        def nested():",
+            "            return NESTED_REQUIRED_VALUE",
+            "        return [nested() for _ in range(1)]",
+        ))
+        exec(source, module.__dict__)
+        report = app_runtime.inspect_feature_module_dependencies(
+            {"NESTED_REQUIRED_VALUE": 7},
+            module,
+        )
+        self.assertEqual(report["required"], ("NESTED_REQUIRED_VALUE",))
+        self.assertEqual(report["missing"], ())
+        app_runtime.bind_main_globals({"NESTED_REQUIRED_VALUE": 7}, module)
+        self.assertEqual(module.Feature().read(), [7])
+
+    def test_feature_modules_can_be_imported_without_importing_main(self):
+        module_names = (
+            "app_initialization_interface", "app_lifecycle_interface",
+            "backup_interface", "chat_interface", "cloud_interface",
+            "memory_interface", "model_settings_interface", "plugin_interface",
+            "research_interface", "self_improvement_interface",
+            "settings_interface", "ui_pages_interface", "ui_theme_interface",
+            "update_interface", "voice_interface",
+        )
+        script = (
+            "import importlib; "
+            + "; ".join(f"importlib.import_module({name!r})" for name in module_names)
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=str(Path(main.__file__).resolve().parent),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_custom_checkbox_is_reexported_from_main(self):
         self.assertIs(main.PurpleCheckbox, ui_components.PurpleCheckbox)
+
+    def test_rounded_card_geometry_stays_inside_canvas_bounds(self):
+        points = ui_components.RoundedCard._rounded_points(120, 80, 12)
+        self.assertTrue(points)
+        self.assertEqual(len(points) % 2, 0)
+        self.assertGreaterEqual(min(points[0::2]), 0)
+        self.assertGreaterEqual(min(points[1::2]), 0)
+        self.assertLessEqual(max(points[0::2]), 120)
+        self.assertLessEqual(max(points[1::2]), 80)
+
+    def test_modern_workspace_features_are_part_of_existing_mixins(self):
+        self.assertIn("RoundedCard", chat_interface.__dict__)
+        self.assertIn("RoundedCard", ui_pages_interface.__dict__)
+        self.assertIn("_apply_responsive_layout", ui_pages_interface.UIPageMixin.__dict__)
+        self.assertIn("_animate_nav_selection", chat_interface.ChatInterfaceMixin.__dict__)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

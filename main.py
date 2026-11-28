@@ -257,7 +257,7 @@ class ISHApp(
     """Backward-compatible public application class; implementations live in feature mixins."""
     pass
 # Bind completed main.py globals to the feature mixins.
-_app_runtime.bind_main_globals(
+_FEATURE_MODULE_BINDING_REPORT = _app_runtime.bind_main_globals(
     globals(),
     _app_configuration, _app_helpers, _app_initialization_interface,
     _app_lifecycle_interface, _app_startup, _backup_interface, _chat_interface,

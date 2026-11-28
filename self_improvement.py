@@ -441,9 +441,16 @@ def _clean_suggestion_items(raw: list) -> list[dict[str, str]]:
             continue
         clean = {
             key: str(item.get(key, "")).strip()[:1800]
-            for key in ("title", "problem", "location", "current", "proposed", "benefit")
+            for key in (
+                "title", "problem", "location", "current", "proposed", "benefit",
+                "category", "failure_scenario", "test_strategy", "line_start", "line_end",
+            )
         }
-        if clean["title"] and clean["current"] and clean["proposed"]:
+        has_evidence = bool(
+            clean["location"] and clean["problem"]
+            and clean["failure_scenario"] and clean["test_strategy"]
+        )
+        if clean["title"] and clean["current"] and (clean["proposed"] or has_evidence):
             result.append(clean)
     return result
 
@@ -463,7 +470,7 @@ def parse_improvement_suggestions(response: str) -> list[dict[str, str]]:
             return _clean_suggestion_items(raw)
         # Recover complete suggestions if the outer response was truncated or malformed.
         if isinstance(payload, dict) and all(
-            key in payload for key in ("title", "current", "proposed")
+            key in payload for key in ("title", "current")
         ):
             recovered = _clean_suggestion_items([payload])
             if recovered:

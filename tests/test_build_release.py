@@ -18,11 +18,14 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('--add-data "intelligent_memory.py;source_project"', build)
         self.assertIn('--add-data "improvement_delivery.py;source_project"', build)
         self.assertIn('--add-data "improvement_testing.py;source_project"', build)
+        self.assertIn('--add-data "improvement_verification.py;source_project"', build)
         self.assertIn('--add-data "module_dependency_analyzer.py;source_project"', build)
         self.assertIn('--add-data "github_pr.py;source_project"', build)
         self.assertIn('--add-data "temporary_storage.py;source_project"', build)
         self.assertIn('--add-data "conversation_store.py;source_project"', build)
         self.assertIn('--add-data "secure_storage.py;source_project"', build)
+        self.assertIn('--add-data "PLAN_4.3.2_RU.md;source_project"', build)
+        self.assertTrue((ROOT / "PLAN_4.3.2_RU.md").is_file())
         self.assertIn('--add-data "app_configuration.py;source_project"', build)
         self.assertIn('--add-data "app_helpers.py;source_project"', build)
         self.assertIn('--add-data "app_startup.py;source_project"', build)
@@ -46,7 +49,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('--add-data "PLAN_4.2.6_RU.md;source_project"', build)
         self.assertIn('--add-data "PLAN_4.2.7_RU.md;source_project"', build)
         self.assertIn('--add-data "PLAN_4.2.8_RU.md;source_project"', build)
-        self.assertIn('--add-data "PLAN_4.3.1_RU.md;source_project"', build)
+        self.assertIn('--add-data "PLAN_4.3.2_RU.md;source_project"', build)
         self.assertIn("dist\\ISH.zip", build)
         self.assertIn("api-ms-win-crt-", build)
         self.assertIn("ucrtbase.dll", build)
@@ -89,10 +92,12 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('"tests/test_module_dependency_analyzer.py"', workspace_source)
         self.assertIn('"PLAN_4.2.7_RU.md"', workspace_source)
         self.assertIn('"PLAN_4.2.8_RU.md"', workspace_source)
-        self.assertIn('"PLAN_4.3.1_RU.md"', workspace_source)
+        self.assertIn('"PLAN_4.3.2_RU.md"', workspace_source)
         self.assertIn('"tests/test_multi_file_diff_recovery.py"', workspace_source)
         self.assertIn('"temporary_storage.py"', workspace_source)
         self.assertIn('"conversation_store.py"', workspace_source)
+        self.assertIn('"improvement_verification.py"', workspace_source)
+        self.assertIn('"tests/test_improvement_verification.py"', workspace_source)
         self.assertIn('"tests/test_temporary_storage.py"', workspace_source)
         self.assertIn('"Workspaces"', workspace_source)
 
@@ -145,9 +150,9 @@ class ReleaseBuildTests(unittest.TestCase):
             self.assertEqual((target / "config.json").read_text(encoding="utf-8"), '{"assistant_name":"old"}')
             self.assertTrue((legacy / "config.json").is_file())
 
-    def test_application_version_is_431(self):
+    def test_application_version_is_432(self):
         source = (ROOT / "app_configuration.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "4.3.1"', source)
+        self.assertIn('APP_VERSION = "4.3.2"', source)
 
     def test_legacy_update_repository_is_migrated(self):
         from main import migrate_update_repository
@@ -539,7 +544,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 })
             manifest = {
                 "schema": 1,
-                "version": "4.3.1",
+                "version": "4.3.2",
                 "entrypoint": "ISH.exe",
                 "exe_sha256": hashlib.sha256(payloads["ISH.exe"]).hexdigest(),
                 "files": entries,
@@ -549,11 +554,11 @@ class ReleaseBuildTests(unittest.TestCase):
             (app / "desktop.ini").write_text("[.ShellClassInfo]", encoding="utf-8")
             (internal / "Thumbs.db").write_bytes(b"cache")
             (internal / "ehthumbs.db").write_bytes(b"cache")
-            self.assertEqual(validate_app_directory(app, "4.3.1")["version"], "4.3.1")
+            self.assertEqual(validate_app_directory(app, "4.3.2")["version"], "4.3.2")
 
             (internal / "unexpected.dll").write_bytes(b"unexpected")
             with self.assertRaisesRegex(RuntimeError, "лишние"):
-                validate_app_directory(app, "4.3.1")
+                validate_app_directory(app, "4.3.2")
 
     def test_directory_updater_has_verified_folder_swap_and_rollback(self):
         helper = (ROOT / "updater_helper.py").read_text(encoding="utf-8")
@@ -592,10 +597,10 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_windows_version_resource_matches_release_version(self):
         source = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 1, 0)", source)
-        self.assertIn("prodvers=(4, 3, 1, 0)", source)
-        self.assertIn("FileVersion', '4.3.1'", source)
-        self.assertIn("ProductVersion', '4.3.1'", source)
+        self.assertIn("filevers=(4, 3, 2, 0)", source)
+        self.assertIn("prodvers=(4, 3, 2, 0)", source)
+        self.assertIn("FileVersion', '4.3.2'", source)
+        self.assertIn("ProductVersion', '4.3.2'", source)
 
 
 
@@ -607,7 +612,7 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_workflow_uses_distinct_verified_name_and_node24_actions(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("Build Windows release — verified 4.3.1 onedir", workflow)
+        self.assertIn("Build Windows release — verified 4.3.2 onedir", workflow)
         self.assertIn("Audit python311.dll PE dependency tree on Windows", workflow)
         self.assertIn("runs-on: windows-2022", workflow)
         self.assertNotIn("build_patched_pyinstaller.py", workflow)
@@ -652,20 +657,20 @@ class ReleaseBuildTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         release_step = workflow[workflow.index("- name: Create release or replace assets"): ]
         self.assertIn("startsWith(github.ref, 'refs/tags/')", release_step)
-        self.assertIn("contains(github.event.head_commit.message, '[refresh-v4.3.1]')", release_step)
+        self.assertIn("contains(github.event.head_commit.message, '[refresh-v4.3.2]')", release_step)
         self.assertIn("elseif ($env:GITHUB_REF -eq 'refs/heads/main')", release_step)
         self.assertIn("Refusing to create a new release from main", release_step)
 
     def test_hotfix_marker_refreshes_existing_v431_release_and_tag_only(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.1' }}", workflow)
-        self.assertIn("- name: Update v4.3.1 tag to validated root source", workflow)
-        self.assertIn("git push --force origin refs/tags/v4.3.1", workflow)
-        self.assertIn('ISH 4.3.1 — onedir Windows 10 package" v4.3.1 $env:GITHUB_SHA', workflow)
+        self.assertIn("RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.2' }}", workflow)
+        self.assertIn("- name: Update v4.3.2 tag to validated root source", workflow)
+        self.assertIn("git push --force origin refs/tags/v4.3.2", workflow)
+        self.assertIn('ISH 4.3.2 — onedir Windows 10 package" v4.3.2 $env:GITHUB_SHA', workflow)
         self.assertIn("git tag --force --annotate --message", workflow)
         self.assertIn('git config user.name "github-actions[bot]"', workflow)
         self.assertIn('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"', workflow)
-        self.assertLess(workflow.index("Create release or replace assets"), workflow.index("Update v4.3.1 tag to validated root source"))
+        self.assertLess(workflow.index("Create release or replace assets"), workflow.index("Update v4.3.2 tag to validated root source"))
     def test_windows10_script_checks_exact_target_os_without_python(self):
         script = (ROOT / "TEST_WINDOWS10.ps1").read_text(encoding="utf-8")
         self.assertIn("19045", script)
@@ -724,6 +729,27 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("save_multi_change_bundle", background)
         self.assertIn('"tests/test_background_developer.py"', workspace)
 
+    def test_self_improvement_verifies_current_source_before_generating_replacements(self):
+        interface = (ROOT / "self_improvement_interface.py").read_text(encoding="utf-8")
+        verifier = (ROOT / "improvement_verification.py").read_text(encoding="utf-8")
+        self.assertIn("require_proposal=False", interface)
+        self.assertIn("parse_model_change_proposals", interface)
+        self.assertLess(
+            interface.index("require_proposal=False"),
+            interface.index("changes_response = self._current_model_call"),
+        )
+        self.assertIn("verify_model_finding_verdicts", interface)
+        self.assertLess(
+            interface.index("semantically_verified, semantic_rejected = verify_model_finding_verdicts"),
+            interface.index("changes_response = self._current_model_call"),
+        )
+        self.assertIn("json.dumps(semantically_verified, ensure_ascii=False, indent=2)", interface)
+        self.assertIn("revalidate_suggestion_before_patch", interface)
+        self.assertIn("source_sha256", verifier)
+        self.assertIn("Не удалось подтвердить", verifier)
+        self.assertIn("parse_model_change_proposals", verifier)
+
+
     def test_multi_file_patch_is_never_applied_directly_or_sent_as_single_file_pr(self):
         update_source = (ROOT / "update_interface.py").read_text(encoding="utf-8")
         selfdev_source = (ROOT / "self_improvement_interface.py").read_text(encoding="utf-8")
@@ -744,9 +770,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("if multi_file and bundle_dir is not None:", pr_method)
         self.assertIn("create_draft_pull_request(", pr_method)
 
-    def test_inno_setup_installer_version_is_431(self):
+    def test_inno_setup_installer_version_is_432(self):
         installer = (ROOT / "INSTALLER.iss").read_text(encoding="utf-8")
-        self.assertIn("AppVersion=4.3.1", installer)
+        self.assertIn("AppVersion=4.3.2", installer)
 
 
 if __name__ == "__main__":

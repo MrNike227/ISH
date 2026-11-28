@@ -51,16 +51,16 @@ class UIThemeMixin:
             self.style.theme_use("clam")
         except tk.TclError:
             pass
-        self.style.configure("TButton", padding=(12, 9), font=(self.font_family, 10), relief="flat", borderwidth=0)
-        self.style.configure("Accent.TButton", padding=(16, 11), font=(self.font_family, 10, "bold"), foreground="#ffffff", background="#5B83F6", borderwidth=0, relief="flat")
+        self.style.configure("TButton", padding=(10, 7), font=(self.font_family, 10), relief="flat", borderwidth=0)
+        self.style.configure("Accent.TButton", padding=(14, 9), font=(self.font_family, 10, "bold"), foreground="#ffffff", background="#8B76C5", borderwidth=0, relief="flat")
         self.style.map("Accent.TButton", background=[("active", "#4C73E8"), ("disabled", "#4B5872")])
-        self.style.configure("Ghost.TButton", padding=(12, 9), font=(self.font_family, 9), borderwidth=0, relief="flat")
-        self.style.configure("Nav.TButton", padding=(13, 11), anchor="w", font=(self.font_family, 11), borderwidth=0, relief="flat")
+        self.style.configure("Ghost.TButton", padding=(10, 7), font=(self.font_family, 9), borderwidth=0, relief="flat")
+        self.style.configure("Nav.TButton", padding=(11, 8), anchor="w", font=(self.font_family, 10), borderwidth=0, relief="flat")
         self.style.configure("TNotebook", borderwidth=0)
-        self.style.configure("TCombobox", padding=(8, 7), font=(self.font_family, 10))
-        self.style.configure("TEntry", padding=(10, 9), font=(self.font_family, 10))
-        self.style.configure("TScrollbar", gripcount=0, borderwidth=0, arrowsize=10, width=10)
-        self.style.configure("TLabelframe", padding=14, borderwidth=1, relief="solid")
+        self.style.configure("TCombobox", padding=(7, 6), font=(self.font_family, 10))
+        self.style.configure("TEntry", padding=(8, 7), font=(self.font_family, 10))
+        self.style.configure("TScrollbar", gripcount=0, borderwidth=0, arrowsize=10, width=8)
+        self.style.configure("TLabelframe", padding=12, borderwidth=1, relief="solid")
         self.style.configure("TLabelframe.Label", font=(self.font_family, 11, "bold"))
         self.style.configure("TCheckbutton", padding=(2, 5), font=(self.font_family, 10))
         self.style.configure("TRadiobutton", padding=(2, 5), font=(self.font_family, 9))
@@ -92,20 +92,31 @@ class UIThemeMixin:
         self.style.configure("SidebarFooter.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9))
         self.style.configure("PageTitle.TLabel", background=colors["bg"], foreground=colors["text"], font=(self.font_family, 23, "bold"))
         self.style.configure("Section.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9, "bold"))
-        self.style.configure("TEntry", fieldbackground=colors["input"], foreground=colors["text"], insertcolor=colors["text"], borderwidth=1, relief="flat", bordercolor=colors["border"], lightcolor=colors["border"], darkcolor=colors["border"])
+        self.style.configure("TEntry", fieldbackground=colors["input"], foreground=colors["text"], insertcolor=colors["text"], borderwidth=1, relief="flat", bordercolor=colors["border"], lightcolor=colors["border"], darkcolor=colors["border"], padding=(8, 7))
         self.style.map("TEntry", bordercolor=[("focus", colors["accent"])])
         self.style.configure("TScrollbar", background=colors["panel"], troughcolor=colors["bg"], arrowcolor=colors["muted"], bordercolor=colors["bg"], lightcolor=colors["panel"], darkcolor=colors["panel"])
         self.style.map("TScrollbar", background=[("active", colors["accent"])])
-        self.style.configure("TCombobox", fieldbackground=colors["input"], background=colors["panel"], foreground=colors["text"], arrowcolor=colors["muted"], borderwidth=1, relief="flat", lightcolor=colors["border"], darkcolor=colors["border"], bordercolor=colors["border"])
+        self.style.configure("TCombobox", fieldbackground=colors["input"], background=colors["panel"], foreground=colors["text"], arrowcolor=colors["muted"], borderwidth=1, relief="flat", lightcolor=colors["border"], darkcolor=colors["border"], bordercolor=colors["border"], padding=(7, 6))
         self.style.map("TCombobox", fieldbackground=[("readonly", colors["input"])], foreground=[("readonly", colors["text"])], selectbackground=[("readonly", colors["input"])], selectforeground=[("readonly", colors["text"])])
-        self.style.configure("TButton", background=colors["panel2"], foreground=colors["text"], borderwidth=0, focuscolor=colors["panel2"], relief="flat", padding=(12, 9))
+        self.style.configure("TButton", background=colors["panel2"], foreground=colors["text"], borderwidth=0, focuscolor=colors["panel2"], relief="flat", padding=(10, 7))
         self.style.map("TButton", background=[("active", colors["select"]), ("disabled", colors["panel2"])], foreground=[("disabled", colors["muted"])])
-        self.style.configure("Ghost.TButton", background=colors["panel2"], foreground=colors["text"], borderwidth=0, focuscolor=colors["panel2"], relief="flat", padding=(12, 9))
+        self.style.configure("Ghost.TButton", background=colors["panel2"], foreground=colors["text"], borderwidth=0, focuscolor=colors["panel2"], relief="flat", padding=(10, 7))
         self.style.map("Ghost.TButton", background=[("active", colors["select"])])
-        self.style.configure("Accent.TButton", background=colors["accent"], foreground="#FFFFFF", borderwidth=0, focuscolor=colors["accent"], relief="flat", padding=(16, 11), font=(self.font_family, 10, "bold"))
+        self.style.configure("Accent.TButton", background=colors["accent"], foreground="#FFFFFF", borderwidth=0, focuscolor=colors["accent"], relief="flat", padding=(14, 9), font=(self.font_family, 10, "bold"))
         self.style.map("Accent.TButton", background=[("active", colors["accent_hover"]), ("disabled", colors["muted"])], foreground=[("disabled", "#FFFFFF")])
-        self.style.configure("Nav.TButton", background=colors["sidebar"], foreground=colors["muted"], borderwidth=0, focuscolor=colors["sidebar"], relief="flat", padding=(13, 11))
-        self.style.map("Nav.TButton", background=[("pressed", colors["select"]), ("active", colors["panel2"])], foreground=[("pressed", colors["text"]), ("active", colors["text"])])
+        self.style.configure("Nav.TButton", background=colors["sidebar"], foreground=colors["muted"], borderwidth=0, focuscolor=colors["sidebar"], relief="flat", padding=(11, 8), anchor="w")
+        self.style.map("Nav.TButton", background=[("active", colors["panel2"])], foreground=[("active", colors["text"])])
+        for key in getattr(self, "nav_buttons", {}):
+            nav_style = f"Nav.{key}.TButton"
+            self.style.configure(
+                nav_style, background=colors["sidebar"], foreground=colors["muted"],
+                borderwidth=0, focuscolor=colors["sidebar"], relief="flat",
+                padding=(11, 8), anchor="w", font=(self.font_family, 10),
+            )
+            self.style.map(
+                nav_style, background=[("active", colors["panel2"])],
+                foreground=[("active", colors["text"])],
+            )
         self.style.configure("TCheckbutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TRadiobutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TScale", background=colors["panel"], troughcolor=colors["input"], sliderthickness=16)
@@ -122,6 +133,13 @@ class UIThemeMixin:
             widget = getattr(self, name, None)
             if widget:
                 widget.configure(bg=colors["panel2"], fg=colors["text"], selectbackground=colors["select"], selectforeground=colors["text"], highlightbackground=colors["border"], highlightcolor=colors["accent"], borderwidth=0)
+        for card_name, fill_key in (("chat_surface_card", "surface"), ("composer_card", "panel")):
+            card = getattr(self, card_name, None)
+            if card is not None:
+                card.set_colors(
+                    fill=colors[fill_key], border=colors["border"],
+                    surface=colors["bg"],
+                )
         if hasattr(self, "chat_list_canvas"):
             self.chat_list_canvas.configure(bg=colors["sidebar"], highlightbackground=colors["sidebar"])
             self.chat_list_inner.configure(bg=colors["sidebar"])
@@ -131,9 +149,9 @@ class UIThemeMixin:
             checkbox.set_colors(colors.get(background_key, colors["panel"]), colors["text"], colors["check_accent"], colors["check_border"])
         self.chat_view.tag_configure("body", foreground=colors["text"], spacing1=3, spacing3=10)
         self.chat_view.tag_configure("user_body", foreground=colors["text"], lmargin1=190, lmargin2=100, rmargin=14, justify="right", spacing1=3, spacing3=18)
-        self.chat_view.tag_configure("assistant_body", foreground=colors["text"], lmargin1=8, lmargin2=8, rmargin=170, spacing1=3, spacing3=18)
-        self.chat_view.tag_configure("user_name", foreground=colors["accent"], font=(self.font_family, 10, "bold"), lmargin1=190, lmargin2=100, rmargin=14, justify="right", spacing1=10)
-        self.chat_view.tag_configure("assistant_name", foreground=colors["success"], font=(self.font_family, 10, "bold"), lmargin1=8, lmargin2=8, rmargin=170, spacing1=10)
+        self.chat_view.tag_configure("assistant_body", foreground=colors["text"], lmargin1=8, lmargin2=8, rmargin=128, spacing1=3, spacing3=18)
+        self.chat_view.tag_configure("user_name", foreground=colors["accent"], font=(self.font_family, 10, "bold"), lmargin1=150, lmargin2=78, rmargin=12, justify="right", spacing1=10)
+        self.chat_view.tag_configure("assistant_name", foreground=colors["success"], font=(self.font_family, 10, "bold"), lmargin1=8, lmargin2=8, rmargin=128, spacing1=10)
         self.chat_view.tag_configure("meta", foreground=colors["muted"], font=(self.font_family, 8, "italic"))
         self.chat_view.tag_configure("error", foreground=colors["danger"])
         self.chat_view.tag_configure("welcome_title", foreground=colors["text"], font=(self.font_family, 23, "bold"), spacing1=12, spacing3=10)
@@ -142,6 +160,7 @@ class UIThemeMixin:
         self.chat_view.tag_bind("quick_prompt", "<Enter>", lambda _e: self.chat_view.configure(cursor="hand2"))
         self.chat_view.tag_bind("quick_prompt", "<Leave>", lambda _e: self.chat_view.configure(cursor=""))
         self.chat_view.tag_bind("quick_prompt", "<Button-1>", self._quick_prompt_click)
+        self._schedule_responsive_layout()
 
     def _apply_high_dpi_windows_icon(self) -> None:
         """Set explicit large/small Win32 icons for crisp taskbar and Alt+Tab rendering."""
