@@ -4,6 +4,117 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
+import math
+
+
+class RoundedCard(tk.Frame):
+    """Canvas-backed card with rounded corners and a resizable content frame."""
+
+    def __init__(
+        self, master: tk.Misc, *, surface: str, fill: str, border: str,
+        radius: int = 12, inset: int = 10, min_height: int = 56,
+    ) -> None:
+        super().__init__(master, bg=surface, bd=0, highlightthickness=0)
+        self._surface = surface
+        self._fill = fill
+        self._border = border
+        self._radius = max(4, int(radius))
+        self._inset = max(self._radius, int(inset))
+        self._min_height = max(32, int(min_height))
+        self._height_sync_pending = False
+        self.canvas = tk.Canvas(
+            self, bg=surface, bd=0, highlightthickness=0, relief="flat",
+        )
+        self.canvas.pack(fill="both", expand=True)
+        self.content = tk.Frame(
+            self.canvas, bg=fill, bd=0, highlightthickness=0,
+        )
+        self._window = self.canvas.create_window(
+            (self._inset, self._inset), window=self.content, anchor="nw",
+        )
+        self.canvas.bind("<Configure>", self._on_canvas_configure, add="+")
+        self.content.bind("<Configure>", self._on_content_configure, add="+")
+        self.canvas.configure(height=self._min_height)
+        self.after_idle(self._sync_content_height)
+
+    @staticmethod
+    def _rounded_points(width: int, height: int, radius: int) -> list[float]:
+        """Return a closed polygon approximating a rounded rectangle."""
+        width = max(2, int(width))
+        height = max(2, int(height))
+        radius = max(1, min(int(radius), width // 2, height // 2))
+        corners = (
+            (width - radius, radius, -90),
+            (width - radius, height - radius, 0),
+            (radius, height - radius, 90),
+            (radius, radius, 180),
+        )
+        points: list[float] = []
+        for center_x, center_y, start_angle in corners:
+            for offset in range(0, 91, 15):
+                angle = math.radians(start_angle + offset)
+                points.extend((
+                    center_x + radius * math.cos(angle),
+                    center_y + radius * math.sin(angle),
+                ))
+        return points
+
+    def _draw_card(self) -> None:
+        if not self.winfo_exists():
+            return
+        width = self.canvas.winfo_width()
+        height = self.canvas.winfo_height()
+        if width < 3 or height < 3:
+            return
+        self.canvas.delete("rounded-card")
+        points = self._rounded_points(
+            width - 1, height - 1, min(self._radius, width // 2, height // 2),
+        )
+        self.canvas.create_polygon(
+            *points, fill=self._fill, outline=self._border, width=1,
+            tags=("rounded-card",),
+        )
+        self.canvas.tag_lower("rounded-card")
+
+    def _on_canvas_configure(self, event: tk.Event) -> None:
+        width = max(1, int(event.width) - 2 * self._inset)
+        height = max(1, int(event.height) - 2 * self._inset)
+        self.canvas.coords(self._window, self._inset, self._inset)
+        self.canvas.itemconfigure(self._window, width=width, height=height)
+        self._draw_card()
+
+    def _on_content_configure(self, _event: tk.Event | None = None) -> None:
+        if not self._height_sync_pending and self.winfo_exists():
+            self._height_sync_pending = True
+            self.after_idle(self._sync_content_height)
+
+    def _sync_content_height(self) -> None:
+        self._height_sync_pending = False
+        if not self.winfo_exists():
+            return
+        requested = max(
+            self._min_height,
+            int(self.content.winfo_reqheight()) + 2 * self._inset,
+        )
+        if abs(int(self.canvas.cget("height")) - requested) > 2:
+            self.canvas.configure(height=requested)
+
+    def set_colors(
+        self, *, fill: str | None = None, border: str | None = None,
+        surface: str | None = None,
+    ) -> None:
+        """Update card colors without recreating its child widgets."""
+        if fill is not None:
+            self._fill = fill
+            self.content.configure(bg=fill)
+        if border is not None:
+            self._border = border
+        if surface is not None:
+            self._surface = surface
+            self.configure(bg=surface)
+            self.canvas.configure(bg=surface)
+        self._draw_card()
+
 
 class PurpleCheckbox(tk.Frame):
     """Accessible click/keyboard checkbox with a solid purple square when enabled."""
