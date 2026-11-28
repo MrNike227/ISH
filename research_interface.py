@@ -143,7 +143,7 @@ class ResearchInterfaceMixin:
         }
 
     def _persist_research_settings(self, settings: dict[str, Any]) -> None:
-        """Persist normalized research settings locally and mark the cloud snapshot dirty."""
+        """Persist normalized research settings locally and record their modification time."""
         self.config.update(settings)
         self.config["cloud_modified_at"] = now_iso()
         atomic_json_save(CONFIG_PATH, self.config)
