@@ -317,7 +317,7 @@ class InterfaceModuleTests(unittest.TestCase):
         avatar = Path(main.__file__).resolve().parent.joinpath("avatar_widget.py").read_text(encoding="utf-8")
         self.assertIn('bg=self.colors["topbar"]', pages)
         self.assertIn('self.topbar.configure(bg=colors["topbar"])', theme)
-        self.assertIn('("research_page_canvas")', theme)
+        self.assertIn('"research_page_canvas"', theme)
         self.assertIn('"Treeview.Heading"', theme)
         self.assertNotIn('bg="#171326"', pages)
         self.assertIn('palette=self.colors', Path(voice_interface.__file__).read_text(encoding="utf-8"))

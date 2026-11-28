@@ -222,7 +222,7 @@ class ReleaseBuildTests(unittest.TestCase):
         from main import migrate_update_repository
         config = {"update_repo": " "}
         self.assertTrue(migrate_update_repository(config))
-        self.assertEqual(config["update_repo"], "MrNike227/ISH")
+        self.assertEqual(config["update_repo"], "MrNike227/MoyaIshka")
 
     def test_python_vc_runtime_is_bundled_without_redundant_windows_ucrt(self):
         build = (ROOT / "BUILD_EXE.bat").read_text(encoding="utf-8-sig")

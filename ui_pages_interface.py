@@ -15,44 +15,39 @@ class UIPageMixin:
 
         # A distinct product bar separates the app identity from the workspace.
         self.topbar = tk.Frame(
-            self.shell, bg=self.colors["topbar"], height=54, bd=0, highlightthickness=0,
+            self.shell, bg="#171326", height=54, bd=0, highlightthickness=0,
         )
         self.topbar.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.topbar.grid_propagate(False)
         self.topbar.columnconfigure(2, weight=1)
         self.topbar_logo = tk.Canvas(
-            self.topbar, width=34, height=34, bg=self.colors["topbar"],
+            self.topbar, width=34, height=34, bg="#171326",
             bd=0, highlightthickness=0,
         )
-        self.topbar_logo.create_oval(
-            2, 2, 32, 32, fill=self.colors["topbar_mark"],
-            outline=self.colors["topbar_mark_border"], tags=("brand_mark",),
-        )
+        self.topbar_logo.create_oval(2, 2, 32, 32, fill="#392B5B", outline="#66518F")
         self.topbar_logo.create_text(
-            17, 16, text="✦", fill=self.colors["topbar_icon"],
-            font=("Segoe UI Symbol", 18, "bold"), tags=("brand_icon",),
+            17, 16, text="✦", fill="#D9C8FF",
+            font=("Segoe UI Symbol", 18, "bold"),
         )
         self.topbar_logo.grid(row=0, column=0, padx=(18, 10), pady=10)
         self.topbar_name = tk.Label(
-            self.topbar, text="ISH", bg=self.colors["topbar"], fg="#FFFFFF",
+            self.topbar, text="ISH", bg="#171326", fg="#F7F3FF",
             font=(self.font_family, 12, "bold"),
         )
         self.topbar_name.grid(row=0, column=1, sticky="w", pady=8)
         self.topbar_subtitle = tk.Label(
             self.topbar, text="ПЕРСОНАЛЬНОЕ РАБОЧЕЕ ПРОСТРАНСТВО",
-            bg=self.colors["topbar"], fg=self.colors["topbar_muted"],
-            font=(self.font_family, 8, "bold"),
+            bg="#171326", fg="#AFA2C9", font=(self.font_family, 8, "bold"),
         )
         self.topbar_subtitle.grid(row=0, column=2, sticky="w", padx=(16, 0), pady=8)
         self.topbar_status = tk.Label(
             self.topbar, text="●  ЛИЧНЫЕ ДАННЫЕ ЗАЩИЩЕНЫ",
-            bg=self.colors["topbar_status"], fg=self.colors["topbar_status_text"],
-            padx=11, pady=6, font=(self.font_family, 8, "bold"),
+            bg="#241D35", fg="#CBB8F4", padx=11, pady=6,
+            font=(self.font_family, 8, "bold"),
         )
         self.topbar_status.grid(row=0, column=3, padx=(8, 10), pady=9, sticky="e")
         self.topbar_version = tk.Label(
-            self.topbar, text=f"v{APP_VERSION}", bg=self.colors["topbar_version"],
-            fg=self.colors["topbar_version_text"],
+            self.topbar, text=f"v{APP_VERSION}", bg="#302644", fg="#E5D9FF",
             font=(self.font_family, 8, "bold"), padx=12, pady=6,
         )
         self.topbar_version.grid(row=0, column=4, padx=(0, 18), pady=9, sticky="e")
@@ -140,37 +135,7 @@ class UIPageMixin:
                 rmargin=76 if compact else 128,
             )
 
-    @staticmethod
-    def _scroll_embedded_widget(event: tk.Event, target: tk.Widget) -> str:
-        """Scroll an embedded text/list widget when the pointer is over it."""
-        button = int(getattr(event, "num", 0) or 0)
-        if button == 4:
-            steps = -1
-        elif button == 5:
-            steps = 1
-        else:
-            delta = int(getattr(event, "delta", 0))
-            if not delta:
-                return "break"
-            steps = int(-delta / 120)
-            if steps == 0:
-                steps = -1 if delta > 0 else 1
-        try:
-            target.yview_scroll(steps, "units")
-        except (tk.TclError, AttributeError):
-            pass
-        return "break"
-
-    def _bind_embedded_scroll(self, widget: tk.Widget, target: tk.Widget | None = None) -> None:
-        scroll_target = target or widget
-        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            widget.bind(
-                sequence,
-                lambda event, current=scroll_target: self._scroll_embedded_widget(event, current),
-                add="+",
-            )
-
-    def _build_sidebar(self) -> None>
+    def _build_sidebar(self) -> None:
         brand = tk.Frame(self.sidebar, bg=self.colors["sidebar"], bd=0, highlightthickness=0)
         self.sidebar_brand = brand
         brand.pack(fill="x", pady=(0, 22))
@@ -349,9 +314,6 @@ class UIPageMixin:
         self.chat_view.configure(yscrollcommand=chat_scroll.set)
         self.chat_view.grid(row=0, column=0, sticky="nsew")
         chat_scroll.grid(row=0, column=1, sticky="ns")
-        self.chat_scrollbar = chat_scroll
-        self._bind_embedded_scroll(self.chat_view)
-        self._bind_embedded_scroll(chat_scroll, self.chat_view)
         body.columnconfigure(0, weight=1)
         self.chat_view.tag_configure(
             "user_name", foreground="#B9A5FF",
@@ -393,23 +355,15 @@ class UIPageMixin:
             style="MutedPanel.TLabel",
         ).pack(side="right")
 
-        input_frame = ttk.Frame(composer, style="Composer.TFrame")
-        input_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 12), pady=(0, 2))
-        input_frame.rowconfigure(0, weight=1)
-        input_frame.columnconfigure(0, weight=1)
         self.input_box = tk.Text(
-            input_frame, height=3, wrap="word", relief="flat",
+            composer, height=3, wrap="word", relief="flat",
             borderwidth=0, highlightthickness=1, padx=14, pady=11,
             font=(self.font_family, int(self.config.get("font_size", 12))),
             undo=True,
         )
-        input_scroll = ttk.Scrollbar(input_frame, orient="vertical", command=self.input_box.yview)
-        self.input_box.configure(yscrollcommand=input_scroll.set)
-        self.input_box.grid(row=0, column=0, sticky="nsew")
-        input_scroll.grid(row=0, column=1, sticky="ns")
-        self.input_scrollbar = input_scroll
-        self._bind_embedded_scroll(self.input_box)
-        self._bind_embedded_scroll(input_scroll, self.input_box)
+        self.input_box.grid(
+            row=1, column=0, sticky="ew", padx=(0, 12), pady=(0, 2),
+        )
         self.input_box.bind("<Return>", self._input_return)
         self.input_box.bind("<Control-Return>", self._send_shortcut)
 
@@ -442,9 +396,8 @@ class UIPageMixin:
         page = self.pages["settings"]
         page.rowconfigure(1, weight=1)
         page.columnconfigure(0, weight=1)
-        ttk.Label(page, text="Настройки ISH", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 12))
+        ttk.Label(page, text="Настройки ИИ", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 12))
         canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
-        self.settings_page_canvas = canvas
         scrollbar = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas.grid(row=1, column=0, sticky="nsew")
@@ -476,23 +429,19 @@ class UIPageMixin:
         self._form_entry(identity, "Характер", self.personality_var)
         self._form_entry(identity, "Стиль ответов", self.style_var)
         ttk.Label(identity, text="Мои дополнительные правила", style="Panel.TLabel").pack(anchor="w", pady=(9, 4))
-        instructions_frame = ttk.Frame(identity, style="Panel.TFrame")
-        instructions_frame.pack(fill="x")
-        instructions_frame.columnconfigure(0, weight=1)
-        self.instructions_box = tk.Text(
-            instructions_frame, height=5, wrap="word", relief="flat",
-            borderwidth=0, highlightthickness=0, padx=9, pady=8,
-            font=(self.font_family, 10),
+        self.instructions_box = tk.Text(identity, height=5, wrap="word", relief="flat", borderwidth=0, highlightthickness=0, padx=9, pady=8, font=(self.font_family, 10))
+        self.instructions_box.pack(fill="x")
+        # Text's class binding consumes wheel events before bind_all runs.
+        # Route wheel events over this short field to the containing Settings page.
+        self.instructions_box.bind(
+            "<MouseWheel>", lambda event, target=canvas: self._scroll_canvas_from_mousewheel(event, target), add="+"
         )
-        instructions_scroll = ttk.Scrollbar(
-            instructions_frame, orient="vertical", command=self.instructions_box.yview,
+        self.instructions_box.bind(
+            "<Button-4>", lambda event, target=canvas: self._scroll_canvas_from_mousewheel(event, target), add="+"
         )
-        self.instructions_box.configure(yscrollcommand=instructions_scroll.set)
-        self.instructions_box.grid(row=0, column=0, sticky="nsew")
-        instructions_scroll.grid(row=0, column=1, sticky="ns")
-        self.instructions_scrollbar = instructions_scroll
-        self._bind_nested_text_scrolling(self.instructions_box, canvas)
-        self._bind_nested_text_scrolling(instructions_scroll, canvas, text_widget=self.instructions_box)
+        self.instructions_box.bind(
+            "<Button-5>", lambda event, target=canvas: self._scroll_canvas_from_mousewheel(event, target), add="+"
+        )
         self.instructions_box.insert("1.0", self.config.get("instructions", ""))
         ttk.Label(identity, text="Температура ответов: ниже — строже и предсказуемее, выше — разнообразнее", style="MutedPanel.TLabel").pack(anchor="w", pady=(10, 4))
         temp_row = ttk.Frame(identity, style="Panel.TFrame")
@@ -540,7 +489,7 @@ class UIPageMixin:
         drive.pack(fill="x", pady=(0, 10))
         ttk.Label(
             drive,
-            text="Google Drive — основное хранилище ISH. Данные шифруются на компьютере до отправки и сохраняются в отдельной видимой папке «ISH Cloud». Приложение запрашивает только доступ drive.file к собственным файлам, а не ко всему диску. Укажи OAuth Desktop Client ID/Secret из Google Cloud Console и отдельную парольную фразу E2E.",
+            text="Google Drive — основное хранилище ИИшки. Данные шифруются на компьютере до отправки и сохраняются в отдельной видимой папке «ISH Cloud». Приложение запрашивает только доступ drive.file к собственным файлам, а не ко всему диску. Укажи OAuth Desktop Client ID/Secret из Google Cloud Console и отдельную парольную фразу E2E.",
             style="MutedPanel.TLabel", wraplength=900, justify="left",
         ).pack(anchor="w", pady=(0, 6))
         self.google_drive_client_id_var = tk.StringVar(value=str(self.config.get("google_drive_client_id", "")))
@@ -554,7 +503,7 @@ class UIPageMixin:
         ttk.Entry(drive, textvariable=self.google_drive_e2e_password_var, show="●").pack(fill="x")
         drive_options = ttk.Frame(drive, style="Panel.TFrame")
         drive_options.pack(fill="x", pady=(8, 2))
-        ttk.Label(drive_options, text="Мягкий лимит каталога ISH", style="Panel.TLabel").pack(side="left")
+        ttk.Label(drive_options, text="Мягкий лимит папки ИИшки", style="Panel.TLabel").pack(side="left")
         ttk.Combobox(drive_options, textvariable=self.google_drive_limit_var, state="readonly", width=8, values=["5", "8", "10"]).pack(side="left", padx=8)
         ttk.Label(drive_options, text="ГБ · это лимит приложения, не квота всего Google-аккаунта", style="MutedPanel.TLabel").pack(side="left")
         drive_actions = ttk.Frame(drive, style="Panel.TFrame")
@@ -762,7 +711,7 @@ class UIPageMixin:
         page = self.pages["memory"]
         page.rowconfigure(2, weight=1)
         page.columnconfigure(0, weight=1)
-        ttk.Label(page, text="Память ISH", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(page, text="Память ИИ", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(page, text="Память хранится локально и попадает в зашифрованную облачную копию при включённой синхронизации.", style="Muted.TLabel", wraplength=900).grid(row=1, column=0, sticky="w", pady=(6, 12))
         body = ttk.Frame(page)
         body.grid(row=2, column=0, sticky="nsew")
@@ -910,19 +859,8 @@ class UIPageMixin:
         skills = ttk.LabelFrame(content, text="Мои навыки", padding=12)
         skills.pack(fill="x", pady=(0, 10))
         ttk.Label(skills, text="Навык — это сохранённая инструкция, которую ИИ будет учитывать в будущих ответах.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
-        skill_list_frame = ttk.Frame(skills, style="Panel.TFrame")
-        skill_list_frame.pack(fill="x", pady=(8, 8))
-        skill_list_frame.columnconfigure(0, weight=1)
-        self.skill_list = tk.Listbox(
-            skill_list_frame, height=6, relief="flat", borderwidth=0,
-            highlightthickness=0, activestyle="none", font=(self.font_family, 10),
-        )
-        skill_scroll = ttk.Scrollbar(skill_list_frame, orient="vertical", command=self.skill_list.yview)
-        self.skill_list.configure(yscrollcommand=skill_scroll.set)
-        self.skill_list.grid(row=0, column=0, sticky="nsew")
-        skill_scroll.grid(row=0, column=1, sticky="ns")
-        self._bind_nested_text_scrolling(self.skill_list, canvas)
-        self._bind_nested_text_scrolling(skill_scroll, canvas, text_widget=self.skill_list)
+        self.skill_list = tk.Listbox(skills, height=6, relief="flat", borderwidth=0, highlightthickness=0, activestyle="none", font=(self.font_family, 10))
+        self.skill_list.pack(fill="x", pady=(8, 8))
         skill_actions = ttk.Frame(skills, style="Panel.TFrame")
         skill_actions.pack(fill="x")
         ttk.Button(skill_actions, text="＋ Создать навык", style="Accent.TButton", command=self.create_skill).pack(side="left")
@@ -999,25 +937,9 @@ class UIPageMixin:
         improvement_panel.rowconfigure(1, weight=1)
         ttk.Label(improvement_panel, text="Предложения", style="Panel.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8))
         ttk.Label(improvement_panel, text="Как сейчас → как будет", style="Panel.TLabel").grid(row=0, column=1, sticky="w")
-        improvement_list_frame = ttk.Frame(improvement_panel, style="Panel.TFrame")
-        improvement_list_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
-        improvement_list_frame.rowconfigure(0, weight=1)
-        improvement_list_frame.columnconfigure(0, weight=1)
-        self.improvement_listbox = tk.Listbox(
-            improvement_list_frame, height=4, exportselection=False, activestyle="dotbox",
-            bg=self.colors["input"], fg=self.colors["text"],
-            selectbackground=self.colors["select"], selectforeground=self.colors["text"],
-            relief="flat", highlightthickness=0, font=(self.font_family, 9),
-        )
-        improvement_list_scroll = ttk.Scrollbar(
-            improvement_list_frame, orient="vertical", command=self.improvement_listbox.yview,
-        )
-        self.improvement_listbox.configure(yscrollcommand=improvement_list_scroll.set)
-        self.improvement_listbox.grid(row=0, column=0, sticky="nsew")
-        improvement_list_scroll.grid(row=0, column=1, sticky="ns")
+        self.improvement_listbox = tk.Listbox(improvement_panel, height=4, exportselection=False, activestyle="dotbox", bg=self.colors["input"], fg=self.colors["text"], selectbackground=self.colors["select"], selectforeground=self.colors["text"], relief="flat", highlightthickness=0, font=(self.font_family, 9))
+        self.improvement_listbox.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
         self.improvement_listbox.bind("<<ListboxSelect>>", self._show_selected_improvement)
-        self._bind_nested_text_scrolling(self.improvement_listbox, canvas)
-        self._bind_nested_text_scrolling(improvement_list_scroll, canvas, text_widget=self.improvement_listbox)
         preview_frame = ttk.Frame(improvement_panel, style="Panel.TFrame")
         preview_frame.grid(row=1, column=1, sticky="nsew")
         preview_frame.rowconfigure(0, weight=1)
@@ -1079,7 +1001,7 @@ class UIPageMixin:
         github_row = ttk.Frame(github_frame, style="Panel.TFrame")
         github_row.pack(fill="x", pady=2)
         ttk.Label(github_row, text="Репозиторий", style="Panel.TLabel").pack(side="left", padx=(0, 6))
-        self.github_pr_repo_var = tk.StringVar(value=str(self.config.get("github_pr_repo", "MrNike227/ISH")))
+        self.github_pr_repo_var = tk.StringVar(value=str(self.config.get("github_pr_repo", "MrNike227/MoyaIshka")))
         ttk.Entry(github_row, textvariable=self.github_pr_repo_var, width=30).pack(side="left")
         ttk.Label(github_row, text="Базовая ветка", style="Panel.TLabel").pack(side="left", padx=(12, 6))
         self.github_pr_base_var = tk.StringVar(value=str(self.config.get("github_pr_base", "main")))
@@ -1132,7 +1054,7 @@ class UIPageMixin:
         )
         self._make_checkbox(
             updates,
-            "После успешного обновления автоматически искать и удалять старые копии ISH и архивные папки предыдущих установок",
+            "После успешного обновления автоматически искать и удалять старые копии ISH и MoyaIshka",
             self.auto_cleanup_old_versions_var,
             background_key="panel",
         ).pack(anchor="w", pady=4)
@@ -1154,7 +1076,6 @@ class UIPageMixin:
         page.rowconfigure(1, weight=1)
         ttk.Label(page, text="Интернет, исследования и база знаний", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 8))
         canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
-        self.research_page_canvas = canvas
         scroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
         canvas.grid(row=1, column=0, sticky="nsew")
@@ -1200,22 +1121,8 @@ class UIPageMixin:
         ttk.Label(auto, text="ISH периодически ищет обновления по выбранным темам, сохраняет конспекты и источники в базу знаний, а при подключённом облаке шифрует и синхронизирует их с Supabase. Это пополнение внешней базы знаний, а не переобучение весов нейросети.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w")
         self.research_auto_var = tk.BooleanVar(value=bool(self.config.get("research_auto_enabled", True)))
         self._make_checkbox(auto, "Включить фоновое исследование по расписанию (рекомендуется)", self.research_auto_var, background_key="panel").pack(anchor="w", pady=(8, 4))
-        research_topics_frame = ttk.Frame(auto, style="Panel.TFrame")
-        research_topics_frame.pack(fill="x", pady=(2, 8))
-        research_topics_frame.columnconfigure(0, weight=1)
-        self.research_topics_box = tk.Text(
-            research_topics_frame, height=4, wrap="word", relief="flat",
-            borderwidth=0, highlightthickness=0, padx=9, pady=8,
-            font=(self.font_family, 9),
-        )
-        research_topics_scroll = ttk.Scrollbar(
-            research_topics_frame, orient="vertical", command=self.research_topics_box.yview,
-        )
-        self.research_topics_box.configure(yscrollcommand=research_topics_scroll.set)
-        self.research_topics_box.grid(row=0, column=0, sticky="nsew")
-        research_topics_scroll.grid(row=0, column=1, sticky="ns")
-        self._bind_nested_text_scrolling(self.research_topics_box, canvas)
-        self._bind_nested_text_scrolling(research_topics_scroll, canvas, text_widget=self.research_topics_box)
+        self.research_topics_box = tk.Text(auto, height=4, wrap="word", relief="flat", borderwidth=0, highlightthickness=0, padx=9, pady=8, font=(self.font_family, 9))
+        self.research_topics_box.pack(fill="x", pady=(2, 8))
         self.research_topics_box.insert("1.0", str(self.config.get("research_topics", "")))
         auto_row = ttk.Frame(auto, style="Panel.TFrame")
         auto_row.pack(fill="x")
@@ -1237,23 +1144,8 @@ class UIPageMixin:
         self.research_list.grid(row=0, column=0, sticky="nsew")
         research_scroll.grid(row=0, column=1, sticky="ns")
         self.research_list.bind("<<ListboxSelect>>", self._show_selected_research)
-        research_preview_frame = ttk.Frame(library, style="Panel.TFrame")
-        research_preview_frame.pack(fill="both", expand=True, pady=(0, 8))
-        research_preview_frame.rowconfigure(0, weight=1)
-        research_preview_frame.columnconfigure(0, weight=1)
-        self.research_preview = tk.Text(
-            research_preview_frame, height=7, wrap="word", relief="flat",
-            borderwidth=0, highlightthickness=0, padx=9, pady=8,
-            font=(self.font_family, 9), state="disabled",
-        )
-        research_preview_scroll = ttk.Scrollbar(
-            research_preview_frame, orient="vertical", command=self.research_preview.yview,
-        )
-        self.research_preview.configure(yscrollcommand=research_preview_scroll.set)
-        self.research_preview.grid(row=0, column=0, sticky="nsew")
-        research_preview_scroll.grid(row=0, column=1, sticky="ns")
-        self._bind_nested_text_scrolling(self.research_preview, canvas)
-        self._bind_nested_text_scrolling(research_preview_scroll, canvas, text_widget=self.research_preview)
+        self.research_preview = tk.Text(library, height=7, wrap="word", relief="flat", borderwidth=0, highlightthickness=0, padx=9, pady=8, font=(self.font_family, 9), state="disabled")
+        self.research_preview.pack(fill="x", pady=(0, 8))
         library_actions = ttk.Frame(library, style="Panel.TFrame")
         library_actions.pack(fill="x")
         ttk.Button(library_actions, text="Открыть источник в браузере", command=self.open_selected_research_source).pack(side="left")

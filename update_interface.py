@@ -256,7 +256,7 @@ class UpdateInterfaceMixin:
 
     def search_old_versions(self) -> None:
         """Scan common user folders for obsolete/staged ISH executables."""
-        self.update_status_var.set("Ищу старые копии ISH и архивные папки предыдущих установок…")
+        self.update_status_var.set("Ищу старые копии ISH и MoyaIshka в известных папках пользователя и рядом с установкой…")
 
         def worker() -> None:
             try:
@@ -275,7 +275,7 @@ class UpdateInterfaceMixin:
     def _show_old_versions_window(self, results: list[dict[str, Any]]) -> None:
         """Show detected copies and require explicit selection before deletion."""
         window = tk.Toplevel(self.root)
-        window.title("Поиск устаревших копий ISH")
+        window.title("Поиск устаревших версий Моей ИИшки")
         window.geometry("940x500")
         window.minsize(760, 380)
         window.transient(self.root)
@@ -290,7 +290,7 @@ class UpdateInterfaceMixin:
         ).pack(anchor="w")
         ttk.Label(
             outer,
-            text="Текущая запущенная копия исключена. Поиск охватывает текущие и архивные папки предыдущих установок ISH. Удаление выполняется только для распознанных копий в известных местах, весь диск не сканируется.",
+            text="Текущая запущенная копия исключена. Поиск охватывает ISH и MoyaIshka, включая старые папки установки. Удаление выполняется только для распознанных копий в известных местах, весь диск не сканируется.",
             style="MutedPanel.TLabel",
             wraplength=880,
         ).pack(anchor="w", pady=(4, 12))
@@ -359,7 +359,7 @@ class UpdateInterfaceMixin:
                 preview += f"\n… и ещё {len(paths) - 8} файлов"
             if not messagebox.askyesno(
                 "Подтверждение удаления",
-                "Удалить выбранные старые копии приложения ISH? Для распознанной onedir-установки будет удалена вся папка программы; отдельный EXE удаляется без посторонних файлов. Настройки и история чатов остаются нетронутыми.\n\n" + preview,
+                "Удалить выбранные копии Моей ИИшки? Для распознанной onedir-установки будет удалена вся папка программы; отдельный EXE удаляется без посторонних файлов. Настройки и история чатов остаются нетронутыми.\n\n" + preview,
                 parent=window,
             ):
                 return
