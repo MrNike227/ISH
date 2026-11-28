@@ -23,12 +23,12 @@ class ApplicationInitializationMixin:
         except Exception:
             self._window_icon_photos = []
         # Choose a roomy default without opening larger than the current display.
-        screen_w = max(960, self.root.winfo_screenwidth())
-        screen_h = max(700, self.root.winfo_screenheight())
-        win_w = min(1400, max(960, screen_w - 48))
-        win_h = min(920, max(680, screen_h - 64))
+        screen_w = max(850, self.root.winfo_screenwidth())
+        screen_h = max(620, self.root.winfo_screenheight())
+        win_w = min(1400, max(850, screen_w - 48))
+        win_h = min(920, max(620, screen_h - 64))
         self.root.geometry(f"{win_w}x{win_h}+24+24")
-        self.root.minsize(960, 660)
+        self.root.minsize(850, 600)
 
         legacy_config_path = LEGACY_DATA_DIR / "config.json"
         legacy_config = load_json(CONFIG_PATH, None)
