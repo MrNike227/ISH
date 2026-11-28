@@ -174,7 +174,27 @@ class ReleaseBuildTests(unittest.TestCase):
         from main import migrate_update_repository
         config = {"update_repo": "MrNike227/MoyaIshka_v4.1.1"}
         self.assertTrue(migrate_update_repository(config))
-        self.assertEqual(config["update_repo"], "MrNike227/MoyaIshka")
+        self.assertEqual(config["update_repo"], "MrNike227/ISH")
+
+    def test_renamed_ish_repository_is_migrated_for_updates_and_pull_requests(self):
+        from main import migrate_update_repository
+        config = {
+            "update_repo": "MrNike227/MoyaIshka",
+            "github_pr_repo": "MrNike227/MoyaIshka",
+        }
+        self.assertTrue(migrate_update_repository(config))
+        self.assertEqual(config["update_repo"], "MrNike227/ISH")
+        self.assertEqual(config["github_pr_repo"], "MrNike227/ISH")
+
+    def test_custom_pull_request_repository_is_preserved(self):
+        from main import migrate_update_repository
+        config = {
+            "update_repo": "someone/custom-fork",
+            "github_pr_repo": "someone/custom-pr-fork",
+        }
+        self.assertFalse(migrate_update_repository(config))
+        self.assertEqual(config["update_repo"], "someone/custom-fork")
+        self.assertEqual(config["github_pr_repo"], "someone/custom-pr-fork")
 
     def test_custom_update_repository_is_preserved(self):
         from main import migrate_update_repository

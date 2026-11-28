@@ -14,19 +14,31 @@ MAX_CONTEXT_MESSAGES = 32
 MAX_ATTACHMENT_CHARS = 40_000
 
 LEGACY_UPDATE_REPOSITORIES = frozenset({
+    "MrNike227/MoyaIshka",
     "MrNike227/MoyaIshka_v4.1.1",
 })
 
 
 def migrate_update_repository(config: dict[str, Any]) -> bool:
-    """Migrate only known obsolete defaults; preserve user-selected repositories."""
+    """Move known legacy updater/PR defaults to the current ISH repository."""
+    changed = False
     current = str(config.get("update_repo", "")).strip()
     if not current or current in LEGACY_UPDATE_REPOSITORIES:
         target = str(DEFAULT_CONFIG["update_repo"])
-        changed = current != target
-        config["update_repo"] = target
-        return changed
-    return False
+        if current != target:
+            config["update_repo"] = target
+            changed = True
+
+    # Older installs also persisted the repository used for creating PRs.
+    # Preserve a deliberately selected custom repository.
+    if "github_pr_repo" in config:
+        pr_repository = str(config.get("github_pr_repo", "")).strip()
+        if not pr_repository or pr_repository in LEGACY_UPDATE_REPOSITORIES:
+            target = str(DEFAULT_CONFIG["github_pr_repo"])
+            if pr_repository != target:
+                config["github_pr_repo"] = target
+                changed = True
+    return changed
 
 
 def user_data_dir() -> Path:
