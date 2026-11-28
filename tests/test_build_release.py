@@ -7,6 +7,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseBuildTests(unittest.TestCase):
+    def test_application_release_version_is_433(self):
+        config = (ROOT / "app_configuration.py").read_text(encoding="utf-8")
+        self.assertIn('APP_VERSION = "4.3.3"', config)
+        version = (ROOT / "version_info.txt").read_text(encoding="utf-8")
+        self.assertIn("filevers=(4, 3, 3, 0)", version)
+        self.assertIn("prodvers=(4, 3, 3, 0)", version)
+
     def test_build_uses_onedir_and_manifested_zip(self):
         build = (ROOT / "BUILD_EXE.bat").read_text(encoding="utf-8-sig")
         self.assertIn("--onedir --contents-directory _internal", build)
@@ -25,6 +32,10 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('--add-data "conversation_store.py;source_project"', build)
         self.assertIn('--add-data "secure_storage.py;source_project"', build)
         self.assertIn('--add-data "PLAN_4.3.2_RU.md;source_project"', build)
+        self.assertIn('--add-data "shared_knowledge.py;source_project"', build)
+        self.assertIn('--add-data "SHARED_KNOWLEDGE_SETUP_RU.md;source_project"', build)
+        self.assertIn('--add-data "PLAN_4.3.3_RU.md;source_project"', build)
+        self.assertTrue((ROOT / "PLAN_4.3.3_RU.md").is_file())
         self.assertTrue((ROOT / "PLAN_4.3.2_RU.md").is_file())
         self.assertIn('--add-data "app_configuration.py;source_project"', build)
         self.assertIn('--add-data "app_helpers.py;source_project"', build)
@@ -93,6 +104,11 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('"PLAN_4.2.7_RU.md"', workspace_source)
         self.assertIn('"PLAN_4.2.8_RU.md"', workspace_source)
         self.assertIn('"PLAN_4.3.2_RU.md"', workspace_source)
+        self.assertIn('"shared_knowledge.py"', workspace_source)
+        self.assertIn('"SHARED_KNOWLEDGE_SETUP_RU.md"', workspace_source)
+        self.assertIn('"PLAN_4.3.3_RU.md"', workspace_source)
+        self.assertIn('"sql/shared_knowledge.sql"', workspace_source)
+        self.assertIn('"tests/test_shared_knowledge.py"', workspace_source)
         self.assertIn('"tests/test_multi_file_diff_recovery.py"', workspace_source)
         self.assertIn('"temporary_storage.py"', workspace_source)
         self.assertIn('"conversation_store.py"', workspace_source)
