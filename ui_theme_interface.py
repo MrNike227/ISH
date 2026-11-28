@@ -114,13 +114,14 @@ class UIThemeMixin:
                 padding=(11, 8), anchor="w", font=(self.font_family, 10),
             )
             self.style.map(
-                nav_style, background=[("active", colors["panel2"])],
-                foreground=[("active", colors["text"])],
+                nav_style, background=[("pressed", colors["select"]), ("active", colors["panel2"])],
+                foreground=[("pressed", colors["text"]), ("active", colors["text"])],
             )
         self.style.configure("TCheckbutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TRadiobutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TScale", background=colors["panel"], troughcolor=colors["input"], sliderthickness=16)
-        self.style.configure("Sidebar.TSeparator", background=colors["border"])\n        self.style.configure("Status.TLabel", background=colors["bg"], foreground=colors["muted"], font=(self.font_family, 9))
+        self.style.configure("Sidebar.TSeparator", background=colors["border"])
+        self.style.configure("Eyebrow.TLabel", background=colors["bg"], foreground=colors["muted"], font=(self.font_family, 8, "bold"))
 
         text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "improve_prompt_box", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
         for widget in text_widgets:
@@ -140,6 +141,14 @@ class UIThemeMixin:
                     fill=colors[fill_key], border=colors["border"],
                     surface=colors["bg"],
                 )
+        if hasattr(self, "sidebar_brand"):
+            self.sidebar_brand.configure(bg=colors["sidebar"])
+            self.sidebar_brand_mark.configure(bg=colors["sidebar"])
+            self.sidebar_brand_text.configure(bg=colors["sidebar"])
+            self.sidebar_brand_title.configure(bg=colors["sidebar"], fg=colors["text"])
+            self.sidebar_brand_subtitle.configure(bg=colors["sidebar"], fg=colors["muted"])
+        if hasattr(self, "chat_list_frame"):
+            self.chat_list_frame.configure(bg=colors["sidebar"])
         if hasattr(self, "chat_list_canvas"):
             self.chat_list_canvas.configure(bg=colors["sidebar"], highlightbackground=colors["sidebar"])
             self.chat_list_inner.configure(bg=colors["sidebar"])

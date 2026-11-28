@@ -105,7 +105,10 @@ class UIPageMixin:
             self.topbar_subtitle.grid()
         else:
             self.topbar_subtitle.grid_remove()
-        self.topbar_status.grid_remove() if bucket == "compact" else self.topbar_status.grid()
+        if bucket == "compact":
+            self.topbar_status.grid_remove()
+        else:
+            self.topbar_status.grid()
         self.topbar_version.configure(padx=8 if bucket == "compact" else 12, pady=5)
         if hasattr(self, "chat_mode_combo"):
             self.chat_mode_combo.configure(width=14 if bucket == "compact" else 17)
@@ -134,6 +137,7 @@ class UIPageMixin:
 
     def _build_sidebar(self) -> None:
         brand = tk.Frame(self.sidebar, bg=self.colors["sidebar"], bd=0, highlightthickness=0)
+        self.sidebar_brand = brand
         brand.pack(fill="x", pady=(0, 22))
         mark = tk.Canvas(
             brand, width=48, height=48, bg=self.colors["sidebar"],
@@ -144,17 +148,21 @@ class UIPageMixin:
             24, 23, text="✦", fill="#D9C8FF",
             font=("Segoe UI Symbol", 25, "bold"),
         )
+        self.sidebar_brand_mark = mark
         mark.pack(side="left", padx=(0, 12))
         brand_text = tk.Frame(brand, bg=self.colors["sidebar"], bd=0)
+        self.sidebar_brand_text = brand_text
         brand_text.pack(side="left", fill="y", pady=(5, 0))
-        tk.Label(
+        self.sidebar_brand_title = tk.Label(
             brand_text, text="Моя ИИшка", bg=self.colors["sidebar"],
             fg=self.colors["text"], font=(self.font_family, 14, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
+        )
+        self.sidebar_brand_title.pack(anchor="w")
+        self.sidebar_brand_subtitle = tk.Label(
             brand_text, text="ТВОЙ ИИ-ПОМОЩНИК", bg=self.colors["sidebar"],
             fg=self.colors["muted"], font=(self.font_family, 8, "bold"),
-        ).pack(anchor="w", pady=(3, 0))
+        )
+        self.sidebar_brand_subtitle.pack(anchor="w", pady=(3, 0))
 
         ttk.Label(
             self.sidebar, text="РАБОЧЕЕ ПРОСТРАНСТВО",
@@ -206,6 +214,7 @@ class UIPageMixin:
         self.recent_count_label.pack(side="right")
 
         list_frame = tk.Frame(self.sidebar, bg=self.colors["sidebar"], bd=0, highlightthickness=0)
+        self.chat_list_frame = list_frame
         list_frame.pack(fill="both", expand=True)
         self.chat_list_canvas = tk.Canvas(
             list_frame, bg=self.colors["sidebar"], bd=0, highlightthickness=0,
@@ -247,7 +256,7 @@ class UIPageMixin:
         title_box.grid(row=0, column=0, sticky="w")
         ttk.Label(
             title_box, text="ВАШЕ ПРОСТРАНСТВО",
-            style="Section.TLabel",
+            style="Eyebrow.TLabel",
         ).pack(anchor="w", pady=(0, 3))
         self.chat_name_label = ttk.Label(
             title_box, textvariable=self.chat_title_var,
@@ -339,7 +348,7 @@ class UIPageMixin:
         attachment_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 7))
         ttk.Label(
             attachment_row, text="СООБЩЕНИЕ",
-            style="Section.TLabel",
+            style="Eyebrow.TLabel",
         ).pack(side="left")
         ttk.Label(
             attachment_row, textvariable=self.attachment_label_var,
