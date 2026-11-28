@@ -2,9 +2,9 @@
 """Reusable Tkinter UI components for ISH."""
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from tkinter import ttk
-import math
 
 
 class RoundedCard(tk.Frame):
