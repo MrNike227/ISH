@@ -170,7 +170,7 @@ class UIPageMixin:
                 add="+",
             )
 
-    def _build_sidebar(self) -> None>
+    def _build_sidebar(self) -> None:
         brand = tk.Frame(self.sidebar, bg=self.colors["sidebar"], bd=0, highlightthickness=0)
         self.sidebar_brand = brand
         brand.pack(fill="x", pady=(0, 22))
