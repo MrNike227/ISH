@@ -941,7 +941,11 @@ class ChatInterfaceMixin:
                     self._set_status("Голосовой ввод остановлен или не выполнен")
                 elif event == "improvement_analysis":
                     self.improvement_analysis_busy = False
-                    suggestions, automatic, analyzed_target = payload
+                    if len(payload) >= 4:
+                        suggestions, automatic, analyzed_target, verification_report = payload
+                    else:
+                        suggestions, automatic, analyzed_target = payload
+                        verification_report = {"checked": len(suggestions), "accepted": len(suggestions), "rejected": []}
                     self.improvement_suggestions_target = str(analyzed_target)
                     self.improvement_suggestions = list(suggestions)
                     try:
@@ -955,16 +959,35 @@ class ChatInterfaceMixin:
                         pass
                     self.improvement_listbox.delete(0, "end")
                     for index, item in enumerate(self.improvement_suggestions, 1):
-                        self.improvement_listbox.insert("end", f"{index}. {item['title']}")
+                        self.improvement_listbox.insert("end", f"✓ {index}. {item['title']}")
+                    rejected = verification_report.get("rejected", []) if isinstance(verification_report, dict) else []
                     if self.improvement_suggestions:
                         self.improvement_listbox.selection_set(0)
                         self._show_selected_improvement()
-                        self.improve_status_var.set(f"Автоанализ: найдено предложений — {len(self.improvement_suggestions)}.")
+                        self.improve_status_var.set(
+                            f"Проверка актуального кода: подтверждено {len(self.improvement_suggestions)}, "
+                            f"отклонено неподтверждённых кандидатов — {len(rejected)}."
+                        )
                     else:
-                        self.improve_status_var.set("Автоанализ завершён: существенных улучшений не найдено.")
+                        if rejected:
+                            reasons = "\n".join(
+                                f"• {item.get('title', 'Кандидат')}: {item.get('reason', 'нет подтверждения')}"
+                                for item in rejected[:3]
+                            )
+                            result_text = (
+                                f"Подтверждённых проблем не найдено. Отклонено кандидатов: {len(rejected)}.\n\n"
+                                f"Причины:\n{reasons}\n\n"
+                                "Это означает, что текущий код не подтвердил точные фрагменты или предлагаемые замены."
+                            )
+                            self.improve_status_var.set(
+                                f"Проверка завершена: подтверждено 0, отклонено {len(rejected)}."
+                            )
+                        else:
+                            result_text = "Проверка завершена: в актуальном коде подтверждённых проблем не найдено."
+                            self.improve_status_var.set("Проверка завершена: подтверждённых проблем не найдено.")
                         self.improvement_preview.configure(state="normal")
                         self.improvement_preview.delete("1.0", "end")
-                        self.improvement_preview.insert("1.0", "Существенных улучшений не найдено.")
+                        self.improvement_preview.insert("1.0", result_text)
                         self.improvement_preview.configure(state="disabled")
                 elif event == "improvement_analysis_error":
                     self.improvement_analysis_busy = False

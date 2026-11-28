@@ -41,6 +41,7 @@ def _top_level_imports(path: str) -> tuple[str, list[ast.Import | ast.ImportFrom
 class ImportOrganizationTests(unittest.TestCase):
     ORDERED_MODULES = (
         "main.py",
+        "improvement_verification.py",
         "cloud_sync.py",
         "github_pr.py",
         "google_drive_sync.py",
