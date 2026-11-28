@@ -73,8 +73,12 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("create_skill", plugin_interface.PluginInterfaceMixin.__dict__)
         self.assertIn("save_settings", settings_interface.SettingsInterfaceMixin.__dict__)
 
-    def test_runtime_globals_are_bound_in_new_modules(self):
-        self.assertIs(app_initialization_interface.APP_VERSION, main.APP_VERSION)
+    def test_runtime_globals_are_selectively_bound_in_new_modules(self):
+        self.assertIs(app_initialization_interface.APP_NAME, main.APP_NAME)
+        self.assertNotIn("APP_VERSION", app_initialization_interface.__dict__)
+        init_report = main._FEATURE_MODULE_BINDING_REPORT["app_initialization_interface"]
+        self.assertIn("APP_NAME", init_report["required"])
+        self.assertNotIn("APP_VERSION", init_report["bound"])
         self.assertIs(ui_pages_interface.tk, main.tk)
         self.assertIs(model_settings_interface.normalize_url, main.normalize_url)
         self.assertIs(app_lifecycle_interface.DATA_DIR, main.DATA_DIR)
