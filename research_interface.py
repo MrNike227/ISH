@@ -124,15 +124,12 @@ class ResearchInterfaceMixin:
         except Exception as exc:
             self.events.put(("research_error", {"query": query, "error": str(exc), "automatic": automatic}))
 
-    def save_research_settings(self, show_message: bool = True) -> None:
-        try:
-            interval = int(self.research_interval_var.get())
-            results = int(self.research_results_var.get())
-            pages = int(self.research_fetch_var.get())
-        except (ValueError, AttributeError):
-            messagebox.showerror("Настройки исследования", "Проверь значения интервала и количества страниц.")
-            return
-        self.config.update({
+    def _collect_research_settings(self) -> dict[str, Any]:
+        """Read and normalize the current research controls without side effects."""
+        interval = int(self.research_interval_var.get())
+        results = int(self.research_results_var.get())
+        pages = int(self.research_fetch_var.get())
+        return {
             "web_search_enabled": bool(self.web_enabled_var.get()),
             "auto_search_current": bool(self.auto_search_current_var.get()),
             "use_research_library": bool(self.use_research_library_var.get()),
@@ -143,9 +140,35 @@ class ResearchInterfaceMixin:
             "research_interval_hours": max(1, min(interval, 48)),
             "research_results_limit": max(1, min(results, 10)),
             "research_fetch_pages": max(0, min(pages, 5)),
-        })
+        }
+
+    def _persist_research_settings(self, settings: dict[str, Any]) -> None:
+        """Persist normalized research settings locally and mark the cloud snapshot dirty."""
+        self.config.update(settings)
         self.config["cloud_modified_at"] = now_iso()
         atomic_json_save(CONFIG_PATH, self.config)
+
+    def save_research_settings_on_close(self) -> bool:
+        """Save pending research-page edits without dialogs or scheduling new work."""
+        try:
+            settings = self._collect_research_settings()
+            self._persist_research_settings(settings)
+        except Exception as exc:
+            # Closing must never be blocked by a bad control value or a disk error.
+            self._research_settings_shutdown_saved = False
+            self._research_settings_shutdown_error = str(exc)
+            return False
+        self._research_settings_shutdown_saved = True
+        self._research_settings_shutdown_error = ""
+        return True
+
+    def save_research_settings(self, show_message: bool = True) -> None:
+        try:
+            settings = self._collect_research_settings()
+        except (ValueError, AttributeError):
+            messagebox.showerror("Настройки исследования", "Проверь значения интервала и количества страниц.")
+            return
+        self._persist_research_settings(settings)
         self._schedule_cloud_sync()
         self.research_status_var.set("Настройки исследования сохранены.")
         if show_message:

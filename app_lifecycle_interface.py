@@ -19,6 +19,13 @@ class AppLifecycleMixin:
 
     def on_close(self) -> None:
         try:
+            # Persist unsaved research-page edits before stopping timers and destroying Tk.
+            # This path is local-only: it must not start a new cloud sync or background job.
+            try:
+                self.save_research_settings_on_close()
+            except Exception:
+                # A save failure must not prevent the application from closing cleanly.
+                pass
             self.resource_governor.stop()
             if self.voice_cancel_event is not None:
                 self.voice_cancel_event.set()
