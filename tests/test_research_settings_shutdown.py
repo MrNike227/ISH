@@ -27,17 +27,20 @@ class _Text:
 
 class ResearchSettingsShutdownTests(unittest.TestCase):
     def _research_app(self):
-        return SimpleNamespace(
-            config={"preserved_setting": "keep"},
-            web_enabled_var=_Value(True),
-            auto_search_current_var=_Value(False),
-            use_research_library_var=_Value(True),
-            research_auto_var=_Value(True),
-            research_topics_box=_Text("  Python updates  \n"),
-            research_interval_var=_Value("96"),
-            research_results_var=_Value("99"),
-            research_fetch_var=_Value("-2"),
-        )
+        class ResearchApp(research_interface.ResearchInterfaceMixin):
+            pass
+
+        app = ResearchApp()
+        app.config = {"preserved_setting": "keep"}
+        app.web_enabled_var = _Value(True)
+        app.auto_search_current_var = _Value(False)
+        app.use_research_library_var = _Value(True)
+        app.research_auto_var = _Value(True)
+        app.research_topics_box = _Text("  Python updates  \n")
+        app.research_interval_var = _Value("96")
+        app.research_results_var = _Value("99")
+        app.research_fetch_var = _Value("-2")
+        return app
 
     def test_shutdown_save_persists_current_controls_and_normalizes_limits(self):
         app = self._research_app()
@@ -92,7 +95,6 @@ class ResearchSettingsShutdownTests(unittest.TestCase):
             self.assertEqual(config["research_topics"], "Python updates")
 
         with mock.patch.object(research_interface, "atomic_json_save", side_effect=record_save):
-            app.on_close = lambda: None
             # Invoke the real lifecycle implementation on an object that also has
             # the research mixin method, as the production ISHApp does.
             class ClosableResearchApp(
