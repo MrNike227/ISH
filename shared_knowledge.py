@@ -144,7 +144,12 @@ class SharedKnowledgeClient:
         return result[0]
 
     def search(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
-        term = sanitize_public_text(query, max_chars=MAX_QUERY_CHARS)
+        if not isinstance(query, str):
+            raise SharedKnowledgeError("Поисковый запрос должен быть строкой.")
+        term = query.replace("\\x00", "").strip()
+        term = SECRET_RE.sub("", term)
+        term = EMAIL_RE.sub("", term)
+        term = PHONE_RE.sub("", term)
         # Restrict filter characters to avoid PostgREST filter injection.
         term = re.sub(r"[^\w\s.-]", " ", term, flags=re.UNICODE).strip()[:MAX_QUERY_CHARS]
         if len(term) < 2:
