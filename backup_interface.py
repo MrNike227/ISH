@@ -657,7 +657,7 @@ class BackupInterfaceMixin:
             return
         folder = self._backup_directory()
         selected = filedialog.askopenfilename(
-            title="Выбери резервную копию Моей ИИшки",
+            title="Выбери резервную копию ISH",
             initialdir=str(folder if folder.exists() else folder.parent),
             filetypes=[("Резервные копии ISH", "*.zip")],
         )
@@ -706,13 +706,28 @@ class BackupInterfaceMixin:
         dialog = tk.Toplevel(self.root)
         dialog.title("Резервные копии Google Drive")
         dialog.transient(self.root)
+        dialog.configure(bg=self.colors["bg"])
         dialog.geometry("660x390")
         dialog.minsize(520, 300)
         frame = ttk.Frame(dialog, padding=12)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="Выбери зашифрованную резервную копию. Перед восстановлением текущие данные будут сохранены.", wraplength=620).pack(anchor="w", pady=(0, 8))
-        self.cloud_backup_listbox = tk.Listbox(frame, height=12, exportselection=False)
-        self.cloud_backup_listbox.pack(fill="both", expand=True)
+        list_frame = ttk.Frame(frame, style="Panel.TFrame")
+        list_frame.pack(fill="both", expand=True)
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        self.cloud_backup_listbox = tk.Listbox(
+            list_frame, height=12, exportselection=False,
+            relief="flat", borderwidth=0, highlightthickness=1,
+            font=(self.font_family, 10),
+            bg=self.colors["panel2"], fg=self.colors["text"],
+            selectbackground=self.colors["select"], selectforeground=self.colors["text"],
+            highlightbackground=self.colors["border"], highlightcolor=self.colors["accent"],
+        )
+        cloud_list_scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.cloud_backup_listbox.yview)
+        self.cloud_backup_listbox.configure(yscrollcommand=cloud_list_scroll.set)
+        self.cloud_backup_listbox.grid(row=0, column=0, sticky="nsew")
+        cloud_list_scroll.grid(row=0, column=1, sticky="ns")
         self.cloud_backup_status_var = tk.StringVar(value="Получаю список резервных копий Google Drive…")
         ttk.Label(frame, textvariable=self.cloud_backup_status_var, wraplength=620).pack(anchor="w", pady=(8, 6))
         actions = ttk.Frame(frame)
@@ -861,13 +876,28 @@ class BackupInterfaceMixin:
         dialog = tk.Toplevel(self.root)
         dialog.title("Резервные копии Supabase Storage")
         dialog.transient(self.root)
+        dialog.configure(bg=self.colors["bg"])
         dialog.geometry("660x390")
         dialog.minsize(520, 300)
         frame = ttk.Frame(dialog, padding=12)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="Выбери зашифрованный архив Supabase. Перед восстановлением текущие данные будут сохранены.", wraplength=620).pack(anchor="w", pady=(0, 8))
-        self.supabase_backup_listbox = tk.Listbox(frame, height=12, exportselection=False)
-        self.supabase_backup_listbox.pack(fill="both", expand=True)
+        list_frame = ttk.Frame(frame, style="Panel.TFrame")
+        list_frame.pack(fill="both", expand=True)
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        self.supabase_backup_listbox = tk.Listbox(
+            list_frame, height=12, exportselection=False,
+            relief="flat", borderwidth=0, highlightthickness=1,
+            font=(self.font_family, 10),
+            bg=self.colors["panel2"], fg=self.colors["text"],
+            selectbackground=self.colors["select"], selectforeground=self.colors["text"],
+            highlightbackground=self.colors["border"], highlightcolor=self.colors["accent"],
+        )
+        supabase_list_scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.supabase_backup_listbox.yview)
+        self.supabase_backup_listbox.configure(yscrollcommand=supabase_list_scroll.set)
+        self.supabase_backup_listbox.grid(row=0, column=0, sticky="nsew")
+        supabase_list_scroll.grid(row=0, column=1, sticky="ns")
         self.supabase_backup_status_var = tk.StringVar(value="Получаю список резервных копий Supabase…")
         ttk.Label(frame, textvariable=self.supabase_backup_status_var, wraplength=620).pack(anchor="w", pady=(8, 6))
         actions = ttk.Frame(frame)

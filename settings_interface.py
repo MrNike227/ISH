@@ -64,7 +64,7 @@ class SettingsInterfaceMixin:
             return False
         self.api_key = self.api_key_var.get().strip() if hasattr(self, "api_key_var") else self.api_key
         self.config.update({
-            "assistant_name": self.name_var.get().strip() or "Ишка",
+            "assistant_name": self.name_var.get().strip() or "ISH",
             "role": self.role_var.get().strip(),
             "personality": self.personality_var.get().strip(),
             "style": self.style_var.get().strip(),

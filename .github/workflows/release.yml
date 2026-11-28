@@ -1,4 +1,4 @@
-name: Build Windows release — verified 4.3.2 onedir
+name: Build Windows release — verified 4.3.3 onedir
 
 on:
   push:
@@ -93,7 +93,7 @@ jobs:
 
       - name: Verify package manifest and all file hashes
         shell: pwsh
-        run: python -c "from updater_helper import validate_app_directory; print('Validated package:', validate_app_directory('dist/ISH', '4.3.2')['version'])"
+        run: python -c "from updater_helper import validate_app_directory; print('Validated package:', validate_app_directory('dist/ISH', '4.3.3')['version'])"
 
       - name: Verify onedir EXE starts without Python on PATH
         shell: pwsh
@@ -123,13 +123,13 @@ jobs:
           if (-not (Test-Path 'dist/ISH.zip')) { throw 'Onedir ZIP package was not created.' }
           if (-not (Test-Path 'dist/ISH.zip.sha256')) { throw 'ZIP SHA-256 sidecar was not created.' }
           $manifest = Get-Content 'dist/ISH/build_manifest.json' -Raw | ConvertFrom-Json
-          if ($manifest.version -ne '4.3.2') { throw "Unexpected package version: $($manifest.version)" }
+          if ($manifest.version -ne '4.3.3') { throw "Unexpected package version: $($manifest.version)" }
           if (@($manifest.files).Count -lt 100) { throw 'Onedir manifest unexpectedly contains too few runtime files.' }
 
       - name: Upload onedir package artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ISH-4.3.2-onedir
+          name: ISH-4.3.3-onedir
           path: |
             dist/ISH.zip
             dist/ISH.zip.sha256
@@ -137,7 +137,7 @@ jobs:
           retention-days: 14
 
       - name: Create release or replace assets
-        if: github.ref == 'refs/tags/v4.3.2' || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.3.2]'))
+        if: github.ref == 'refs/tags/v4.3.3' || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.3.2]'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

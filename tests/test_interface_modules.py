@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+import unittest.mock
 
 import main
 import app_configuration
@@ -207,6 +208,144 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertGreaterEqual(min(points[1::2]), 0)
         self.assertLessEqual(max(points[0::2]), 120)
         self.assertLessEqual(max(points[1::2]), 80)
+
+    def test_mousewheel_over_chat_text_scrolls_text_not_rounded_card_canvas(self):
+        class FakeRoot:
+            def __init__(self, widget):
+                self.widget = widget
+            def winfo_containing(self, _x, _y):
+                return self.widget
+
+        class FakeCanvas:
+            def __init__(self, master=None):
+                self.master = master
+                self.scrolls = []
+            def yview_scroll(self, steps, units):
+                self.scrolls.append((steps, units))
+
+        class FakeText:
+            def __init__(self, master=None):
+                self.master = master
+                self.scrolls = []
+            def yview_scroll(self, steps, units):
+                self.scrolls.append((steps, units))
+
+        class FakeListbox:
+            pass
+
+        class FakeTreeview:
+            pass
+
+        card = types.SimpleNamespace(content=object())
+        card_canvas = FakeCanvas(card)
+        card.canvas = card_canvas
+        text = FakeText(card_canvas)
+        app = object.__new__(chat_interface.ChatInterfaceMixin)
+        app.root = FakeRoot(text)
+        event = types.SimpleNamespace(x_root=10, y_root=10, delta=-120, num=0)
+        with unittest.mock.patch.object(chat_interface.tk, "Canvas", FakeCanvas), \
+             unittest.mock.patch.object(chat_interface.tk, "Text", FakeText), \
+             unittest.mock.patch.object(chat_interface.tk, "Listbox", FakeListbox), \
+             unittest.mock.patch.object(chat_interface.ttk, "Treeview", FakeTreeview):
+            result = app._on_global_mousewheel(event)
+        self.assertEqual(result, "break")
+        self.assertEqual(text.scrolls, [(1, "units")])
+        self.assertEqual(card_canvas.scrolls, [])
+
+    def test_mousewheel_over_recent_dialogs_scrolls_the_list_canvas(self):
+        class FakeRoot:
+            def __init__(self, widget):
+                self.widget = widget
+            def winfo_containing(self, _x, _y):
+                return self.widget
+
+        class FakeCanvas:
+            def __init__(self, master=None):
+                self.master = master
+                self.scrolls = []
+            def yview_scroll(self, steps, units):
+                self.scrolls.append((steps, units))
+
+        class FakeText:
+            pass
+
+        class FakeListbox:
+            pass
+
+        class FakeTreeview:
+            pass
+
+        sidebar = object()
+        list_canvas = FakeCanvas(sidebar)
+        hovered_card = types.SimpleNamespace(master=list_canvas)
+        app = object.__new__(chat_interface.ChatInterfaceMixin)
+        app.root = FakeRoot(hovered_card)
+        event = types.SimpleNamespace(x_root=10, y_root=10, delta=120, num=0)
+        with unittest.mock.patch.object(chat_interface.tk, "Canvas", FakeCanvas), \
+             unittest.mock.patch.object(chat_interface.tk, "Text", FakeText), \
+             unittest.mock.patch.object(chat_interface.tk, "Listbox", FakeListbox), \
+             unittest.mock.patch.object(chat_interface.ttk, "Treeview", FakeTreeview):
+            result = app._on_global_mousewheel(event)
+        self.assertEqual(result, "break")
+        self.assertEqual(list_canvas.scrolls, [(-1, "units")])
+
+    def test_redesigned_palette_has_distinct_chat_surfaces_and_clear_accent(self):
+        dark = ui_theme_interface.UIThemeMixin._palette_for_name("Тёмная")
+        light = ui_theme_interface.UIThemeMixin._palette_for_name("Светлая")
+        self.assertIn("user_bubble", dark)
+        self.assertIn("assistant_bubble", dark)
+        self.assertNotEqual(dark["user_bubble"], dark["assistant_bubble"])
+        self.assertNotEqual(dark["accent"], dark["sidebar"])
+        self.assertNotEqual(light["accent"], light["sidebar"])
+
+    def test_redesigned_workspace_uses_product_brand_and_fixed_composer_row(self):
+        source = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn('text="ISH"', source)
+        self.assertIn('text="ВАШЕ ПРОСТРАНСТВО"', source)
+        self.assertIn('brand_text, text="ISH"', source)
+        self.assertIn('page.rowconfigure(2, weight=0)', source)
+        self.assertIn('text="СООБЩЕНИЕ"', source)
+
+    def test_chat_messages_receive_separate_bubble_backgrounds(self):
+        source = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn('background=colors["user_bubble"]', source)
+        self.assertIn('background=colors["assistant_bubble"]', source)
+
+    def test_all_workspace_surfaces_follow_the_active_ish_theme(self):
+        pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        avatar = Path(main.__file__).resolve().parent.joinpath("avatar_widget.py").read_text(encoding="utf-8")
+        self.assertIn('bg=self.colors["topbar"]', pages)
+        self.assertIn('self.topbar.configure(bg=colors["topbar"])', theme)
+        self.assertIn('"research_page_canvas"', theme)
+        self.assertIn('"Treeview.Heading"', theme)
+        self.assertNotIn('bg="#171326"', pages)
+        self.assertIn('palette=self.colors', Path(voice_interface.__file__).read_text(encoding="utf-8"))
+        self.assertIn("def set_theme(self, palette", avatar)
+        self.assertIn('text=f"ISH · {self.name}"', avatar)
+
+    def test_long_text_and_lists_have_independent_scrollbars(self):
+        pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("self.instructions_scrollbar = instructions_scroll", pages)
+        self.assertIn("self.input_scrollbar = input_scroll", pages)
+        self.assertIn("research_topics_scroll", pages)
+        self.assertIn("research_preview_scroll", pages)
+        self.assertIn("skill_scroll", pages)
+        self.assertIn("improvement_list_scroll", pages)
+        self.assertIn("self._bind_nested_text_scrolling(self.instructions_box, canvas)", pages)
+        self.assertIn("self._bind_nested_text_scrolling(self.research_list, canvas)", pages)
+        backup = Path(backup_interface.__file__).read_text(encoding="utf-8")
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("cloud_list_scroll", backup)
+        self.assertIn("supabase_list_scroll", backup)
+        self.assertIn('"cloud_backup_listbox"', theme)
+        self.assertIn('"supabase_backup_listbox"', theme)
+
+    def test_assistant_name_fallbacks_use_ish(self):
+        settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
+        voice = Path(voice_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn('"assistant_name": self.name_var.get().strip() or "ISH"', settings)
+        self.assertIn('self.config.get("assistant_name", "ISH")', voice)
 
     def test_modern_workspace_features_are_part_of_existing_mixins(self):
         self.assertIn("RoundedCard", chat_interface.__dict__)

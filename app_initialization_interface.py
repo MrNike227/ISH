@@ -48,6 +48,8 @@ class ApplicationInitializationMixin:
             atomic_json_save(CONFIG_PATH, self.config)
         if migrate_update_repository(self.config):
             atomic_json_save(CONFIG_PATH, self.config)
+        if migrate_assistant_name(self.config):
+            atomic_json_save(CONFIG_PATH, self.config)
         # Improve readability for users upgrading from the former 10pt default.
         # Keep an explicitly selected font family and any larger custom size.
         if isinstance(legacy_config, dict) and "font_family" not in legacy_config:

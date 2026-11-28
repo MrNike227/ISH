@@ -211,6 +211,7 @@ MAX_CONTEXT_MESSAGES = _app_configuration.MAX_CONTEXT_MESSAGES
 MAX_ATTACHMENT_CHARS = _app_configuration.MAX_ATTACHMENT_CHARS
 LEGACY_UPDATE_REPOSITORIES = _app_configuration.LEGACY_UPDATE_REPOSITORIES
 migrate_update_repository = _app_configuration.migrate_update_repository
+migrate_assistant_name = _app_configuration.migrate_assistant_name
 user_data_dir = _app_configuration.user_data_dir
 default_backup_directory = _app_configuration.default_backup_directory
 DATA_DIR = _app_configuration.DATA_DIR

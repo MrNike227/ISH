@@ -18,28 +18,38 @@ class UIThemeMixin:
     def _palette_for_name(theme_name: str) -> dict[str, str]:
         if theme_name != "Светлая":
             return {
-                "bg": "#0B1220", "sidebar": "#0A1020", "surface": "#111C2F",
-                "panel": "#17243A", "panel2": "#1B2B45", "input": "#0D1729",
-                "text": "#ECF2FC", "muted": "#91A3BE", "accent": "#8B76C5",
-                "accent_hover": "#7660B1", "select": "#302644", "border": "#26364E",
-                "user_bubble": "#243B62", "assistant_bubble": "#18283F",
-                "success": "#56D6A0", "danger": "#FF8585", "hint": "#8795AD",
-                "recent_card": "#111A2B", "recent_hover": "#1B2940",
-                "recent_selected": "#29213D", "recent_border": "#26364E",
-                "recent_selected_border": "#8068B6", "check_accent": "#4B356F",
-                "check_border": "#8A79A5",
+                "bg": "#090E1B", "sidebar": "#0D1424", "surface": "#111B2E",
+                "panel": "#151F34", "panel2": "#1C2942", "input": "#0C1527",
+                "text": "#F1F2FF", "muted": "#9AA8C2", "accent": "#A78BFA",
+                "accent_hover": "#8B5CF6", "select": "#302447", "border": "#293650",
+                "user_bubble": "#30264D", "assistant_bubble": "#19283D",
+                "success": "#65D9B0", "danger": "#FF8294", "hint": "#8291AD",
+                "recent_card": "#111A2C", "recent_hover": "#1B2940",
+                "recent_selected": "#281F40", "recent_border": "#293650",
+                "recent_selected_border": "#A78BFA", "check_accent": "#5B3D91",
+                "check_border": "#9885B9",
+                "topbar": "#10172A", "topbar_mark": "#32254E",
+                "topbar_mark_border": "#8065B5", "topbar_icon": "#E5D7FF",
+                "topbar_muted": "#B4A8CC", "topbar_status": "#251D3A",
+                "topbar_status_text": "#D7C8F5", "topbar_version": "#34264F",
+                "topbar_version_text": "#EADFFF",
             }
         return {
-            "bg": "#F3F5FA", "sidebar": "#E9EDF5", "surface": "#FFFFFF",
-            "panel": "#FFFFFF", "panel2": "#F7F8FC", "input": "#FAFBFE",
-            "text": "#20243A", "muted": "#68718A", "accent": "#66508F",
-            "accent_hover": "#554078", "select": "#E9E2F4", "border": "#DCE1EB",
-            "user_bubble": "#E4ECFF", "assistant_bubble": "#F4F7FC",
+            "bg": "#F4F6FB", "sidebar": "#EAEDF6", "surface": "#FFFFFF",
+            "panel": "#FFFFFF", "panel2": "#F7F5FC", "input": "#F8F7FC",
+            "text": "#202238", "muted": "#68718A", "accent": "#7452B8",
+            "accent_hover": "#5F3F9D", "select": "#E9E1F7", "border": "#DCE1EC",
+            "user_bubble": "#EDE7FB", "assistant_bubble": "#F5F7FC",
             "success": "#168568", "danger": "#C24141", "hint": "#75849A",
             "recent_card": "#FFFFFF", "recent_hover": "#F4F0FA",
-            "recent_selected": "#EDE7F6", "recent_border": "#DCE1EB",
-            "recent_selected_border": "#8068B6", "check_accent": "#514078",
+            "recent_selected": "#EDE7F8", "recent_border": "#DCE1EC",
+            "recent_selected_border": "#7452B8", "check_accent": "#5B4388",
             "check_border": "#87779D",
+            "topbar": "#2A2140", "topbar_mark": "#463266",
+            "topbar_mark_border": "#8E75BD", "topbar_icon": "#F1E9FF",
+            "topbar_muted": "#CFC3E8", "topbar_status": "#3A2D55",
+            "topbar_status_text": "#F1E8FF", "topbar_version": "#483365",
+            "topbar_version_text": "#F5EEFF",
         }
 
     def _palette_for_theme(self) -> dict[str, str]:
@@ -59,7 +69,7 @@ class UIThemeMixin:
         self.style.configure("TNotebook", borderwidth=0)
         self.style.configure("TCombobox", padding=(7, 6), font=(self.font_family, 10))
         self.style.configure("TEntry", padding=(8, 7), font=(self.font_family, 10))
-        self.style.configure("TScrollbar", gripcount=0, borderwidth=0, arrowsize=10, width=8)
+        self.style.configure("TScrollbar", gripcount=0, borderwidth=0, arrowsize=10, width=9)
         self.style.configure("TLabelframe", padding=12, borderwidth=1, relief="solid")
         self.style.configure("TLabelframe.Label", font=(self.font_family, 11, "bold"))
         self.style.configure("TCheckbutton", padding=(2, 5), font=(self.font_family, 10))
@@ -70,6 +80,15 @@ class UIThemeMixin:
         colors = self._palette_for_theme()
         self.colors = colors
         self.root.configure(bg=colors["bg"])
+        if hasattr(self, "topbar"):
+            self.topbar.configure(bg=colors["topbar"])
+            self.topbar_logo.configure(bg=colors["topbar"])
+            self.topbar_logo.itemconfigure("brand_mark", fill=colors["topbar_mark"], outline=colors["topbar_mark_border"])
+            self.topbar_logo.itemconfigure("brand_icon", fill=colors["topbar_icon"])
+            self.topbar_name.configure(bg=colors["topbar"], fg="#FFFFFF")
+            self.topbar_subtitle.configure(bg=colors["topbar"], fg=colors["topbar_muted"])
+            self.topbar_status.configure(bg=colors["topbar_status"], fg=colors["topbar_status_text"])
+            self.topbar_version.configure(bg=colors["topbar_version"], fg=colors["topbar_version_text"])
         self.root.after_idle(self._apply_windows_titlebar_theme)
         self.shell.configure(style="Main.TFrame")
         self.sidebar.configure(style="Sidebar.TFrame")
@@ -90,7 +109,7 @@ class UIThemeMixin:
         self.style.configure("Brand.TLabel", background=colors["sidebar"], foreground=colors["text"], font=(self.font_family, 15, "bold"))
         self.style.configure("BrandSub.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 8, "bold"))
         self.style.configure("SidebarFooter.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9))
-        self.style.configure("PageTitle.TLabel", background=colors["bg"], foreground=colors["text"], font=(self.font_family, 23, "bold"))
+        self.style.configure("PageTitle.TLabel", background=colors["bg"], foreground=colors["text"], font=(self.font_family, 21, "bold"))
         self.style.configure("Section.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9, "bold"))
         self.style.configure("TEntry", fieldbackground=colors["input"], foreground=colors["text"], insertcolor=colors["text"], borderwidth=1, relief="flat", bordercolor=colors["border"], lightcolor=colors["border"], darkcolor=colors["border"], padding=(8, 7))
         self.style.map("TEntry", bordercolor=[("focus", colors["accent"])])
@@ -114,14 +133,35 @@ class UIThemeMixin:
                 padding=(11, 8), anchor="w", font=(self.font_family, 10),
             )
             self.style.map(
-                nav_style, background=[("active", colors["panel2"])],
-                foreground=[("active", colors["text"])],
+                nav_style, background=[("pressed", colors["select"]), ("active", colors["panel2"])],
+                foreground=[("pressed", colors["text"]), ("active", colors["text"])],
             )
         self.style.configure("TCheckbutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TRadiobutton", background=colors["panel"], foreground=colors["text"])
+        self.style.configure(
+            "Treeview", background=colors["panel2"], fieldbackground=colors["panel2"],
+            foreground=colors["text"], bordercolor=colors["border"], rowheight=28,
+        )
+        self.style.map(
+            "Treeview",
+            background=[("selected", colors["select"])],
+            foreground=[("selected", colors["text"])],
+        )
+        self.style.configure(
+            "Treeview.Heading", background=colors["panel"], foreground=colors["text"],
+            relief="flat", font=(self.font_family, 9, "bold"),
+        )
+        self.style.map("Treeview.Heading", background=[("active", colors["select"])])
+        self.style.configure("TNotebook.Tab", background=colors["panel2"], foreground=colors["text"], padding=(10, 7))
+        self.style.map("TNotebook.Tab", background=[("selected", colors["select"])])
         self.style.configure("TScale", background=colors["panel"], troughcolor=colors["input"], sliderthickness=16)
         self.style.configure("Sidebar.TSeparator", background=colors["border"])
+        self.style.configure("Eyebrow.TLabel", background=colors["bg"], foreground=colors["muted"], font=(self.font_family, 8, "bold"))
 
+        for canvas_name in ("settings_page_canvas", "windows_page_canvas", "workshop_page_canvas", "research_page_canvas"):
+            page_canvas = getattr(self, canvas_name, None)
+            if page_canvas is not None:
+                page_canvas.configure(bg=colors["bg"], highlightbackground=colors["bg"])
         text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "improve_prompt_box", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
         for widget in text_widgets:
             if widget:
@@ -129,7 +169,7 @@ class UIThemeMixin:
                 is_composer = widget is getattr(self, "input_box", None)
                 bg = colors["surface"] if is_chat else (colors["input"] if is_composer else colors["panel2"])
                 widget.configure(bg=bg, fg=colors["text"], insertbackground=colors["text"], selectbackground=colors["select"], selectforeground=colors["text"], highlightbackground=colors["border"], highlightcolor=colors["accent"])
-        for name in ("memory_list", "skill_list", "research_list"):
+        for name in ("memory_list", "skill_list", "research_list", "improvement_listbox", "cloud_backup_listbox", "supabase_backup_listbox"):
             widget = getattr(self, name, None)
             if widget:
                 widget.configure(bg=colors["panel2"], fg=colors["text"], selectbackground=colors["select"], selectforeground=colors["text"], highlightbackground=colors["border"], highlightcolor=colors["accent"], borderwidth=0)
@@ -140,6 +180,14 @@ class UIThemeMixin:
                     fill=colors[fill_key], border=colors["border"],
                     surface=colors["bg"],
                 )
+        if hasattr(self, "sidebar_brand"):
+            self.sidebar_brand.configure(bg=colors["sidebar"])
+            self.sidebar_brand_mark.configure(bg=colors["sidebar"])
+            self.sidebar_brand_text.configure(bg=colors["sidebar"])
+            self.sidebar_brand_title.configure(bg=colors["sidebar"], fg=colors["text"])
+            self.sidebar_brand_subtitle.configure(bg=colors["sidebar"], fg=colors["muted"])
+        if hasattr(self, "chat_list_frame"):
+            self.chat_list_frame.configure(bg=colors["sidebar"])
         if hasattr(self, "chat_list_canvas"):
             self.chat_list_canvas.configure(bg=colors["sidebar"], highlightbackground=colors["sidebar"])
             self.chat_list_inner.configure(bg=colors["sidebar"])
@@ -148,12 +196,26 @@ class UIThemeMixin:
         for checkbox, background_key in getattr(self, "purple_checkboxes", []):
             checkbox.set_colors(colors.get(background_key, colors["panel"]), colors["text"], colors["check_accent"], colors["check_border"])
         self.chat_view.tag_configure("body", foreground=colors["text"], spacing1=3, spacing3=10)
-        self.chat_view.tag_configure("user_body", foreground=colors["text"], lmargin1=190, lmargin2=100, rmargin=14, justify="right", spacing1=3, spacing3=18)
-        self.chat_view.tag_configure("assistant_body", foreground=colors["text"], lmargin1=8, lmargin2=8, rmargin=128, spacing1=3, spacing3=18)
+        self.chat_view.tag_configure(
+            "user_body", foreground=colors["text"], background=colors["user_bubble"],
+            lmargin1=190, lmargin2=100, rmargin=14, justify="left",
+            spacing1=7, spacing3=18,
+        )
+        self.chat_view.tag_configure(
+            "assistant_body", foreground=colors["text"], background=colors["assistant_bubble"],
+            lmargin1=8, lmargin2=8, rmargin=128, justify="left",
+            spacing1=7, spacing3=18,
+        )
         self.chat_view.tag_configure("user_name", foreground=colors["accent"], font=(self.font_family, 10, "bold"), lmargin1=150, lmargin2=78, rmargin=12, justify="right", spacing1=10)
         self.chat_view.tag_configure("assistant_name", foreground=colors["success"], font=(self.font_family, 10, "bold"), lmargin1=8, lmargin2=8, rmargin=128, spacing1=10)
         self.chat_view.tag_configure("meta", foreground=colors["muted"], font=(self.font_family, 8, "italic"))
         self.chat_view.tag_configure("error", foreground=colors["danger"])
+        avatar = getattr(self, "avatar", None)
+        if avatar is not None:
+            try:
+                avatar.set_theme(colors)
+            except (tk.TclError, AttributeError):
+                pass
         self.chat_view.tag_configure("welcome_title", foreground=colors["text"], font=(self.font_family, 23, "bold"), spacing1=12, spacing3=10)
         self.chat_view.tag_configure("welcome_subtitle", foreground=colors["muted"], font=(self.font_family, 10), spacing3=14)
         self.chat_view.tag_configure("quick_prompt", foreground=colors["accent"], underline=True, font=(self.font_family, 10, "bold"), spacing1=5, spacing3=6)
