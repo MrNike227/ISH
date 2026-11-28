@@ -24,6 +24,8 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('--add-data "temporary_storage.py;source_project"', build)
         self.assertIn('--add-data "conversation_store.py;source_project"', build)
         self.assertIn('--add-data "secure_storage.py;source_project"', build)
+        self.assertIn('--add-data "PLAN_4.3.2_RU.md;source_project"', build)
+        self.assertTrue((ROOT / "PLAN_4.3.2_RU.md").is_file())
         self.assertIn('--add-data "app_configuration.py;source_project"', build)
         self.assertIn('--add-data "app_helpers.py;source_project"', build)
         self.assertIn('--add-data "app_startup.py;source_project"', build)
@@ -595,8 +597,8 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_windows_version_resource_matches_release_version(self):
         source = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 1, 0)", source)
-        self.assertIn("prodvers=(4, 3, 1, 0)", source)
+        self.assertIn("filevers=(4, 3, 2, 0)", source)
+        self.assertIn("prodvers=(4, 3, 2, 0)", source)
         self.assertIn("FileVersion', '4.3.2'", source)
         self.assertIn("ProductVersion', '4.3.2'", source)
 
