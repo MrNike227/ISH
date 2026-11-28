@@ -311,6 +311,35 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn('background=colors["user_bubble"]', source)
         self.assertIn('background=colors["assistant_bubble"]', source)
 
+    def test_all_workspace_surfaces_follow_the_active_ish_theme(self):
+        pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        avatar = Path(main.__file__).resolve().parent.joinpath("avatar_widget.py").read_text(encoding="utf-8")
+        self.assertIn('bg=self.colors["topbar"]', pages)
+        self.assertIn('self.topbar.configure(bg=colors["topbar"])', theme)
+        self.assertIn('("research_page_canvas")', theme)
+        self.assertIn('"Treeview.Heading"', theme)
+        self.assertNotIn('bg="#171326"', pages)
+        self.assertIn('palette=self.colors', Path(voice_interface.__file__).read_text(encoding="utf-8"))
+        self.assertIn("def set_theme(self, palette", avatar)
+        self.assertIn('text=f"ISH · {self.name}"', avatar)
+
+    def test_long_text_and_lists_have_independent_scrollbars(self):
+        pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("self.instructions_scrollbar = instructions_scroll", pages)
+        self.assertIn("self.input_scrollbar = input_scroll", pages)
+        self.assertIn("research_topics_scroll", pages)
+        self.assertIn("research_preview_scroll", pages)
+        self.assertIn("skill_scroll", pages)
+        self.assertIn("improvement_list_scroll", pages)
+        self.assertIn("self._bind_nested_text_scrolling(self.instructions_box, canvas)", pages)
+
+    def test_assistant_name_fallbacks_use_ish(self):
+        settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
+        voice = Path(voice_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn('"assistant_name": self.name_var.get().strip() or "ISH"', settings)
+        self.assertIn('self.config.get("assistant_name", "ISH")', voice)
+
     def test_modern_workspace_features_are_part_of_existing_mixins(self):
         self.assertIn("RoundedCard", chat_interface.__dict__)
         self.assertIn("RoundedCard", ui_pages_interface.__dict__)

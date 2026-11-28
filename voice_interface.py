@@ -112,7 +112,7 @@ class VoiceInterfaceMixin:
 
     def toggle_avatar(self) -> None:
         if self.avatar is None:
-            self.avatar = AvatarWindow(self.root, str(self.config.get("assistant_name", "Ишка")))
+            self.avatar = AvatarWindow(self.root, str(self.config.get("assistant_name", "ISH")), palette=self.colors)
             self.voice_status_var.set("Персонаж показан на рабочем столе. Перетаскивай его мышью.")
         elif self.avatar.visible:
             self.avatar.hide()
