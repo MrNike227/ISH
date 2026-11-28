@@ -18,27 +18,27 @@ class UIThemeMixin:
     def _palette_for_name(theme_name: str) -> dict[str, str]:
         if theme_name != "Светлая":
             return {
-                "bg": "#0B1220", "sidebar": "#0A1020", "surface": "#111C2F",
-                "panel": "#17243A", "panel2": "#1B2B45", "input": "#0D1729",
-                "text": "#ECF2FC", "muted": "#91A3BE", "accent": "#8B76C5",
-                "accent_hover": "#7660B1", "select": "#302644", "border": "#26364E",
-                "user_bubble": "#243B62", "assistant_bubble": "#18283F",
-                "success": "#56D6A0", "danger": "#FF8585", "hint": "#8795AD",
-                "recent_card": "#111A2B", "recent_hover": "#1B2940",
-                "recent_selected": "#29213D", "recent_border": "#26364E",
-                "recent_selected_border": "#8068B6", "check_accent": "#4B356F",
-                "check_border": "#8A79A5",
+                "bg": "#090E1B", "sidebar": "#0D1424", "surface": "#111B2E",
+                "panel": "#151F34", "panel2": "#1C2942", "input": "#0C1527",
+                "text": "#F1F2FF", "muted": "#9AA8C2", "accent": "#A78BFA",
+                "accent_hover": "#8B5CF6", "select": "#302447", "border": "#293650",
+                "user_bubble": "#30264D", "assistant_bubble": "#19283D",
+                "success": "#65D9B0", "danger": "#FF8294", "hint": "#8291AD",
+                "recent_card": "#111A2C", "recent_hover": "#1B2940",
+                "recent_selected": "#281F40", "recent_border": "#293650",
+                "recent_selected_border": "#A78BFA", "check_accent": "#5B3D91",
+                "check_border": "#9885B9",
             }
         return {
-            "bg": "#F3F5FA", "sidebar": "#E9EDF5", "surface": "#FFFFFF",
-            "panel": "#FFFFFF", "panel2": "#F7F8FC", "input": "#FAFBFE",
-            "text": "#20243A", "muted": "#68718A", "accent": "#66508F",
-            "accent_hover": "#554078", "select": "#E9E2F4", "border": "#DCE1EB",
-            "user_bubble": "#E4ECFF", "assistant_bubble": "#F4F7FC",
+            "bg": "#F4F6FB", "sidebar": "#EAEDF6", "surface": "#FFFFFF",
+            "panel": "#FFFFFF", "panel2": "#F7F5FC", "input": "#F8F7FC",
+            "text": "#202238", "muted": "#68718A", "accent": "#7452B8",
+            "accent_hover": "#5F3F9D", "select": "#E9E1F7", "border": "#DCE1EC",
+            "user_bubble": "#EDE7FB", "assistant_bubble": "#F5F7FC",
             "success": "#168568", "danger": "#C24141", "hint": "#75849A",
             "recent_card": "#FFFFFF", "recent_hover": "#F4F0FA",
-            "recent_selected": "#EDE7F6", "recent_border": "#DCE1EB",
-            "recent_selected_border": "#8068B6", "check_accent": "#514078",
+            "recent_selected": "#EDE7F8", "recent_border": "#DCE1EC",
+            "recent_selected_border": "#7452B8", "check_accent": "#5B4388",
             "check_border": "#87779D",
         }
 
@@ -59,7 +59,7 @@ class UIThemeMixin:
         self.style.configure("TNotebook", borderwidth=0)
         self.style.configure("TCombobox", padding=(7, 6), font=(self.font_family, 10))
         self.style.configure("TEntry", padding=(8, 7), font=(self.font_family, 10))
-        self.style.configure("TScrollbar", gripcount=0, borderwidth=0, arrowsize=10, width=8)
+        self.style.configure("TScrollbar", gripcount=0, borderwidth=0, arrowsize=10, width=9)
         self.style.configure("TLabelframe", padding=12, borderwidth=1, relief="solid")
         self.style.configure("TLabelframe.Label", font=(self.font_family, 11, "bold"))
         self.style.configure("TCheckbutton", padding=(2, 5), font=(self.font_family, 10))
@@ -90,7 +90,7 @@ class UIThemeMixin:
         self.style.configure("Brand.TLabel", background=colors["sidebar"], foreground=colors["text"], font=(self.font_family, 15, "bold"))
         self.style.configure("BrandSub.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 8, "bold"))
         self.style.configure("SidebarFooter.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9))
-        self.style.configure("PageTitle.TLabel", background=colors["bg"], foreground=colors["text"], font=(self.font_family, 23, "bold"))
+        self.style.configure("PageTitle.TLabel", background=colors["bg"], foreground=colors["text"], font=(self.font_family, 21, "bold"))
         self.style.configure("Section.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9, "bold"))
         self.style.configure("TEntry", fieldbackground=colors["input"], foreground=colors["text"], insertcolor=colors["text"], borderwidth=1, relief="flat", bordercolor=colors["border"], lightcolor=colors["border"], darkcolor=colors["border"], padding=(8, 7))
         self.style.map("TEntry", bordercolor=[("focus", colors["accent"])])
@@ -120,7 +120,7 @@ class UIThemeMixin:
         self.style.configure("TCheckbutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TRadiobutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TScale", background=colors["panel"], troughcolor=colors["input"], sliderthickness=16)
-        self.style.configure("Sidebar.TSeparator", background=colors["border"])
+        self.style.configure("Sidebar.TSeparator", background=colors["border"])\n        self.style.configure("Status.TLabel", background=colors["bg"], foreground=colors["muted"], font=(self.font_family, 9))
 
         text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "improve_prompt_box", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
         for widget in text_widgets:
@@ -148,8 +148,16 @@ class UIThemeMixin:
         for checkbox, background_key in getattr(self, "purple_checkboxes", []):
             checkbox.set_colors(colors.get(background_key, colors["panel"]), colors["text"], colors["check_accent"], colors["check_border"])
         self.chat_view.tag_configure("body", foreground=colors["text"], spacing1=3, spacing3=10)
-        self.chat_view.tag_configure("user_body", foreground=colors["text"], lmargin1=190, lmargin2=100, rmargin=14, justify="right", spacing1=3, spacing3=18)
-        self.chat_view.tag_configure("assistant_body", foreground=colors["text"], lmargin1=8, lmargin2=8, rmargin=128, spacing1=3, spacing3=18)
+        self.chat_view.tag_configure(
+            "user_body", foreground=colors["text"], background=colors["user_bubble"],
+            lmargin1=190, lmargin2=100, rmargin=14, justify="left",
+            spacing1=7, spacing3=18,
+        )
+        self.chat_view.tag_configure(
+            "assistant_body", foreground=colors["text"], background=colors["assistant_bubble"],
+            lmargin1=8, lmargin2=8, rmargin=128, justify="left",
+            spacing1=7, spacing3=18,
+        )
         self.chat_view.tag_configure("user_name", foreground=colors["accent"], font=(self.font_family, 10, "bold"), lmargin1=150, lmargin2=78, rmargin=12, justify="right", spacing1=10)
         self.chat_view.tag_configure("assistant_name", foreground=colors["success"], font=(self.font_family, 10, "bold"), lmargin1=8, lmargin2=8, rmargin=128, spacing1=10)
         self.chat_view.tag_configure("meta", foreground=colors["muted"], font=(self.font_family, 8, "italic"))

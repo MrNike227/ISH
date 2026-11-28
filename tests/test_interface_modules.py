@@ -289,6 +289,27 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertEqual(result, "break")
         self.assertEqual(list_canvas.scrolls, [(-1, "units")])
 
+    def test_redesigned_palette_has_distinct_chat_surfaces_and_clear_accent(self):
+        dark = ui_theme_interface.UIThemeMixin._palette_for_name("Тёмная")
+        light = ui_theme_interface.UIThemeMixin._palette_for_name("Светлая")
+        self.assertIn("user_bubble", dark)
+        self.assertIn("assistant_bubble", dark)
+        self.assertNotEqual(dark["user_bubble"], dark["assistant_bubble"])
+        self.assertNotEqual(dark["accent"], dark["sidebar"])
+        self.assertNotEqual(light["accent"], light["sidebar"])
+
+    def test_redesigned_workspace_uses_product_brand_and_fixed_composer_row(self):
+        source = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn('text="Моя ИИшка"', source)
+        self.assertIn('text="ВАШЕ ПРОСТРАНСТВО"', source)
+        self.assertIn('page.rowconfigure(2, weight=0)', source)
+        self.assertIn('text="СООБЩЕНИЕ"', source)
+
+    def test_chat_messages_receive_separate_bubble_backgrounds(self):
+        source = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn('background=colors["user_bubble"]', source)
+        self.assertIn('background=colors["assistant_bubble"]', source)
+
     def test_modern_workspace_features_are_part_of_existing_mixins(self):
         self.assertIn("RoundedCard", chat_interface.__dict__)
         self.assertIn("RoundedCard", ui_pages_interface.__dict__)
