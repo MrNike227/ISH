@@ -301,7 +301,8 @@ class InterfaceModuleTests(unittest.TestCase):
     def test_redesigned_workspace_uses_product_brand_and_fixed_composer_row(self):
         source = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
         self.assertIn('text="ISH"', source)
-        self.assertIn('text="ВАШЕ ПРОСТРАНСТВО"', source)\n        self.assertIn('brand_text, text="ISH"', source)
+        self.assertIn('text="ВАШЕ ПРОСТРАНСТВО"', source)
+        self.assertIn('brand_text, text="ISH"', source)
         self.assertIn('page.rowconfigure(2, weight=0)', source)
         self.assertIn('text="СООБЩЕНИЕ"', source)
 

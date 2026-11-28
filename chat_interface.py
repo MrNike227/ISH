@@ -562,7 +562,7 @@ class ChatInterfaceMixin:
         # preview empty so a retrieval failure can never leak legacy sensitive text.
         memory_text = ""
         parts = [
-            f"Твоё имя: {self.config.get('assistant_name', 'Ишка')}.",
+            f"Твоё имя: {self.config.get('assistant_name', 'ISH')}.",
             f"Твоя роль: {self.config.get('role', '')}.",
             f"Характер: {self.config.get('personality', '')}.",
             f"Стиль ответов: {self.config.get('style', '')}.",
