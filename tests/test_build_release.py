@@ -166,9 +166,9 @@ class ReleaseBuildTests(unittest.TestCase):
             self.assertEqual((target / "config.json").read_text(encoding="utf-8"), '{"assistant_name":"old"}')
             self.assertTrue((legacy / "config.json").is_file())
 
-    def test_application_version_is_432(self):
+    def test_application_version_is_433(self):
         source = (ROOT / "app_configuration.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "4.3.2"', source)
+        self.assertIn('APP_VERSION = "4.3.3"', source)
 
     def test_legacy_update_repository_is_migrated(self):
         from main import migrate_update_repository
@@ -613,10 +613,10 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_windows_version_resource_matches_release_version(self):
         source = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 2, 0)", source)
-        self.assertIn("prodvers=(4, 3, 2, 0)", source)
-        self.assertIn("FileVersion', '4.3.2'", source)
-        self.assertIn("ProductVersion', '4.3.2'", source)
+        self.assertIn("filevers=(4, 3, 3, 0)", source)
+        self.assertIn("prodvers=(4, 3, 3, 0)", source)
+        self.assertIn("FileVersion', '4.3.3'", source)
+        self.assertIn("ProductVersion', '4.3.3'", source)
 
 
 
@@ -628,7 +628,7 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_workflow_uses_distinct_verified_name_and_node24_actions(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("Build Windows release — verified 4.3.2 onedir", workflow)
+        self.assertIn("Build Windows release — verified 4.3.3 onedir", workflow)
         self.assertIn("Audit python311.dll PE dependency tree on Windows", workflow)
         self.assertIn("runs-on: windows-2022", workflow)
         self.assertNotIn("build_patched_pyinstaller.py", workflow)
@@ -786,9 +786,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("if multi_file and bundle_dir is not None:", pr_method)
         self.assertIn("create_draft_pull_request(", pr_method)
 
-    def test_inno_setup_installer_version_is_432(self):
+    def test_inno_setup_installer_version_is_433(self):
         installer = (ROOT / "INSTALLER.iss").read_text(encoding="utf-8")
-        self.assertIn("AppVersion=4.3.2", installer)
+        self.assertIn("AppVersion=4.3.3", installer)
 
 
 if __name__ == "__main__":
