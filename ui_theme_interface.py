@@ -79,6 +79,11 @@ class UIThemeMixin:
     def _apply_theme(self) -> None:
         colors = self._palette_for_theme()
         self.colors = colors
+        for section in getattr(self, "_section_cards", []):
+            try:
+                section.set_palette(colors)
+            except (tk.TclError, AttributeError):
+                pass
         self.root.configure(bg=colors["bg"])
         if hasattr(self, "topbar"):
             self.topbar.configure(bg=colors["topbar"])
@@ -125,6 +130,26 @@ class UIThemeMixin:
         self.style.map("Accent.TButton", background=[("active", colors["accent_hover"]), ("disabled", colors["muted"])], foreground=[("disabled", "#FFFFFF")])
         self.style.configure("Nav.TButton", background=colors["sidebar"], foreground=colors["muted"], borderwidth=0, focuscolor=colors["sidebar"], relief="flat", padding=(11, 8), anchor="w")
         self.style.map("Nav.TButton", background=[("active", colors["panel2"])], foreground=[("active", colors["text"])])
+        self.style.configure(
+            "SectionNav.TButton", background=colors["panel2"], foreground=colors["muted"],
+            borderwidth=0, relief="flat", padding=(10, 8),
+            font=(self.font_family, 9, "bold"),
+        )
+        self.style.map(
+            "SectionNav.TButton",
+            background=[("active", colors["select"]), ("pressed", colors["select"])],
+            foreground=[("active", colors["text"]), ("pressed", colors["text"])],
+        )
+        self.style.configure(
+            "SectionNav.Active.TButton", background=colors["select"],
+            foreground=colors["text"], borderwidth=0, relief="flat",
+            padding=(10, 8), font=(self.font_family, 9, "bold"),
+        )
+        self.style.map(
+            "SectionNav.Active.TButton",
+            background=[("active", colors["select"]), ("pressed", colors["select"])],
+            foreground=[("active", colors["text"]), ("pressed", colors["text"])],
+        )
         for key in getattr(self, "nav_buttons", {}):
             nav_style = f"Nav.{key}.TButton"
             self.style.configure(

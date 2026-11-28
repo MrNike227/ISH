@@ -2,10 +2,29 @@
 """Page builders and reusable form helpers for the ISH interface."""
 from __future__ import annotations
 
-from ui_components import RoundedCard
+from ui_components import ModernSection, RoundedCard
 
 
 class UIPageMixin:
+    def _make_section(self, master: tk.Misc, text: str, padding: int = 12) -> ModernSection:
+        section = ModernSection(master, text=text, padding=padding, palette=self.colors)
+        self._section_cards.append(section)
+        return section
+
+    def _jump_settings_to(self, key: str) -> None:
+        target = self.settings_targets.get(key)
+        if target is None:
+            return
+        self.root.update_idletasks()
+        total_height = max(1, self.settings_content.winfo_height())
+        self.settings_page_canvas.yview_moveto(
+            max(0.0, min(1.0, target.winfo_y() / total_height))
+        )
+        for name, button in self.settings_nav_buttons.items():
+            button.configure(
+                style="SectionNav.Active.TButton" if name == key else "SectionNav.TButton"
+            )
+
     def _build_layout(self) -> None:
         self.shell = ttk.Frame(self.root)
         self.shell.pack(fill="both", expand=True)
@@ -15,7 +34,7 @@ class UIPageMixin:
 
         # A distinct product bar separates the app identity from the workspace.
         self.topbar = tk.Frame(
-            self.shell, bg=self.colors["topbar"], height=54, bd=0, highlightthickness=0,
+            self.shell, bg=self.colors["topbar"], height=60, bd=0, highlightthickness=0,
         )
         self.topbar.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.topbar.grid_propagate(False)
@@ -69,6 +88,7 @@ class UIPageMixin:
 
         self._build_sidebar()
         self.pages: dict[str, ttk.Frame] = {}
+        self._section_cards: list[ModernSection] = []
         for key in ("chat", "settings", "memory", "windows", "workshop", "research"):
             page = ttk.Frame(self.main_area)
             page.grid(row=0, column=0, sticky="nsew")
@@ -99,11 +119,11 @@ class UIPageMixin:
             return
         self._responsive_bucket = bucket
         if bucket == "compact":
-            sidebar_width, side_padding, main_padding = 220, (10, 9), (12, 10)
+            sidebar_width, side_padding, main_padding = 204, (9, 8), (11, 10)
         elif bucket == "balanced":
-            sidebar_width, side_padding, main_padding = 248, (12, 10), (15, 12)
+            sidebar_width, side_padding, main_padding = 226, (10, 9), (15, 13)
         else:
-            sidebar_width, side_padding, main_padding = 288, (13, 12), (18, 14)
+            sidebar_width, side_padding, main_padding = 252, (12, 11), (20, 17)
         self.sidebar.configure(width=sidebar_width, padding=side_padding)
         self.main_area.configure(padding=main_padding)
         if bucket == "wide":
@@ -440,16 +460,34 @@ class UIPageMixin:
 
     def _build_settings_page(self) -> None:
         page = self.pages["settings"]
-        page.rowconfigure(1, weight=1)
+        page.rowconfigure(1, weight=0)
+        page.rowconfigure(2, weight=1)
         page.columnconfigure(0, weight=1)
-        ttk.Label(page, text="Настройки ISH", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 12))
+        ttk.Label(page, text="Настройки ISH", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
+        settings_nav = ttk.Frame(page, style="Main.TFrame")
+        settings_nav.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        self.settings_nav_buttons: dict[str, ttk.Button] = {}
+        nav_items = (
+            ("profile", "Профиль"), ("models", "Модели"), ("cloud", "Облако"),
+            ("resources", "Ресурсы"), ("appearance", "Внешний вид"),
+            ("backups", "Резервные копии"),
+        )
+        for column, (key, label) in enumerate(nav_items):
+            settings_nav.columnconfigure(column, weight=1)
+            button = ttk.Button(
+                settings_nav, text=label, style="SectionNav.TButton",
+                command=lambda target=key: self._jump_settings_to(target),
+            )
+            button.grid(row=0, column=column, sticky="ew", padx=3)
+            self.settings_nav_buttons[key] = button
         canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
         self.settings_page_canvas = canvas
         scrollbar = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.grid(row=1, column=0, sticky="nsew")
-        scrollbar.grid(row=1, column=1, sticky="ns")
+        canvas.grid(row=2, column=0, sticky="nsew")
+        scrollbar.grid(row=2, column=1, sticky="ns")
         content = ttk.Frame(canvas, padding=(2, 2, 12, 18))
+        self.settings_content = content
         window_id = canvas.create_window((0, 0), window=content, anchor="nw")
         content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
@@ -469,7 +507,7 @@ class UIPageMixin:
         self.font_size_var = tk.StringVar(value=str(self.config.get("font_size", 11)))
         self.font_family_var = tk.StringVar(value=str(self.config.get("font_family", "Segoe UI")))
 
-        identity = ttk.LabelFrame(content, text="Личность и поведение", padding=12)
+        identity = self._make_section(content, text="Личность и поведение", padding=12)
         identity.pack(fill="x", pady=(0, 10))
         self._form_entry(identity, "Имя помощника", self.name_var)
         self._form_entry(identity, "Роль / специализация", self.role_var)
@@ -502,7 +540,7 @@ class UIPageMixin:
         self.temperature_value.pack(side="right")
         self.temperature_var.trace_add("write", lambda *_: self.temperature_value.configure(text=f"{self.temperature_var.get():.1f}"))
 
-        connection = ttk.LabelFrame(content, text="Подключение и режим работы", padding=12)
+        connection = self._make_section(content, text="Подключение и режим работы", padding=12)
         connection.pack(fill="x", pady=(0, 10))
         ttk.Label(connection, text="Авто: сначала облачная модель при наличии ключа, затем локальная Ollama. В онлайн-режиме ваши запросы передаются выбранному API-провайдеру.", style="Panel.TLabel", wraplength=900, justify="left").pack(anchor="w", pady=(0, 8))
         row = ttk.Frame(connection, style="Panel.TFrame")
@@ -510,7 +548,7 @@ class UIPageMixin:
         ttk.Label(row, text="Режим", style="Panel.TLabel").pack(side="left", padx=(0, 12))
         ttk.Combobox(row, textvariable=self.mode_var, state="readonly", values=["Авто", "Только онлайн", "Только локально"], width=22).pack(side="left")
 
-        online = ttk.LabelFrame(content, text="Онлайн-модель · совместимый Chat Completions API", padding=12)
+        online = self._make_section(content, text="Онлайн-модель · совместимый Chat Completions API", padding=12)
         online.pack(fill="x", pady=(0, 10))
         self._form_entry(online, "Адрес API", self.online_url_var)
         self._form_entry(online, "Название модели у провайдера", self.online_model_var)
@@ -526,7 +564,7 @@ class UIPageMixin:
         ttk.Button(key_actions, text="Проверить онлайн-подключение", command=self.test_online).pack(side="left")
         ttk.Label(online, text="API-ключ нужен только для генерации ответов облачной моделью. Для интернет-поиска и чтения общедоступных страниц ключ не требуется. Ключ хранится в Windows DPAPI; подписка ChatGPT не включает API-запросы автоматически, их стоимость определяет провайдер.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(8, 0))
 
-        local = ttk.LabelFrame(content, text="Локальная модель · Ollama", padding=12)
+        local = self._make_section(content, text="Локальная модель · Ollama", padding=12)
         local.pack(fill="x", pady=(0, 10))
         self._form_entry(local, "Адрес Ollama", self.ollama_url_var)
         self._form_entry(local, "Имя установленной модели", self.ollama_model_var)
@@ -536,7 +574,7 @@ class UIPageMixin:
         ttk.Button(controls, text="Скопировать команду загрузки модели", command=self.copy_ollama_command).pack(side="left", padx=8)
         ttk.Label(local, text="Например: ollama pull qwen2.5:3b. Загрузка модели выполняется один раз; после этого локальный режим может работать без интернета.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(8, 0))
 
-        drive = ttk.LabelFrame(content, text="Основное облако · Google Drive · сквозное шифрование", padding=12)
+        drive = self._make_section(content, text="Основное облако · Google Drive · сквозное шифрование", padding=12)
         drive.pack(fill="x", pady=(0, 10))
         ttk.Label(
             drive,
@@ -564,7 +602,7 @@ class UIPageMixin:
         self.google_drive_status_var = tk.StringVar(value=("Google Drive подключён — основное облако." if self.google_drive_session_ready else "Google Drive не подключён. Сначала создай OAuth Desktop Client в Google Cloud Console."))
         ttk.Label(drive, textvariable=self.google_drive_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
 
-        cloud = ttk.LabelFrame(content, text="Резервное облако · Supabase · сквозное шифрование", padding=12)
+        cloud = self._make_section(content, text="Резервное облако · Supabase · сквозное шифрование", padding=12)
         cloud.pack(fill="x", pady=(0, 10))
         ttk.Label(
             cloud,
@@ -595,7 +633,7 @@ class UIPageMixin:
         self.cloud_status_var = tk.StringVar(value=("Supabase подключён как резервное облако." if self.cloud_session_ready else "Резервный Supabase не подключён."))
         ttk.Label(cloud, textvariable=self.cloud_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
 
-        resources = ttk.LabelFrame(content, text="Управление нагрузкой компьютера", padding=12)
+        resources = self._make_section(content, text="Управление нагрузкой компьютера", padding=12)
         resources.pack(fill="x", pady=(0, 10))
         ttk.Label(
             resources,
@@ -615,7 +653,7 @@ class UIPageMixin:
         self.resource_status_var = tk.StringVar(value="Фоновые задачи работают с низким приоритетом; мониторинг нагрузки включён.")
         ttk.Label(resources, textvariable=self.resource_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
 
-        appearance = ttk.LabelFrame(content, text="Внешний вид", padding=12)
+        appearance = self._make_section(content, text="Внешний вид", padding=12)
         appearance.pack(fill="x", pady=(0, 10))
         appearance_row = ttk.Frame(appearance, style="Panel.TFrame")
         appearance_row.pack(fill="x")
@@ -626,7 +664,7 @@ class UIPageMixin:
         ttk.Label(appearance_row, text="Размер", style="Panel.TLabel").pack(side="left", padx=(18, 8))
         ttk.Combobox(appearance_row, textvariable=self.font_size_var, state="readonly", values=["10", "11", "12", "13", "14", "15", "16"], width=5).pack(side="left")
 
-        backups = ttk.LabelFrame(content, text="Резервные копии памяти и данных", padding=12)
+        backups = self._make_section(content, text="Резервные копии памяти и данных", padding=12)
         backups.pack(fill="x", pady=(0, 10))
         ttk.Label(
             backups,
@@ -699,6 +737,11 @@ class UIPageMixin:
         ttk.Button(backup_actions2, text="Сохранить настройки копирования", command=self.save_backup_settings).pack(side="left", padx=7)
         self.backup_status_var = tk.StringVar(value="Папка резервных копий: " + str(self._backup_directory()))
         ttk.Label(backups, textvariable=self.backup_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(6, 0))
+
+        self.settings_targets = {
+            "profile": identity, "models": online, "cloud": drive,
+            "resources": resources, "appearance": appearance, "backups": backups,
+        }
 
         bottom = ttk.Frame(content)
         bottom.pack(fill="x", pady=(4, 10))
@@ -828,7 +871,7 @@ class UIPageMixin:
         self.windows_page_canvas = scroll_canvas
         body.columnconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
-        apps = ttk.LabelFrame(body, text="Запуск приложений", padding=12)
+        apps = self._make_section(body, text="Запуск приложений", padding=12)
         apps.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=(0, 10))
         app_items = [("Блокнот", "блокнот"), ("Калькулятор", "калькулятор"), ("Проводник", "проводник"), ("Paint", "paint"), ("Диспетчер задач", "диспетчер задач"), ("Панель управления", "панель управления"), ("Параметры Windows", "настройки")]
         for index, (label, key) in enumerate(app_items):
@@ -836,7 +879,7 @@ class UIPageMixin:
         apps.columnconfigure(0, weight=1)
         apps.columnconfigure(1, weight=1)
 
-        folders = ttk.LabelFrame(body, text="Открыть стандартную папку", padding=12)
+        folders = self._make_section(body, text="Открыть стандартную папку", padding=12)
         folders.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=(0, 10))
         folder_items = [("Рабочий стол", "рабочий стол"), ("Загрузки", "загрузки"), ("Документы", "документы"), ("Изображения", "изображения"), ("Музыка", "музыка"), ("Видео", "видео"), ("Домашняя папка", "домой")]
         for index, (label, key) in enumerate(folder_items):
@@ -844,7 +887,7 @@ class UIPageMixin:
         folders.columnconfigure(0, weight=1)
         folders.columnconfigure(1, weight=1)
 
-        voice = ttk.LabelFrame(body, text="Голосовой помощник", padding=12)
+        voice = self._make_section(body, text="Голосовой помощник", padding=12)
         voice.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         voice.columnconfigure(0, weight=1)
         self.voice_status_var = tk.StringVar(value="Микрофон отключён. Разреши доступ в этом окне, когда захочешь говорить с ИИ.")
@@ -867,7 +910,7 @@ class UIPageMixin:
         self._make_checkbox(secondary_actions, "Автоматически озвучивать ответы", self.voice_tts_var, self._toggle_voice_tts, background_key="panel", wraplength=280).pack(side="left", padx=(0, 12))
         ttk.Button(secondary_actions, text="Настройки микрофона Windows", command=self.open_windows_microphone_privacy).pack(side="left")
 
-        voice_library = ttk.LabelFrame(voice, text="Голоса озвучивания ответов", padding=10)
+        voice_library = self._make_section(voice, text="Голоса озвучивания ответов", padding=10)
         voice_library.grid(row=3, column=0, sticky="ew", pady=(10, 4))
         voice_library.columnconfigure(1, weight=1)
         ttk.Label(voice_library, text="Выбери голос. Скачанный голос хранится на этом компьютере и работает без отправки текста в интернет.", style="MutedPanel.TLabel", wraplength=720).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 8))
@@ -907,7 +950,7 @@ class UIPageMixin:
         content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
 
-        skills = ttk.LabelFrame(content, text="Мои навыки", padding=12)
+        skills = self._make_section(content, text="Мои навыки", padding=12)
         skills.pack(fill="x", pady=(0, 10))
         ttk.Label(skills, text="Навык — это сохранённая инструкция, которую ИИ будет учитывать в будущих ответах.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
         skill_list_frame = ttk.Frame(skills, style="Panel.TFrame")
@@ -930,7 +973,7 @@ class UIPageMixin:
         ttk.Button(skill_actions, text="Удалить", command=self.delete_selected_skill).pack(side="left")
         ttk.Button(skill_actions, text="Открыть папку навыков", command=lambda: self._open_local_folder(self.plugin_manager.skills_dir)).pack(side="right")
 
-        plugins = ttk.LabelFrame(content, text="Python-плагины", padding=12)
+        plugins = self._make_section(content, text="Python-плагины", padding=12)
         plugins.pack(fill="x", pady=(0, 10))
         ttk.Label(plugins, text="Плагины могут добавлять новые команды. Включай только код, который сам написал или внимательно проверил: Python-плагин не изолирован и получает права твоей учётной записи Windows.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
         self.python_plugins_var = tk.BooleanVar(value=bool(self.config.get("plugins_enabled", False)))
@@ -942,7 +985,7 @@ class UIPageMixin:
         self.plugin_list_var = tk.StringVar(value="")
         ttk.Label(plugins, textvariable=self.plugin_list_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
 
-        self_dev = ttk.LabelFrame(content, text="Саморазвитие и изменение собственного кода", padding=12)
+        self_dev = self._make_section(content, text="Саморазвитие и изменение собственного кода", padding=12)
         self_dev.pack(fill="x", pady=(0, 10))
         ttk.Label(self_dev, text="Опиши улучшение. Модель подготовит единый diff для выбранного Python-модуля и соответствующего tests/test_*.py. Пакет сохраняется вместе с тестами и проверяется в Windows Sandbox; изменения не применяются автоматически.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
         self.improve_target_var = tk.StringVar(value="main.py")
@@ -967,7 +1010,7 @@ class UIPageMixin:
         prompt_actions.pack(fill="x", pady=(0, 8))
         ttk.Button(prompt_actions, text="Копировать задание", command=self.copy_improvement_task).pack(side="left")
         ttk.Button(prompt_actions, text="Вставить из буфера", command=self.paste_improvement_task).pack(side="left", padx=8)
-        developer_models = ttk.LabelFrame(self_dev, text="Модели по ролям (необязательно)", padding=8)
+        developer_models = self._make_section(self_dev, text="Модели по ролям (необязательно)", padding=8)
         developer_models.pack(fill="x", pady=(0, 8))
         ttk.Label(developer_models, text="Оставь поле пустым, чтобы использовать основную модель. Указывай имя модели для текущего режима (Ollama или онлайн).", style="MutedPanel.TLabel", wraplength=860).pack(anchor="w")
         self.developer_model_vars = {}
@@ -1052,7 +1095,7 @@ class UIPageMixin:
         ttk.Button(patch_actions, text="Применить проверенный diff", style="Accent.TButton", command=self.apply_improvement).pack(side="left", padx=8)
         ttk.Button(patch_actions, text="Открыть папку исходников", command=lambda: self._open_local_folder(project_dir())).pack(side="left", padx=8)
 
-        sandbox_frame = ttk.LabelFrame(self_dev, text="Защищённое тестирование — Windows Sandbox", padding=10)
+        sandbox_frame = self._make_section(self_dev, text="Защищённое тестирование — Windows Sandbox", padding=10)
         sandbox_frame.pack(fill="x", pady=(8, 6))
         ttk.Label(
             sandbox_frame,
@@ -1074,7 +1117,7 @@ class UIPageMixin:
         ttk.Button(delivery_actions, text="Создать Draft PR на GitHub", style="Accent.TButton", command=self.create_improvement_pr).pack(side="left", padx=8)
         ttk.Button(delivery_actions, text="Открыть Updates", command=self.open_updates_folder).pack(side="left", padx=8)
 
-        github_frame = ttk.LabelFrame(self_dev, text="GitHub Draft PR — настройки", padding=8)
+        github_frame = self._make_section(self_dev, text="GitHub Draft PR — настройки", padding=8)
         github_frame.pack(fill="x", pady=(6, 6))
         github_row = ttk.Frame(github_frame, style="Panel.TFrame")
         github_row.pack(fill="x", pady=2)
@@ -1098,7 +1141,7 @@ class UIPageMixin:
         self.improve_status_var = tk.StringVar(value="Изменение кода требует подключения онлайн- или локальной модели.")
         ttk.Label(self_dev, textvariable=self.improve_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
 
-        updates = ttk.LabelFrame(content, text="Автоматические обновления", padding=12)
+        updates = self._make_section(content, text="Автоматические обновления", padding=12)
         updates.pack(fill="x", pady=(0, 10))
         ttk.Label(updates, text="Выбери корневую папку контейнера. Внутри будут две независимые папки: App — установленная программа, Updates — предложения самоанализа и подготовленные изменения. Обновлятор заменяет только App и не затрагивает Updates.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
         self.update_repo_var = tk.StringVar(value=str(self.config.get("update_repo", "")))
@@ -1164,7 +1207,7 @@ class UIPageMixin:
         content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
 
-        intro = ttk.LabelFrame(content, text="Доступ в интернет", padding=12)
+        intro = self._make_section(content, text="Доступ в интернет", padding=12)
         intro.pack(fill="x", pady=(0, 10))
         ttk.Label(
             intro,
@@ -1178,7 +1221,7 @@ class UIPageMixin:
         self.use_research_library_var = tk.BooleanVar(value=bool(self.config.get("use_research_library", True)))
         self._make_checkbox(intro, "Использовать сохранённые источники в ответах ИИ", self.use_research_library_var, background_key="panel").pack(anchor="w", pady=2)
 
-        search = ttk.LabelFrame(content, text="Поиск по запросу", padding=12)
+        search = self._make_section(content, text="Поиск по запросу", padding=12)
         search.pack(fill="x", pady=(0, 10))
         ttk.Label(search, text="Напиши тему или вопрос. В чате также можно начать сообщение с «поищи в интернете …».", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w")
         self.research_query_var = tk.StringVar()
@@ -1195,7 +1238,7 @@ class UIPageMixin:
         self.research_status_var = tk.StringVar(value="Поиск готов. Фоновое исследование выполняется по расписанию, пока компьютер не занят.")
         ttk.Label(search, textvariable=self.research_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(8, 0))
 
-        auto = ttk.LabelFrame(content, text="Самостоятельное исследование по темам", padding=12)
+        auto = self._make_section(content, text="Самостоятельное исследование по темам", padding=12)
         auto.pack(fill="x", pady=(0, 10))
         ttk.Label(auto, text="ISH периодически ищет обновления по выбранным темам, сохраняет конспекты и источники в базу знаний, а при подключённом облаке шифрует и синхронизирует их с Supabase. Это пополнение внешней базы знаний, а не переобучение весов нейросети.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w")
         self.research_auto_var = tk.BooleanVar(value=bool(self.config.get("research_auto_enabled", True)))
@@ -1224,7 +1267,7 @@ class UIPageMixin:
         ttk.Combobox(auto_row, textvariable=self.research_interval_var, state="readonly", width=7, values=["1", "3", "6", "12", "24", "48"]).pack(side="left", padx=(6, 14))
         ttk.Button(auto_row, text="Сохранить настройки исследования", command=self.save_research_settings).pack(side="left")
 
-        library = ttk.LabelFrame(content, text="База знаний · локальный кеш и облачная копия", padding=12)
+        library = self._make_section(content, text="База знаний · локальный кеш и облачная копия", padding=12)
         library.pack(fill="both", expand=True, pady=(0, 10))
         ttk.Label(library, text="Основная зашифрованная копия может храниться в Supabase; небольшой локальный кеш нужен для быстрых ответов и работы без сети. Источники могут устаревать — смотри дату получения и открывай исходную страницу.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w")
         list_frame = ttk.Frame(library, style="Panel.TFrame")

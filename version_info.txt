@@ -17,11 +17,11 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'ISH'),
           StringStruct('FileDescription', 'ISH Desktop Assistant'),
-          StringStruct('FileVersion', '4.3.3'),
+          StringStruct('FileVersion', '4.3.4'),
           StringStruct('InternalName', 'ISH'),
           StringStruct('OriginalFilename', 'ISH.exe'),
           StringStruct('ProductName', 'ISH'),
-          StringStruct('ProductVersion', '4.3.3')
+          StringStruct('ProductVersion', '4.3.4')
         ]
       )
     ]),
