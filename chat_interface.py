@@ -289,7 +289,7 @@ class ChatInterfaceMixin:
         self.chat_view.delete("1.0", "end")
         messages = self.store.get_messages(self.current_chat_id)
         if not messages:
-            assistant_name = self.config.get("assistant_name", "Ишка")
+            assistant_name = self.config.get("assistant_name", "ISH")
             self.chat_view.insert("end", "✦  ДОБРО ПОЖАЛОВАТЬ\n", "meta")
             self.chat_view.insert("end", f"Привет, я {assistant_name}.\n", "welcome_title")
             self.chat_view.insert("end", "Твой личный ИИ для идей, исследований, творчества и повседневных задач.\n\n", "welcome_subtitle")
@@ -307,7 +307,7 @@ class ChatInterfaceMixin:
 
     def _append_message_to_widget(self, role: str, content: str, source: str = "", stamp: str = "") -> None:
         is_user = role == "user"
-        name = "Вы" if is_user else self.config.get("assistant_name", "Ишка")
+        name = "Вы" if is_user else self.config.get("assistant_name", "ISH")
         name_tag = "user_name" if is_user else "assistant_name"
         body_tag = "user_body" if is_user else "assistant_body"
         self.chat_view.insert("end", name, name_tag)
@@ -1283,7 +1283,7 @@ class ChatInterfaceMixin:
                     else:
                         if messagebox.askyesno(
                             "Установить автономную версию",
-                            "Сейчас ИИшка запущена через Python/START.bat. Будет установлена самостоятельная версия EXE.\n\n"
+                            "Сейчас ISH запущена через Python/START.bat. Будет установлена самостоятельная версия EXE.\n\n"
                             f"Папка App:\n{destination_dir}\n\n"
                             "В дальнейшем обновления будут устанавливаться в эту же папку.\n"
                             "Текущая программа закроется, а новая версия запустится автоматически.\n\nПродолжить?",

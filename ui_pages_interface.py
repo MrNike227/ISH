@@ -31,7 +31,7 @@ class UIPageMixin:
         )
         self.topbar_logo.grid(row=0, column=0, padx=(18, 10), pady=10)
         self.topbar_name = tk.Label(
-            self.topbar, text="Моя ИИшка", bg="#171326", fg="#F7F3FF",
+            self.topbar, text="ISH", bg="#171326", fg="#F7F3FF",
             font=(self.font_family, 12, "bold"),
         )
         self.topbar_name.grid(row=0, column=1, sticky="w", pady=8)
@@ -154,7 +154,7 @@ class UIPageMixin:
         self.sidebar_brand_text = brand_text
         brand_text.pack(side="left", fill="y", pady=(5, 0))
         self.sidebar_brand_title = tk.Label(
-            brand_text, text="Моя ИИшка", bg=self.colors["sidebar"],
+            brand_text, text="ISH", bg=self.colors["sidebar"],
             fg=self.colors["text"], font=(self.font_family, 14, "bold"),
         )
         self.sidebar_brand_title.pack(anchor="w")
@@ -407,7 +407,7 @@ class UIPageMixin:
         content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
 
-        self.name_var = tk.StringVar(value=self.config.get("assistant_name", "Ишка"))
+        self.name_var = tk.StringVar(value=self.config.get("assistant_name", "ISH"))
         self.role_var = tk.StringVar(value=self.config.get("role", ""))
         self.personality_var = tk.StringVar(value=self.config.get("personality", ""))
         self.style_var = tk.StringVar(value=self.config.get("style", ""))
@@ -548,7 +548,7 @@ class UIPageMixin:
         resources.pack(fill="x", pady=(0, 10))
         ttk.Label(
             resources,
-            text="Профиль учитывает твой ПК: Intel Core i7-12700K, 24 ГБ ОЗУ, GTX 1070 Ti и SSD. Фоновый поиск и облачная синхронизация запускаются с низким приоритетом. Профиль: до 5 ГБ ОЗУ для ИИ-процессов, резерв 8 ГБ свободной ОЗУ под Windows и другие программы, пауза фоновых задач при высокой загрузке CPU. При нагрузке других программ ИИшка замедляет или останавливает фоновые задачи; локальная модель получает меньше потоков и меньший контекст. 5 ГБ — мягкий верхний бюджет, а не обязательное потребление.",
+            text="Профиль учитывает твой ПК: Intel Core i7-12700K, 24 ГБ ОЗУ, GTX 1070 Ti и SSD. Фоновый поиск и облачная синхронизация запускаются с низким приоритетом. Профиль: до 5 ГБ ОЗУ для ИИ-процессов, резерв 8 ГБ свободной ОЗУ под Windows и другие программы, пауза фоновых задач при высокой загрузке CPU. При нагрузке других программ ISH замедляет или останавливает фоновые задачи; локальная модель получает меньше потоков и меньший контекст. 5 ГБ — мягкий верхний бюджет, а не обязательное потребление.",
             style="MutedPanel.TLabel", wraplength=900, justify="left",
         ).pack(anchor="w", pady=(0, 8))
         resource_row = ttk.Frame(resources, style="Panel.TFrame")
@@ -754,7 +754,7 @@ class UIPageMixin:
         page.columnconfigure(0, weight=1)
         page.rowconfigure(2, weight=1)
         ttk.Label(page, text="Управление Windows и голос", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
-        ttk.Label(page, text="Ишка может открыть выбранные приложения и стандартные папки. Произвольные команды PowerShell/CMD не выполняются.", style="Muted.TLabel", wraplength=900).grid(row=1, column=0, sticky="w", pady=(0, 12))
+        ttk.Label(page, text="ISH может открыть выбранные приложения и стандартные папки. Произвольные команды PowerShell/CMD не выполняются.", style="Muted.TLabel", wraplength=900).grid(row=1, column=0, sticky="w", pady=(0, 12))
 
         # This page contains more controls than fit in a typical laptop window.
         # Put the whole Windows/voice content in a Canvas so the global wheel
@@ -1089,7 +1089,7 @@ class UIPageMixin:
         intro.pack(fill="x", pady=(0, 10))
         ttk.Label(
             intro,
-            text="Интернет-поиск не требует API-ключа: ИИшка ищет общедоступные страницы, читает ограниченное число источников и сохраняет результаты в библиотеку знаний. При подключённом облаке с включённой синхронизацией зашифрованная копия автоматически отправляется в Supabase. Фоновое исследование приостанавливается, если компьютер занят, загрузка CPU высока или свободной ОЗУ осталось менее 8 ГБ.",
+            text="Интернет-поиск не требует API-ключа: ISH ищет общедоступные страницы, читает ограниченное число источников и сохраняет результаты в библиотеку знаний. При подключённом облаке с включённой синхронизацией зашифрованная копия автоматически отправляется в Supabase. Фоновое исследование приостанавливается, если компьютер занят, загрузка CPU высока или свободной ОЗУ осталось менее 8 ГБ.",
             style="Panel.TLabel", wraplength=900, justify="left"
         ).pack(anchor="w")
         self.web_enabled_var = tk.BooleanVar(value=bool(self.config.get("web_search_enabled", True)))
@@ -1118,7 +1118,7 @@ class UIPageMixin:
 
         auto = ttk.LabelFrame(content, text="Самостоятельное исследование по темам", padding=12)
         auto.pack(fill="x", pady=(0, 10))
-        ttk.Label(auto, text="ИИшка периодически ищет обновления по выбранным темам, сохраняет конспекты и источники в базу знаний, а при подключённом облаке шифрует и синхронизирует их с Supabase. Это пополнение внешней базы знаний, а не переобучение весов нейросети.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w")
+        ttk.Label(auto, text="ISH периодически ищет обновления по выбранным темам, сохраняет конспекты и источники в базу знаний, а при подключённом облаке шифрует и синхронизирует их с Supabase. Это пополнение внешней базы знаний, а не переобучение весов нейросети.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w")
         self.research_auto_var = tk.BooleanVar(value=bool(self.config.get("research_auto_enabled", True)))
         self._make_checkbox(auto, "Включить фоновое исследование по расписанию (рекомендуется)", self.research_auto_var, background_key="panel").pack(anchor="w", pady=(8, 4))
         self.research_topics_box = tk.Text(auto, height=4, wrap="word", relief="flat", borderwidth=0, highlightthickness=0, padx=9, pady=8, font=(self.font_family, 9))
