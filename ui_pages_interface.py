@@ -2,6 +2,9 @@
 """Page builders and reusable form helpers for the ISH interface."""
 from __future__ import annotations
 
+from ui_components import RoundedCard
+
+
 class UIPageMixin:
     def _build_layout(self) -> None:
         self.shell = ttk.Frame(self.root)
@@ -11,7 +14,7 @@ class UIPageMixin:
         self.shell.rowconfigure(1, weight=1)
 
         # Permanent dark-purple application top bar, independent of the light/dark content theme.
-        self.topbar = tk.Frame(self.shell, bg="#171326", height=48, bd=0, highlightthickness=0)
+        self.topbar = tk.Frame(self.shell, bg="#171326", height=44, bd=0, highlightthickness=0)
         self.topbar.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.topbar.grid_propagate(False)
         self.topbar.columnconfigure(1, weight=1)
@@ -29,10 +32,10 @@ class UIPageMixin:
                                        font=(self.font_family, 8, "bold"), padx=12, pady=6)
         self.topbar_version.grid(row=0, column=3, padx=16, pady=7, sticky="e")
 
-        self.sidebar = ttk.Frame(self.shell, width=336, padding=(16, 16), style="Sidebar.TFrame")
+        self.sidebar = ttk.Frame(self.shell, width=288, padding=(13, 12), style="Sidebar.TFrame")
         self.sidebar.grid(row=1, column=0, sticky="nsew")
         self.sidebar.grid_propagate(False)
-        self.main_area = ttk.Frame(self.shell, padding=(22, 18), style="Main.TFrame")
+        self.main_area = ttk.Frame(self.shell, padding=(18, 14), style="Main.TFrame")
         self.main_area.grid(row=1, column=1, sticky="nsew")
         self.main_area.rowconfigure(0, weight=1)
         self.main_area.columnconfigure(0, weight=1)
@@ -50,11 +53,65 @@ class UIPageMixin:
         self._build_workshop_page()
         self._build_research_page()
         self.status_bar = ttk.Label(self.main_area, textvariable=self.status_var, style="Muted.TLabel", anchor="w")
-        self.status_bar.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        self.status_bar.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self._responsive_bucket: str | None = None
+        self._layout_resize_after_id: str | None = None
+        self.shell.bind("<Configure>", self._schedule_responsive_layout, add="+")
+        self.root.after_idle(self._apply_responsive_layout)
+
+    def _schedule_responsive_layout(self, _event: tk.Event | None = None) -> None:
+        if self._layout_resize_after_id is None:
+            self._layout_resize_after_id = self.root.after_idle(self._apply_responsive_layout)
+
+    def _apply_responsive_layout(self) -> None:
+        """Adapt the workspace to smaller Windows windows without hiding features."""
+        self._layout_resize_after_id = None
+        width = max(1, int(self.shell.winfo_width()))
+        bucket = "compact" if width < 1000 else ("balanced" if width < 1240 else "wide")
+        if bucket == self._responsive_bucket:
+            return
+        self._responsive_bucket = bucket
+        if bucket == "compact":
+            sidebar_width, side_padding, main_padding = 220, (10, 9), (12, 10)
+        elif bucket == "balanced":
+            sidebar_width, side_padding, main_padding = 248, (12, 10), (15, 12)
+        else:
+            sidebar_width, side_padding, main_padding = 288, (13, 12), (18, 14)
+        self.sidebar.configure(width=sidebar_width, padding=side_padding)
+        self.main_area.configure(padding=main_padding)
+        if bucket == "wide":
+            self.topbar_subtitle.grid(row=0, column=2, sticky="w", padx=(12, 0), pady=4)
+        else:
+            self.topbar_subtitle.grid_remove()
+        self.topbar_version.configure(padx=8 if bucket == "compact" else 10, pady=4)
+        if hasattr(self, "chat_mode_combo"):
+            self.chat_mode_combo.configure(width=14 if bucket == "compact" else 17)
+        wrap = max(112, sidebar_width - 96)
+        for parts in getattr(self, "chat_cards", {}).values():
+            parts["title"].configure(wraplength=wrap)
+            parts["preview"].configure(wraplength=wrap)
+        if hasattr(self, "chat_view"):
+            compact = bucket == "compact"
+            self.chat_view.tag_configure(
+                "user_body", lmargin1=96 if compact else 150,
+                lmargin2=44 if compact else 78, rmargin=12,
+            )
+            self.chat_view.tag_configure(
+                "assistant_body", lmargin1=8, lmargin2=8,
+                rmargin=76 if compact else 128,
+            )
+            self.chat_view.tag_configure(
+                "user_name", lmargin1=96 if compact else 150,
+                lmargin2=44 if compact else 78, rmargin=12,
+            )
+            self.chat_view.tag_configure(
+                "assistant_name", lmargin1=8, lmargin2=8,
+                rmargin=76 if compact else 128,
+            )
 
     def _build_sidebar(self) -> None:
         brand = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
-        brand.pack(fill="x", pady=(2, 22))
+        brand.pack(fill="x", pady=(2, 14))
         mark = tk.Canvas(brand, width=42, height=42, bg="#0B1425", bd=0, highlightthickness=0)
         mark.create_oval(2, 2, 40, 40, fill="#243B69", outline="")
         mark.create_text(21, 20, text="✦", fill="#A9C4FF", font=("Segoe UI Symbol", 22, "bold"))
@@ -65,14 +122,26 @@ class UIPageMixin:
         ttk.Label(brand_text, text="ПЕРСОНАЛЬНЫЙ ИИ", style="BrandSub.TLabel").pack(anchor="w")
 
         self.nav_buttons: dict[str, ttk.Button] = {}
-        for key, label in (("chat", "◫   Диалоги"), ("research", "◎   Интернет и знания"), ("windows", "⌘   Windows и голос"), ("memory", "◇   Память"), ("workshop", "✧   Навыки и развитие"), ("settings", "⚙   Настройки")):
-            button = ttk.Button(self.sidebar, text=label, style="Nav.TButton", command=lambda page=key: self.show_page(page))
-            button.pack(fill="x", pady=3, ipady=3)
+        nav_items = (
+            ("chat", "▣", "Диалоги"),
+            ("research", "⌕", "Интернет и знания"),
+            ("windows", "⌘", "Windows и голос"),
+            ("memory", "◇", "Память"),
+            ("workshop", "✧", "Навыки и развитие"),
+            ("settings", "⚙", "Настройки"),
+        )
+        for key, icon, label in nav_items:
+            button = ttk.Button(
+                self.sidebar, text=f"{icon}   {label}",
+                style=f"Nav.{key}.TButton",
+                command=lambda page=key: self.show_page(page),
+            )
+            button.pack(fill="x", pady=2, ipady=1)
             self.nav_buttons[key] = button
 
-        ttk.Separator(self.sidebar, style="Sidebar.TSeparator").pack(fill="x", pady=15)
+        ttk.Separator(self.sidebar, style="Sidebar.TSeparator").pack(fill="x", pady=11)
         self.new_chat_button = ttk.Button(self.sidebar, text="＋  Новый диалог", style="Accent.TButton", command=self.new_chat)
-        self.new_chat_button.pack(fill="x", pady=(0, 10))
+        self.new_chat_button.pack(fill="x", pady=(0, 8))
         ttk.Label(self.sidebar, text="ПОИСК ПО ИСТОРИИ", style="Section.TLabel").pack(anchor="w", pady=(4, 6))
         self.search_entry = ttk.Entry(self.sidebar, textvariable=self.search_var)
         self.search_entry.pack(fill="x", pady=(0, 8))
@@ -81,7 +150,7 @@ class UIPageMixin:
         self.search_var.trace_add("write", lambda *_: self._refresh_chat_list())
 
         recent_heading = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
-        recent_heading.pack(fill="x", pady=(10, 8))
+        recent_heading.pack(fill="x", pady=(8, 6))
         ttk.Label(recent_heading, text="НЕДАВНИЕ ДИАЛОГИ", style="Section.TLabel").pack(side="left", anchor="w")
         self.recent_count_var = tk.StringVar(value="0")
         self.recent_count_label = tk.Label(
@@ -114,7 +183,7 @@ class UIPageMixin:
         )
         self.chat_cards: dict[str, dict[str, Any]] = {}
 
-        ttk.Separator(self.sidebar, style="Sidebar.TSeparator").pack(fill="x", pady=12)
+        ttk.Separator(self.sidebar, style="Sidebar.TSeparator").pack(fill="x", pady=9)
         self.sidebar_footer = ttk.Label(self.sidebar, text=f"●  Готова к работе\nВерсия {APP_VERSION}  ·  Локально + облако", style="SidebarFooter.TLabel", justify="left")
         self.sidebar_footer.pack(anchor="w")
 
@@ -139,8 +208,16 @@ class UIPageMixin:
         ttk.Button(actions, text="Экспорт", command=self.export_chat).pack(side="left", padx=3)
         ttk.Button(actions, text="⋯", width=3, command=self.chat_more_menu).pack(side="left", padx=(3, 0))
 
-        body = ttk.Frame(page, style="ChatSurface.TFrame", padding=(8, 8))
-        body.grid(row=1, column=0, sticky="nsew")
+        self.chat_surface_card = RoundedCard(
+            page, surface=self.colors["bg"], fill=self.colors["surface"],
+            border=self.colors["border"], radius=14, inset=14, min_height=240,
+        )
+        self.chat_surface_card.grid(row=1, column=0, sticky="nsew")
+        body = ttk.Frame(
+            self.chat_surface_card.content, style="ChatSurface.TFrame",
+            padding=(6, 6),
+        )
+        body.pack(fill="both", expand=True)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
         self.chat_view = tk.Text(body, wrap="word", state="disabled", relief="flat", borderwidth=0, highlightthickness=0, padx=24, pady=22, font=(self.font_family, int(self.config.get("font_size", 11))), spacing1=3, spacing3=10, undo=False, selectborderwidth=0)
@@ -155,18 +232,26 @@ class UIPageMixin:
         self.chat_view.tag_configure("body", spacing1=2, spacing3=9)
         self.chat_view.tag_configure("error", foreground="#e26d6d")
 
-        composer = ttk.Frame(page, padding=(14, 12, 14, 10), style="Composer.TFrame")
-        composer.grid(row=2, column=0, sticky="ew", pady=(12, 0))
+        self.composer_card = RoundedCard(
+            page, surface=self.colors["bg"], fill=self.colors["panel"],
+            border=self.colors["border"], radius=14, inset=12, min_height=116,
+        )
+        self.composer_card.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        composer = ttk.Frame(
+            self.composer_card.content, padding=(10, 9, 10, 8),
+            style="Composer.TFrame",
+        )
+        composer.pack(fill="both", expand=True)
         composer.columnconfigure(0, weight=1)
         self.attachment_label_var = tk.StringVar(value="")
         ttk.Label(composer, textvariable=self.attachment_label_var, style="Muted.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
-        self.input_box = tk.Text(composer, height=4, wrap="word", relief="flat", borderwidth=0, highlightthickness=1, padx=14, pady=12, font=(self.font_family, int(self.config.get("font_size", 11))), undo=True)
+        self.input_box = tk.Text(composer, height=3, wrap="word", relief="flat", borderwidth=0, highlightthickness=1, padx=12, pady=9, font=(self.font_family, int(self.config.get("font_size", 11))), undo=True)
         self.input_box.grid(row=1, column=0, sticky="ew", padx=(0, 12))
         self.input_box.bind("<Return>", self._input_return)
         self.input_box.bind("<Control-Return>", self._send_shortcut)
         button_col = ttk.Frame(composer)
         button_col.grid(row=1, column=1, sticky="ns")
-        ttk.Button(button_col, text="＋  Файл", style="Ghost.TButton", command=self.attach_file).pack(fill="x", pady=(0, 8))
+        ttk.Button(button_col, text="＋  Файл", style="Ghost.TButton", command=self.attach_file).pack(fill="x", pady=(0, 6))
         self.send_button = ttk.Button(button_col, text="Отправить  ↗", style="Accent.TButton", command=self.send_message)
         self.send_button.pack(fill="both", expand=True)
         ttk.Label(composer, text="Enter — отправить     Shift + Enter — новая строка     ·     Файлы и поиск доступны в панели слева", style="Hint.TLabel").grid(row=2, column=0, sticky="w", pady=(9, 0))
