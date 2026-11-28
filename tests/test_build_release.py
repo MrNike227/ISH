@@ -150,6 +150,8 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("class ISHApp(", source)
         self.assertNotIn("class MoyaIshkaApp:", source)
         self.assertIn('"assistant_name": "ISH"', config)
+        self.assertIn('"update_repo": "MrNike227/ISH"', config)
+        self.assertIn('"github_pr_repo": "MrNike227/ISH"', config)
 
     def test_legacy_user_data_is_copied_to_ish_without_deleting_source(self):
         import os
