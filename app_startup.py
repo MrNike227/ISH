@@ -253,11 +253,27 @@ def _packaged_import_self_test() -> int:
         return 72
 
 
+def _write_startup_checkpoint(stage: str) -> None:
+    """Persist the last startup stage for diagnosing crashes in a frozen EXE."""
+    handle = _NATIVE_CRASH_LOG_HANDLE
+    if handle is None:
+        return
+    try:
+        handle.write(
+            f"{datetime.now().astimezone().isoformat()}  STARTUP: {stage}\\n"
+        )
+        handle.flush()
+    except Exception:
+        pass
+
+
 def main() -> None:
+    _write_startup_checkpoint("app_startup.main entered")
     try:
         startup_config = load_json(CONFIG_PATH, {})
         if not isinstance(startup_config, dict):
             startup_config = {}
+        _write_startup_checkpoint("configuration loaded")
         running_exe = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else None
         if not str(startup_config.get("install_root_dir", "")).strip():
             startup_config["install_root_dir"] = str(
@@ -272,6 +288,7 @@ def main() -> None:
             running_path=running_exe,
             source_root=Path(__file__).resolve().parent,
         )
+        _write_startup_checkpoint("temporary storage configured")
     except Exception as exc:
         try:
             messagebox.showerror(
@@ -286,13 +303,24 @@ def main() -> None:
         try:
             # A stable AppUserModelID helps Windows associate the high-resolution
             # executable/window icon with the same taskbar application across updates.
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MrNike227.ISH.Desktop")
+            shell32 = ctypes.windll.shell32
+            shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [ctypes.c_wchar_p]
+            shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
+            shell32.SetCurrentProcessExplicitAppUserModelID("MrNike227.ISH.Desktop")
         except Exception:
             pass
+    _write_startup_checkpoint("temporary storage ready; checking staged update")
     if migrate_staged_exe_on_first_launch():
+        _write_startup_checkpoint("staged update migration started")
         return
+    _write_startup_checkpoint("preparing source workspace")
     prepare_source_workspace()
+    _write_startup_checkpoint("creating Tk root window")
     root = tk.Tk()
+    _write_startup_checkpoint("constructing ISHApp interface")
     ISHApp(root)
+    _write_startup_checkpoint("ISHApp interface constructed")
     _handle_update_confirmation_args(root)
+    _write_startup_checkpoint("entering Tk main loop")
     root.mainloop()
+    _write_startup_checkpoint("Tk main loop exited")
