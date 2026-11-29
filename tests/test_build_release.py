@@ -626,7 +626,7 @@ class ReleaseBuildTests(unittest.TestCase):
         source = (ROOT / "package_onedir.py").read_text(encoding="utf-8")
         self.assertIn("build_manifest.json", source)
         self.assertIn("sha256", source)
-        self.assertIn("compresslevel=3", source)
+        self.assertIn("compresslevel=6", source)
         self.assertIn('stream.reconfigure(encoding="utf-8"', source)
         self.assertIn("ISH.zip", (ROOT / "updater.py").read_text(encoding="utf-8"))
 

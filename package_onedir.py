@@ -53,7 +53,7 @@ def build_package(dist_dir: Path, output: Path, version: str) -> Path:
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(output.suffix + ".tmp")
-    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3, allowZip64=True) as archive:
+    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as archive:
         archive.writestr("ISH/", "")
         for path in sorted(root.rglob("*")):
             if path.is_file():
