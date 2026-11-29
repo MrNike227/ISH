@@ -16,9 +16,10 @@ from typing import Any
 
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_PACKAGE_FILES = 20000
-DOWNLOAD_CHUNK_BYTES = 50 * 1024 * 1024
-FILE_HASH_CHUNK_BYTES = 50 * 1024 * 1024
-EXTRACT_CHUNK_BYTES = 50 * 1024 * 1024
+# Bounded buffers keep peak memory low while avoiding tiny read/write calls.
+DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+FILE_HASH_CHUNK_BYTES = 8 * 1024 * 1024
+EXTRACT_CHUNK_BYTES = 4 * 1024 * 1024
 _RETRYABLE_WINDOWS_LOCK_ERRORS = {5, 32, 33}
 
 
@@ -156,7 +157,18 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def validate_app_folder(app_dir: Path, expected_version: str | None = None) -> dict[str, Any]:
+def validate_app_folder(
+    app_dir: Path,
+    expected_version: str | None = None,
+    *,
+    verify_hashes: bool = True,
+) -> dict[str, Any]:
+    """Validate the package tree; optionally hash every payload file.
+
+    The detached Windows installer always performs the full SHA-256 pass just
+    before touching the installed folder. Extraction therefore uses structural
+    validation only, avoiding a second complete read of the staged payload.
+    """
     root = app_dir.resolve()
     try:
         manifest = json.loads((root / "build_manifest.json").read_text(encoding="utf-8"))
@@ -190,9 +202,16 @@ def validate_app_folder(app_dir: Path, expected_version: str | None = None) -> d
         if path.stat().st_size != int(entry.get("size", -1)):
             raise RuntimeError(f"Размер файла пакета не совпадает: {relative}.")
         expected_hash = str(entry.get("sha256", "")).lower()
-        actual_hash = _sha256_file(path)
-        if not re.fullmatch(r"[a-f0-9]{64}", expected_hash) or actual_hash != expected_hash:
-            raise RuntimeError(f"Контрольная сумма файла пакета не совпадает: {relative}.")
+        if not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+            raise RuntimeError(f"Контрольная сумма в манифесте имеет неверный формат: {relative}.")
+        if verify_hashes:
+            actual_hash = _sha256_file(path)
+            if actual_hash != expected_hash:
+                raise RuntimeError(f"Контрольная сумма файла пакета не совпадает: {relative}.")
+        else:
+            # The ZIP's SHA-256 was already verified before extraction. The
+            # detached installer hashes every extracted file before installation.
+            actual_hash = expected_hash
         if key == "ish.exe":
             exe_hash = actual_hash
     actual_files: set[str] = set()
@@ -250,7 +269,7 @@ def _extract_package(archive: Path, destination: Path, expected_version: str) ->
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(item) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output, length=EXTRACT_CHUNK_BYTES)
-        validate_app_folder(app_dir, expected_version)
+        validate_app_folder(app_dir, expected_version, verify_hashes=False)
         if final_dir.exists():
             shutil.rmtree(final_dir)
         app_dir.replace(final_dir)

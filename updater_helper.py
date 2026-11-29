@@ -23,7 +23,7 @@ from temporary_storage import get_temp_directory
 
 
 WINDOWS_GENERATED_METADATA_FILES = frozenset({"desktop.ini", "thumbs.db", "ehthumbs.db"})
-FILE_HASH_CHUNK_BYTES = 50 * 1024 * 1024
+FILE_HASH_CHUNK_BYTES = 8 * 1024 * 1024
 APPLICATION_DIRECTORY_NAMES = frozenset({"ish"})
 
 
@@ -550,7 +550,10 @@ def _directory_updater_script() -> str:
         }
         New-Item -ItemType Directory -Force -Path $Destination | Out-Null
         $copy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-        & $copy $Source $Destination /E /COPY:DAT /DCOPY:DAT /R:2 /W:1 /MT:16 /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+        # Use more workers on modern multi-core PCs, while capping concurrency
+        # to avoid overwhelming slower disks and lower-end Windows machines.
+        $threads = [Math]::Max(8, [Math]::Min(32, [Environment]::ProcessorCount))
+        & $copy $Source $Destination /E /COPY:DAT /DCOPY:DAT /R:2 /W:1 ("/MT:{0}" -f $threads) /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
         $copyCode = $LASTEXITCODE
         if ($copyCode -gt 7) {
             throw ($Purpose + ': robocopy завершился с кодом ' + $copyCode + '.')

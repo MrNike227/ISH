@@ -180,8 +180,9 @@ class OnedirUpdateTests(unittest.TestCase):
         self.assertNotIn("$TempDir", script)
         self.assertNotIn("$copiedHash", script)
         self.assertNotIn("Move-Item -LiteralPath $TargetDir -Destination $BackupDir", script)
-        self.assertIn("/MT:16", script)
-        self.assertNotIn("/MT:8", script)
+        self.assertIn('$threads = [Math]::Max(8, [Math]::Min(32, [Environment]::ProcessorCount))', script)
+        self.assertIn('("/MT:{0}" -f $threads)', script)
+        self.assertNotIn("/MT:16", script)
 
     def test_successful_onedir_update_cleans_backup_and_staging_after_receipt(self):
         script = _directory_updater_script()
@@ -271,20 +272,19 @@ class OnedirUpdateTests(unittest.TestCase):
             self.assertTrue(app.is_dir())
             self.assertFalse(duplicate.exists())
 
-    def test_download_extract_and_hash_buffers_are_fifty_megabytes(self):
+    def test_download_extract_and_hash_buffers_are_bounded_for_fast_io(self):
         from updater import (
             DOWNLOAD_CHUNK_BYTES, FILE_HASH_CHUNK_BYTES,
             EXTRACT_CHUNK_BYTES, MAX_PACKAGE_BYTES,
         )
         from updater_helper import FILE_HASH_CHUNK_BYTES as INSTALL_HASH_CHUNK_BYTES
 
-        expected = 50 * 1024 * 1024
         self.assertEqual(MAX_PACKAGE_BYTES, 2 * 1024 * 1024 * 1024)
-        self.assertEqual(DOWNLOAD_CHUNK_BYTES, expected)
-        self.assertEqual(FILE_HASH_CHUNK_BYTES, expected)
-        self.assertEqual(EXTRACT_CHUNK_BYTES, expected)
-        self.assertEqual(INSTALL_HASH_CHUNK_BYTES, expected)
-        self.assertEqual(SHA256_CHUNK_BYTES, expected)
+        self.assertEqual(DOWNLOAD_CHUNK_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(FILE_HASH_CHUNK_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(EXTRACT_CHUNK_BYTES, 4 * 1024 * 1024)
+        self.assertEqual(INSTALL_HASH_CHUNK_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(SHA256_CHUNK_BYTES, 8 * 1024 * 1024)
 
     def test_archive_path_traversal_is_rejected(self):
         for path in ("../evil.txt", "ISH/../../evil.txt", "/ISH/file", "C:/evil.txt"):
@@ -314,9 +314,20 @@ class OnedirUpdateTests(unittest.TestCase):
     def test_tampered_file_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             app = write_fake_app(Path(temp))
-            (app / "_internal/python311.dll").write_bytes(b"tampered")
-            with self.assertRaisesRegex(RuntimeError, "Размер файла"):
+            # Keep the byte count unchanged so this specifically exercises SHA-256.
+            (app / "_internal/python311.dll").write_bytes(b"tamper dll")
+            with self.assertRaisesRegex(RuntimeError, "Контрольная сумма"):
                 validate_app_folder(app, "4.3.4")
+
+    def test_extraction_validation_skips_redundant_payload_hash_pass(self):
+        from unittest.mock import patch
+        from updater import _sha256_file
+
+        with tempfile.TemporaryDirectory() as temp:
+            app = write_fake_app(Path(temp))
+            with patch("updater._sha256_file", side_effect=AssertionError("unexpected full hash pass")):
+                manifest = validate_app_folder(app, "4.3.4", verify_hashes=False)
+            self.assertEqual(manifest["version"], "4.3.4")
 
     def test_wrong_version_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
