@@ -24,6 +24,7 @@ from temporary_storage import get_temp_directory
 
 WINDOWS_GENERATED_METADATA_FILES = frozenset({"desktop.ini", "thumbs.db", "ehthumbs.db"})
 FILE_HASH_CHUNK_BYTES = 50 * 1024 * 1024
+APPLICATION_DIRECTORY_NAMES = frozenset({"ish"})
 
 
 def user_install_dir() -> Path:
@@ -94,7 +95,7 @@ def sha256_file(path: str | Path) -> str:
 
 
 def _looks_like_ish_executable(filename: str) -> bool:
-    """Recognize current, legacy and updater EXE names case-insensitively."""
+    """Recognize current ISH and updater EXE names case-insensitively."""
     name = filename.casefold()
     exact_names = {
         "ish.exe", "ish_update.exe",

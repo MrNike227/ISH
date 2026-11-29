@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import main  # Initialize the production feature-module dependency bindings.
 import app_lifecycle_interface
 import research_interface
 

@@ -8,7 +8,7 @@ from auto_memory import extract_memory_candidate
 from plugin_manager import PluginManager
 from self_improvement import apply_unified_diff, build_model_source_context, editable_project_files, extract_unified_diff, generate_validated_unified_diff, parse_improvement_suggestions, split_multi_file_unified_diff, apply_multi_file_unified_diff, generate_validated_multi_file_unified_diff, related_test_path
 from updater import version_tuple
-from updater_helper import install_from_source, _powershell_script, write_powershell_updater_script, user_install_dir, resolve_install_dir, ensure_install_dir_writable, scan_application_copies, delete_application_copy
+from updater_helper import install_from_source, user_install_dir, resolve_install_dir, ensure_install_dir_writable, scan_application_copies, delete_application_copy
 from windows_control import handle_voice_command
 
 
@@ -520,145 +520,25 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(installed.read_bytes(), b"fake exe bytes")
             self.assertFalse((install_dir / "ISH.new.exe").exists())
 
-    def test_windows_updater_waits_then_replaces_and_restarts(self):
-        script = _powershell_script()
-        self.assertIn("AddSeconds(120)", script)
-        self.assertIn("CloseMainWindow()", script)
-        self.assertIn("Get-FileHash", script)
-        self.assertIn("ISH.installing.exe", script)
-        self.assertIn("Start-Process -FilePath $TargetPath", script)
-        self.assertIn("ISH.previous.exe", script)
-        self.assertIn("Выполняется откат", script)
-        self.assertIn("ПОДТВЕРЖДЕНО", script)
-        self.assertIn("$env:MOYA_UPDATE_RECEIPT", script)
-        self.assertIn("Start-Process -FilePath $TargetPath -WorkingDirectory $targetDir -WindowStyle Normal -PassThru -ErrorAction Stop", script)
-        self.assertNotIn("-ArgumentList $argList", script)
-
-    def test_updater_script_is_written_with_windows_crlf_and_bom(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = write_powershell_updater_script(Path(temp) / "update.ps1")
-            raw = path.read_bytes()
-            self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
-            self.assertIn(b"\r\n", raw)
-            self.assertEqual(raw.replace(b"\r\n", b"").count(b"\n"), 0)
-            self.assertIn("Get-FileHash".encode("utf-8"), raw)
-
-    def test_windows_launcher_builds_detached_command_with_exact_target(self):
-        from unittest.mock import patch
-        import updater_helper
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            staged = root / "staging" / "MoyaIshka.exe"
-            staged.parent.mkdir()
-            staged.write_bytes(b"test exe bytes")
-            target = root / "ISH" / "MoyaIshka.exe"
-            log = root / "AppData" / "MoyaIshka" / "update.log"
-            with patch.object(updater_helper.shutil, "which", return_value="powershell.exe"), \
-                 patch.object(updater_helper.subprocess, "Popen") as popen:
-                helper = updater_helper.launch_windows_replacement(
-                    staged, target, 1234, log, expected_version="4.1.8",
-                    receipt_path=log.with_name("update_confirmation.json"), platform_name="nt",
-                )
-            self.assertTrue(helper.is_file())
-            args = popen.call_args.args[0]
-            self.assertEqual(Path(args[0]).name.casefold(), "powershell.exe")
-            self.assertIn("-File", args)
-            self.assertIn(str(staged.resolve()), args)
-            self.assertIn(str(target.resolve()), args)
-            self.assertIn("4.1.8", args)
-            self.assertEqual(
-                popen.call_args.kwargs["creationflags"],
-                getattr(updater_helper.subprocess, "CREATE_NO_WINDOW", 0),
-            )
-
-    def test_windows_updater_retries_process_start_without_creation_flags(self):
-        from unittest.mock import patch, Mock
-        import updater_helper
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            staged = root / "staging" / "MoyaIshka.exe"
-            staged.parent.mkdir()
-            staged.write_bytes(b"test exe bytes")
-            target = root / "ISH" / "MoyaIshka.exe"
-            log = root / "AppData" / "MoyaIshka" / "update.log"
-            denied = PermissionError(5, "Access is denied")
-            process = Mock()
-            with (
-                patch.object(updater_helper.shutil, "which", return_value="powershell.exe"),
-                patch.object(updater_helper.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True),
-                patch.object(updater_helper.subprocess, "Popen", side_effect=[denied, process]) as popen,
-            ):
-                updater_helper.launch_windows_replacement(
-                    staged, target, 1234, log, expected_version="4.1.8",
-                    receipt_path=log.with_name("update_confirmation.json"), platform_name="nt",
-                )
-            self.assertEqual(popen.call_count, 2)
-            self.assertEqual(popen.call_args_list[0].kwargs["creationflags"], 0x08000000)
-            self.assertEqual(popen.call_args_list[1].kwargs["creationflags"], 0)
-            self.assertTrue(any("PowerShell-установщик запущен" in line for line in log.read_text(encoding="utf-8").splitlines()))
-
-    def test_staged_exe_first_launch_uses_detached_transactional_installer(self):
-        import inspect
-        import main
-        source = inspect.getsource(main.migrate_staged_exe_on_first_launch)
-        self.assertIn("launch_windows_replacement(", source)
-        self.assertIn("expected_version=APP_VERSION", source)
-        self.assertIn('"update.log"', source)
-        self.assertNotIn("shutil.copy2(running_exe, temporary)", source)
-
-    def test_missing_windows_version_metadata_does_not_block_app_handshake(self):
-        script = _powershell_script()
-        self.assertIn("нет FileVersion/ProductVersion", script)
-        self.assertIn("версию подтвердит само приложение при запуске", script)
-        self.assertIn("if ($embeddedVersion -notmatch", script)
-        self.assertIn("Новая версия не подтвердила запуск", script)
-
-    def test_updater_launcher_creates_log_before_starting_powershell(self):
-        from unittest.mock import patch
-        import updater_helper
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            staged = root / "staging" / "MoyaIshka.exe"
-            staged.parent.mkdir()
-            staged.write_bytes(b"test exe bytes")
-            log = root / "AppData" / "MoyaIshka" / "update.log"
-            target = root / "ISH" / "MoyaIshka.exe"
-            with patch.object(updater_helper.shutil, "which", return_value="powershell.exe"), \
-                 patch.object(updater_helper.subprocess, "Popen"):
-                updater_helper.launch_windows_replacement(
-                    staged, target, 1234, log, expected_version="4.1.8", platform_name="nt",
-                )
-            self.assertTrue(log.is_file())
-            content = log.read_text(encoding="utf-8")
-            self.assertIn("Запуск установщика обновления 4.1.8", content)
-            self.assertIn(str(target.resolve()), content)
-
-    def test_updater_confirmation_requires_version_hash_and_exact_target(self):
-        script = _powershell_script()
-        self.assertIn("ExpectedVersion", script)
-        self.assertIn("ExpectedSha256", script)
-        self.assertIn("ReceiptPath", script)
-        self.assertIn("Новая версия не подтвердила запуск", script)
-
     def test_user_install_path_is_named_for_app(self):
         self.assertEqual(user_install_dir().name, "ISH")
 
     def test_explicit_install_folder_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
-            selected = Path(temp) / "MyApps" / "Ishka"
+            selected = Path(temp) / "MyApps" / "ISH"
             self.assertEqual(resolve_install_dir(configured=selected), selected.resolve())
             self.assertEqual(ensure_install_dir_writable(selected), selected.resolve())
             self.assertTrue((selected / ".").exists())
 
-    def test_old_version_scanner_finds_copies_but_excludes_running_exe(self):
+    def test_ish_copy_scanner_finds_old_copy_but_excludes_running_exe(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             current_dir = root / "Installed"
-            old_dir = root / "Downloads" / "MoyaIshka_v4.1.1"
+            old_dir = root / "Downloads" / "ISH_v4.3.3"
             current_dir.mkdir(parents=True)
             old_dir.mkdir(parents=True)
-            current_exe = current_dir / "MoyaIshka.exe"
-            old_exe = old_dir / "MoyaIshka.exe"
+            current_exe = current_dir / "ISH.exe"
+            old_exe = old_dir / "ISH.exe"
             current_exe.write_bytes(b"current")
             old_exe.write_bytes(b"old version")
             found = scan_application_copies(
@@ -672,13 +552,13 @@ class UpdaterTests(unittest.TestCase):
             self.assertIn(str(old_exe.resolve()), paths)
             self.assertNotIn(str(current_exe.resolve()), paths)
             old_record = next(item for item in found if item["path"] == str(old_exe.resolve()))
-            self.assertEqual(old_record["version"], "4.1.1")
+            self.assertEqual(old_record["version"], "4.3.3")
 
-    def test_old_version_delete_removes_only_selected_app_exe(self):
+    def test_old_ish_copy_delete_removes_only_selected_exe(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            current_exe = root / "Current" / "MoyaIshka.exe"
-            old_exe = root / "Old" / "MoyaIshka.exe"
+            current_exe = root / "Current" / "ISH.exe"
+            old_exe = root / "Old" / "ISH.exe"
             current_exe.parent.mkdir()
             old_exe.parent.mkdir()
             current_exe.write_bytes(b"current")

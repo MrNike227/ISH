@@ -2,6 +2,8 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import tempfile
+
 class BackupInterfaceMixin:
     def _backup_directory(self) -> Path:
         configured = str(self.config.get("backup_dir", "")).strip()
