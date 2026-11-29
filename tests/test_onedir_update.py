@@ -205,6 +205,17 @@ class OnedirUpdateTests(unittest.TestCase):
         self.assertIn("ISH_update_*", script)
         self.assertIn("ПРЕДУПРЕЖДЕНИЕ: не удалось удалить резервную папку", script)
 
+
+    def test_onedir_confirmation_wait_logs_startup_diagnostics_and_has_bounded_timeout(self):
+        script = _directory_updater_script()
+        self.assertIn("$limit = (Get-Date).AddSeconds(180)", script)
+        self.assertIn("$nextStartupDiagnostic = (Get-Date).AddSeconds(10)", script)
+        self.assertIn("startup_crash.log", script)
+        self.assertIn("Ожидание подтверждения: PID", script)
+        self.assertIn("процесс остался запущен", script)
+        self.assertIn("Новая версия не подтвердила запуск за 180 секунд", script)
+        self.assertIn("if (-not $confirmed)", script)
+
     def test_moyaishka_named_copy_is_found_in_legacy_folder(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
