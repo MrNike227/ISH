@@ -481,7 +481,7 @@ class UIThemeMixin:
             dark = 1 if self.config.get("theme", "Тёмная") != "Светлая" else 0
             value = ctypes.c_int(dark)
 
-            def set_attribute(attribute: int, data: ctypes._SimpleCData) -> int:
+            def set_attribute(attribute: int, data) -> int:
                 pointer = ctypes.cast(ctypes.byref(data), ctypes.c_void_p)
                 return int(dwmapi.DwmSetWindowAttribute(
                     hwnd, attribute, pointer, ctypes.sizeof(data),
