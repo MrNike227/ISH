@@ -589,6 +589,8 @@ class InterfaceModuleTests(unittest.TestCase):
         app.show_page("research")
         self.assertEqual(app.active_page, "research")
         self.assertEqual(app.pages["research"].place_calls[0]["x"], 28)
+        self.assertEqual(app.root.scheduled[0][0], 0)
+        app.root.scheduled[0][1]()
         self.assertTrue(any(delay == 16 for delay, _callback in app.root.scheduled))
 
     def test_modern_section_and_workspace_use_compact_spacing(self):
