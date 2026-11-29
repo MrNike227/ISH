@@ -442,4 +442,4 @@ if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "--apply-update":
         from updater_helper import apply_update
         raise SystemExit(apply_update(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "0"))
-     _run_desktop_application()
+    _run_desktop_application()
