@@ -118,11 +118,11 @@ class RoundedCard(tk.Frame):
 
 
 class ModernSection(tk.Frame):
-    """Theme-aware card whose decoration never manages application child widgets.
+    """Theme-aware section built only from standard Tk widgets.
 
-    The heading is painted on a background Canvas (managed with place), rather
-    than packed as a child. Callers may therefore use either pack or grid for
-    their own controls without mixing geometry managers in this frame.
+    The decorative heading uses place(), which can coexist with either pack()
+    or grid() used by callers for the section's content. No custom Canvas
+    drawing or native window-layer manipulation is required.
     """
 
     def __init__(
@@ -132,61 +132,47 @@ class ModernSection(tk.Frame):
         self._palette = dict(palette or {})
         self._title = str(text or "")
         self._content_padding = max(9, int(padding))
-        outer = self._palette.get("bg", "#090E1B")
-        # Reserve a title band above the caller-managed controls.
-        super().__init__(
-            master, bg=outer, bd=0, highlightthickness=0,
-            padx=self._content_padding,
-            pady=self._content_padding + 20,
-        )
-        self.canvas = tk.Canvas(
-            self, bg=outer, bd=0, highlightthickness=0, relief="flat",
-            takefocus=0,
-        )
-        self.canvas.place(x=0, y=0, relwidth=1, relheight=1)
-        try:
-            self.tk.call("lower", self.canvas._w)
-        except tk.TclError:
-            pass
-        self.bind("<Configure>", self._draw_surface, add="+")
-        self._draw_surface()
-
-    def _draw_surface(self, _event: tk.Event | None = None) -> None:
-        if not self.winfo_exists():
-            return
-        width, height = max(2, self.winfo_width()), max(2, self.winfo_height())
         panel = self._palette.get("panel", "#151F34")
         border = self._palette.get("border", "#293650")
         accent = self._palette.get("accent", "#A78BFA")
-        foreground = self._palette.get("text", "#F1F2FF")
-        self.canvas.configure(bg=self._palette.get("bg", "#090E1B"))
-        self.canvas.delete("all")
-        points = RoundedCard._rounded_points(
-            width - 1, height - 1, min(13, width // 2, height // 2),
+        super().__init__(
+            master, bg=panel, bd=0, relief="flat",
+            highlightthickness=1, highlightbackground=border,
+            highlightcolor=accent,
+            padx=self._content_padding,
+            pady=self._content_padding + 25,
         )
-        self.canvas.create_polygon(
-            *points, fill=panel, outline=border, width=1,
-            tags=("section-surface",),
+        self.accent_mark = tk.Frame(
+            self, bg=accent, bd=0, highlightthickness=0,
         )
-        title_x = self._content_padding + 12
-        self.canvas.create_rectangle(
-            self._content_padding, 11,
-            self._content_padding + 4, 31,
-            fill=accent, outline=accent, tags=("section-heading",),
+        self.accent_mark.place(
+            x=self._content_padding, y=11, width=4, height=20,
         )
-        self.canvas.create_text(
-            title_x, 21, text=self._title, fill=foreground,
+        self.title_label = tk.Label(
+            self, text=self._title, bg=panel,
+            fg=self._palette.get("text", "#F1F2FF"),
             font=("Segoe UI", 10, "bold"), anchor="w",
-            width=max(80, width - title_x - self._content_padding),
-            tags=("section-heading",),
+        )
+        self.title_label.place(
+            x=self._content_padding + 12, y=8,
+            relwidth=1.0, width=-(self._content_padding * 2 + 12),
+            height=26,
         )
 
     def set_palette(self, palette: dict[str, str]) -> None:
-        """Refresh card and heading colors without rebuilding child controls."""
+        """Refresh section and heading colors without rebuilding child controls."""
         self._palette = dict(palette)
-        self.configure(bg=self._palette.get("bg", "#090E1B"))
-        self._draw_surface()
-
+        panel = self._palette.get("panel", "#151F34")
+        accent = self._palette.get("accent", "#A78BFA")
+        self.configure(
+            bg=panel,
+            highlightbackground=self._palette.get("border", "#293650"),
+            highlightcolor=accent,
+        )
+        self.accent_mark.configure(bg=accent)
+        self.title_label.configure(
+            bg=panel, fg=self._palette.get("text", "#F1F2FF"),
+        )
 
 class PurpleCheckbox(tk.Frame):
     """Accessible click/keyboard checkbox with a solid purple square when enabled."""
