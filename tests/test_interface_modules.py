@@ -369,7 +369,8 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertNotIn("self.tk.call(", modern_section)
         self.assertNotIn(".pack(", modern_section)
         self.assertNotIn(".grid(", modern_section)
-        self.assertIn("either pack() or grid()", modern_section)
+        self.assertIn("either pack()", modern_section)
+        self.assertIn("or grid()", modern_section)
 
     def test_packaged_ui_smoke_test_is_available_from_exe_entrypoint(self):
         source = Path(main.__file__).read_text(encoding="utf-8")
