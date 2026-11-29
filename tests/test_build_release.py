@@ -703,6 +703,11 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("runs-on: windows-2022", workflow)
         self.assertNotIn("build_patched_pyinstaller.py", workflow)
 
+    def test_new_push_does_not_cancel_an_active_windows_release_build(self):
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("concurrency:", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+
     def test_feature_branch_uses_single_push_ci_trigger(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("- 'feature/**'", workflow)
