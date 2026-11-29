@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ish-onedir-${{ github.ref }}
+  group: ish-onedir-recovery-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

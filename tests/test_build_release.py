@@ -703,6 +703,11 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("runs-on: windows-2022", workflow)
         self.assertNotIn("build_patched_pyinstaller.py", workflow)
 
+    def test_release_build_uses_recovery_concurrency_group(self):
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("group: ish-onedir-recovery-${{ github.ref }}", workflow)
+        self.assertIn("cancel-in-progress: true", workflow)
+
     def test_feature_branch_uses_single_push_ci_trigger(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("- 'feature/**'", workflow)
