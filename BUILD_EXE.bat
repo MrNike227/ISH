@@ -63,6 +63,7 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "self_improvement_interface.py;source_project" ^
   --add-data "settings_interface.py;source_project" ^
   --add-data "ui_components.py;source_project" ^
+  --add-data "ui_dialogs.py;source_project" ^
   --add-data "update_interface.py;source_project" ^
   --add-data "voice_interface.py;source_project" ^
   --add-data "app_configuration.py;source_project" ^
