@@ -42,7 +42,7 @@ try:
         _crash_log_path.replace(_crash_log_path.with_suffix(".previous.log"))
     _NATIVE_CRASH_LOG_HANDLE = _crash_log_path.open("a", encoding="utf-8")
     _NATIVE_CRASH_LOG_HANDLE.write(
-        f"\\n--- ISH startup {datetime.now().astimezone().isoformat()} ---\\n"
+        f"\n--- ISH startup {datetime.now().astimezone().isoformat()} ---\n"
     )
     _NATIVE_CRASH_LOG_HANDLE.flush()
     faulthandler.enable(file=_NATIVE_CRASH_LOG_HANDLE, all_threads=True)
@@ -412,6 +412,24 @@ def _packaged_startup_smoke_test() -> int:
             except tk.TclError:
                 pass
 
+
+
+def _run_desktop_application() -> None:
+    """Persist ordinary Python startup exceptions in windowed EXE builds."""
+    try:
+        _run_desktop_application()
+    except BaseException:
+        if _NATIVE_CRASH_LOG_HANDLE is not None:
+            try:
+                _NATIVE_CRASH_LOG_HANDLE.write(
+                    f"\\n{datetime.now().astimezone().isoformat()}  "
+                    "UNHANDLED PYTHON STARTUP EXCEPTION\\n"
+                )
+                traceback.print_exc(file=_NATIVE_CRASH_LOG_HANDLE)
+                _NATIVE_CRASH_LOG_HANDLE.flush()
+            except Exception:
+                pass
+        raise
 
 
 if __name__ == "__main__":
