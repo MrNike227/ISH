@@ -362,12 +362,21 @@ class InterfaceModuleTests(unittest.TestCase):
         modern_section = components.split("class ModernSection(tk.Frame):", 1)[1].split(
             "class PurpleCheckbox(tk.Frame):", 1
         )[0]
-        self.assertIn("self.canvas.place(", modern_section)
-        self.assertIn("self.canvas.create_text(", modern_section)
-        self.assertIn("pady=self._content_padding + 20", modern_section)
+        self.assertIn("self.accent_mark.place(", modern_section)
+        self.assertIn("self.title_label.place(", modern_section)
+        self.assertIn("pady=self._content_padding + 25", modern_section)
+        self.assertNotIn("tk.Canvas(", modern_section)
+        self.assertNotIn("self.tk.call(", modern_section)
         self.assertNotIn(".pack(", modern_section)
         self.assertNotIn(".grid(", modern_section)
-        self.assertIn("either pack or grid", modern_section)
+        self.assertIn("either pack() or grid()", modern_section)
+
+    def test_packaged_ui_smoke_test_is_available_from_exe_entrypoint(self):
+        source = Path(main.__file__).read_text(encoding="utf-8")
+        self.assertIn('sys.argv[1] == "--self-test-ui"', source)
+        self.assertIn("_packaged_ui_smoke_test()", source)
+        self.assertIn("grid_section.grid(", source)
+        self.assertIn("pack_section.pack(", source)
 
     def test_ish_dialog_service_and_global_window_theming_cover_all_dialogs(self):
         main_source = Path(main.__file__).resolve().read_text(encoding="utf-8")
