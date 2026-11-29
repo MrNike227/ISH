@@ -379,6 +379,21 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("grid_section.grid(", source)
         self.assertIn("pack_section.pack(", source)
 
+    def test_packaged_startup_smoke_test_exercises_full_application(self):
+        source = Path(main.__file__).read_text(encoding="utf-8")
+        self.assertIn('sys.argv[1] == "--self-test-startup"', source)
+        self.assertIn("_packaged_startup_smoke_test()", source)
+        self.assertIn("app = ISHApp(root)", source)
+        self.assertIn("root.mainloop()", source)
+
+    def test_windows_titlebar_apis_use_pointer_sized_signatures(self):
+        source = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]", source)
+        self.assertIn("user32.GetAncestor.restype = ctypes.c_void_p", source)
+        self.assertIn("dwmapi.DwmSetWindowAttribute.argtypes", source)
+        self.assertIn("dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long", source)
+        self.assertIn("target_hwnd = ctypes.c_void_p(int(target.winfo_id()))", source)
+
     def test_ish_dialog_service_and_global_window_theming_cover_all_dialogs(self):
         main_source = Path(main.__file__).resolve().read_text(encoding="utf-8")
         dialogs = Path(ui_dialogs.__file__).read_text(encoding="utf-8")
