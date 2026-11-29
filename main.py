@@ -472,4 +472,7 @@ if __name__ == "__main__":
         raise SystemExit(_packaged_ui_smoke_test())
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-imports":
         raise SystemExit(_packaged_import_self_test())
+    if len(sys.argv) >= 4 and sys.argv[1] == "--apply-update":
+        from updater_helper import apply_update
+        raise SystemExit(apply_update(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "0"))
     _run_desktop_application()
