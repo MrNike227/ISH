@@ -718,20 +718,20 @@ class ReleaseBuildTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         release_step = workflow[workflow.index("- name: Create release or replace assets"): ]
         self.assertIn("startsWith(github.ref, 'refs/tags/')", release_step)
-        self.assertIn("contains(github.event.head_commit.message, '[refresh-v4.3.2]')", release_step)
+        self.assertIn("contains(github.event.head_commit.message, '[refresh-v4.3.4]')", release_step)
         self.assertIn("elseif ($env:GITHUB_REF -eq 'refs/heads/main')", release_step)
         self.assertIn("Refusing to create a new release from main", release_step)
 
-    def test_hotfix_marker_refreshes_existing_v431_release_and_tag_only(self):
+    def test_refresh_marker_updates_existing_v434_release_and_tag_only(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.2' }}", workflow)
-        self.assertIn("- name: Update v4.3.2 tag to validated root source", workflow)
-        self.assertIn("git push --force origin refs/tags/v4.3.2", workflow)
-        self.assertIn('ISH 4.3.2 — onedir Windows 10 package" v4.3.2 $env:GITHUB_SHA', workflow)
+        self.assertIn("RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.4' }}", workflow)
+        self.assertIn("- name: Update v4.3.4 tag to validated root source", workflow)
+        self.assertIn("git push --force origin refs/tags/v4.3.4", workflow)
+        self.assertIn('ISH 4.3.4 — onedir Windows 10 package" v4.3.4 $env:GITHUB_SHA', workflow)
         self.assertIn("git tag --force --annotate --message", workflow)
         self.assertIn('git config user.name "github-actions[bot]"', workflow)
         self.assertIn('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"', workflow)
-        self.assertLess(workflow.index("Create release or replace assets"), workflow.index("Update v4.3.2 tag to validated root source"))
+        self.assertLess(workflow.index("Create release or replace assets"), workflow.index("Update v4.3.4 tag to validated root source"))
     def test_windows10_script_checks_exact_target_os_without_python(self):
         script = (ROOT / "TEST_WINDOWS10.ps1").read_text(encoding="utf-8")
         self.assertIn("19045", script)
