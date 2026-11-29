@@ -115,10 +115,33 @@ def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value
         heading, text=str(title or "ISH"), bg=colors["panel"], fg=colors["text"],
         font=("Segoe UI", 12, "bold"), anchor="w",
     ).pack(side="left", fill="x", expand=True)
-    tk.Label(
-        shell, text=str(message or ""), bg=colors["panel"], fg=colors["text"],
-        font=("Segoe UI", 10), justify="left", anchor="w", wraplength=460,
-    ).pack(fill="both", expand=True, padx=24, pady=(5, 16))
+    message_text = str(message or "")
+    if len(message_text) > 520 or message_text.count("\\n") >= 6:
+        message_frame = tk.Frame(shell, bg=colors["panel"])
+        message_frame.pack(fill="both", expand=True, padx=24, pady=(5, 16))
+        message_box = tk.Text(
+            message_frame, height=8, wrap="word", bg=colors["panel2"],
+            fg=colors["text"], insertbackground=colors["text"],
+            selectbackground=colors["select"], selectforeground=colors["text"],
+            relief="flat", bd=0, highlightthickness=1,
+            highlightbackground=colors["border"], highlightcolor=colors["accent"],
+            font=("Segoe UI", 9), padx=10, pady=8,
+        )
+        message_scroll = tk.Scrollbar(
+            message_frame, orient="vertical", command=message_box.yview,
+            bg=colors["panel"], troughcolor=colors["bg"],
+            activebackground=colors["accent"], relief="flat", bd=0, width=9,
+        )
+        message_box.configure(yscrollcommand=message_scroll.set)
+        message_box.pack(side="left", fill="both", expand=True)
+        message_scroll.pack(side="right", fill="y")
+        message_box.insert("1.0", message_text)
+        message_box.configure(state="disabled")
+    else:
+        tk.Label(
+            shell, text=message_text, bg=colors["panel"], fg=colors["text"],
+            font=("Segoe UI", 10), justify="left", anchor="w", wraplength=460,
+        ).pack(fill="both", expand=True, padx=24, pady=(5, 16))
 
     actions = tk.Frame(shell, bg=colors["panel"])
     actions.pack(fill="x", padx=18, pady=(0, 16))
@@ -230,6 +253,10 @@ def _run_input_dialog(title, prompt, initialvalue=None, parent=None, show=None):
     dialog.bind("<Escape>", lambda _event: (cancel.invoke(), "break")[1])
     dialog.update_idletasks()
     _place_dialog(dialog, owner, 500)
+    try:
+        entry.focus_set()
+    except tk.TclError:
+        pass
     _finish_modal(dialog, owner, result, lambda: close(None))
     return result["value"]
 
