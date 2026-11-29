@@ -223,7 +223,7 @@ class UIThemeMixin:
                     try:
                         child.configure(bg=colors["bg"])
                         child._ish_palette = dict(colors)
-                        self._apply_classic_widget_theme(child, colors)
+                        self._apply_classic_widget_theme(child, colors, getattr(self, "_last_applied_theme_palette", None))
                         self.root.after_idle(
                             lambda window=child: self._apply_windows_titlebar_theme(window)
                         )
@@ -377,7 +377,6 @@ class UIThemeMixin:
                 )
         if hasattr(self, "sidebar_brand"):
             self.sidebar_brand.configure(bg=colors["sidebar"])
-            self.sidebar_brand_mark.configure(bg=colors["sidebar"])
             self.sidebar_brand_mark.itemconfigure("sidebar_brand_mark", fill=colors["topbar_mark"], outline=colors["topbar_mark_border"])
             self.sidebar_brand_mark.itemconfigure("sidebar_brand_icon", fill=colors["topbar_icon"])
             self.sidebar_brand_mark.configure(bg=colors["sidebar"])
