@@ -127,7 +127,7 @@ jobs:
           $startInfo.WorkingDirectory = (Split-Path -Parent $exePath)
           $startInfo.UseShellExecute = $false
           $startInfo.CreateNoWindow = $true
-          $startInfo.Environment['PATH'] = "$env:SystemRoot\\System32;$env:SystemRoot"
+          $startInfo.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
           $startInfo.Environment.Remove('PYTHONHOME')
           $startInfo.Environment.Remove('PYTHONPATH')
           $process = [System.Diagnostics.Process]::Start($startInfo)
