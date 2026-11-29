@@ -75,10 +75,121 @@ class UIThemeMixin:
         self.style.configure("TCheckbutton", padding=(2, 5), font=(self.font_family, 10))
         self.style.configure("TRadiobutton", padding=(2, 5), font=(self.font_family, 9))
         self.style.configure("TSeparator", relief="flat")
+        self.style.configure("TSpinbox", padding=(7, 6), font=(self.font_family, 10))
+        self.style.configure("TProgressbar", thickness=8)
+        self.style.configure("Danger.TButton", padding=(12, 8), font=(self.font_family, 10, "bold"), relief="flat", borderwidth=0)
+        self.style.configure("Success.TButton", padding=(12, 8), font=(self.font_family, 10, "bold"), relief="flat", borderwidth=0)
+
+    def _schedule_theme_window_scan(self, _event: tk.Event | None = None) -> None:
+        """Apply the active palette to newly-created top-level windows."""
+        if getattr(self, "_theme_window_scan_pending", False):
+            return
+        self._theme_window_scan_pending = True
+        try:
+            self.root.after_idle(self._apply_theme_to_open_windows)
+        except tk.TclError:
+            self._theme_window_scan_pending = False
+
+    def _apply_classic_widget_theme(self, widget: tk.Widget, colors: dict[str, str]) -> None:
+        """Theme classic Tk controls; ttk controls inherit the shared ttk styles."""
+        try:
+            widget_class = widget.winfo_class()
+            if widget_class == "Toplevel":
+                widget.configure(bg=colors["bg"])
+                widget._ish_palette = dict(colors)
+            elif widget_class == "Text":
+                background = colors["panel2"]
+                if widget is getattr(self, "chat_view", None):
+                    background = colors["surface"]
+                elif widget is getattr(self, "input_box", None):
+                    background = colors["input"]
+                widget.configure(
+                    bg=background, fg=colors["text"], insertbackground=colors["text"],
+                    selectbackground=colors["select"], selectforeground=colors["text"],
+                    highlightbackground=colors["border"], highlightcolor=colors["accent"],
+                )
+            elif widget_class == "Entry":
+                widget.configure(
+                    bg=colors["input"], fg=colors["text"], insertbackground=colors["text"],
+                    selectbackground=colors["select"], selectforeground=colors["text"],
+                    readonlybackground=colors["panel2"], relief="flat", bd=1,
+                    highlightthickness=1, highlightbackground=colors["border"],
+                    highlightcolor=colors["accent"],
+                )
+            elif widget_class == "Listbox":
+                widget.configure(
+                    bg=colors["panel2"], fg=colors["text"],
+                    selectbackground=colors["select"], selectforeground=colors["text"],
+                    highlightbackground=colors["border"], highlightcolor=colors["accent"],
+                    relief="flat", borderwidth=0, activestyle="none",
+                )
+            elif widget_class == "Button" and not getattr(widget, "_ish_keep_colors", False):
+                widget.configure(
+                    bg=colors["panel2"], fg=colors["text"],
+                    activebackground=colors["select"], activeforeground=colors["text"],
+                    disabledforeground=colors["muted"], relief="flat", bd=0,
+                    highlightthickness=1, highlightbackground=colors["border"],
+                    highlightcolor=colors["accent"], cursor="hand2",
+                )
+            elif widget_class in {"Checkbutton", "Radiobutton"}:
+                widget.configure(
+                    bg=colors["panel"], fg=colors["text"],
+                    activebackground=colors["panel2"], activeforeground=colors["text"],
+                    selectcolor=colors["select"], disabledforeground=colors["muted"],
+                    highlightthickness=0,
+                )
+            elif widget_class in {"Spinbox", "Menubutton"}:
+                widget.configure(
+                    bg=colors["input"], fg=colors["text"], insertbackground=colors["text"],
+                    activebackground=colors["select"], activeforeground=colors["text"],
+                    relief="flat", bd=1, highlightthickness=1,
+                    highlightbackground=colors["border"], highlightcolor=colors["accent"],
+                )
+            elif widget_class == "Scale":
+                widget.configure(
+                    bg=colors["panel"], fg=colors["text"], troughcolor=colors["input"],
+                    activebackground=colors["accent"], highlightthickness=0,
+                )
+            elif widget_class == "Menu":
+                widget.configure(
+                    bg=colors["panel2"], fg=colors["text"],
+                    activebackground=colors["select"], activeforeground=colors["text"],
+                    disabledforeground=colors["muted"], relief="flat", bd=0,
+                )
+        except (tk.TclError, AttributeError):
+            pass
+        try:
+            children = widget.winfo_children()
+        except (tk.TclError, AttributeError):
+            return
+        for child in children:
+            self._apply_classic_widget_theme(child, colors)
+
+    def _apply_theme_to_open_windows(self) -> None:
+        """Restyle all app-owned windows, including dialogs opened after startup."""
+        self._theme_window_scan_pending = False
+        colors = self.colors
+        try:
+            for child in self.root.winfo_children():
+                if isinstance(child, tk.Toplevel):
+                    try:
+                        child.configure(bg=colors["bg"])
+                        child._ish_palette = dict(colors)
+                        self._apply_classic_widget_theme(child, colors)
+                        self.root.after_idle(
+                            lambda window=child: self._apply_windows_titlebar_theme(window)
+                        )
+                    except tk.TclError:
+                        continue
+        except tk.TclError:
+            return
 
     def _apply_theme(self) -> None:
         colors = self._palette_for_theme()
         self.colors = colors
+        self.root._ish_palette = dict(colors)
+        if not getattr(self, "_theme_window_map_binding", None):
+            self._theme_window_map_binding = self.root.bind_all("<Map>", self._schedule_theme_window_scan, add="+")
         for section in getattr(self, "_section_cards", []):
             try:
                 section.set_palette(colors)
@@ -118,6 +229,15 @@ class UIThemeMixin:
         self.style.configure("Section.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9, "bold"))
         self.style.configure("TEntry", fieldbackground=colors["input"], foreground=colors["text"], insertcolor=colors["text"], borderwidth=1, relief="flat", bordercolor=colors["border"], lightcolor=colors["border"], darkcolor=colors["border"], padding=(8, 7))
         self.style.map("TEntry", bordercolor=[("focus", colors["accent"])])
+        self.style.configure("TSpinbox", fieldbackground=colors["input"], background=colors["panel"], foreground=colors["text"], arrowcolor=colors["muted"], borderwidth=1, relief="flat", bordercolor=colors["border"], lightcolor=colors["border"], darkcolor=colors["border"], padding=(7, 6))
+        self.style.map("TSpinbox", fieldbackground=[("readonly", colors["input"])], foreground=[("disabled", colors["muted"])])
+        self.style.configure("TProgressbar", background=colors["accent"], troughcolor=colors["panel2"], bordercolor=colors["border"], lightcolor=colors["accent"], darkcolor=colors["accent"], thickness=8)
+        self.style.configure("TNotebook", background=colors["bg"], borderwidth=0, tabmargins=(2, 4, 2, 0))
+        self.style.configure("TSeparator", background=colors["border"])
+        self.style.configure("Danger.TButton", background=colors["danger"], foreground="#FFFFFF", borderwidth=0, focuscolor=colors["danger"], relief="flat", padding=(12, 8), font=(self.font_family, 10, "bold"))
+        self.style.map("Danger.TButton", background=[("active", colors["danger"]), ("disabled", colors["panel2"])], foreground=[("disabled", colors["muted"])])
+        self.style.configure("Success.TButton", background=colors["success"], foreground="#FFFFFF", borderwidth=0, focuscolor=colors["success"], relief="flat", padding=(12, 8), font=(self.font_family, 10, "bold"))
+        self.style.map("Success.TButton", background=[("active", colors["success"]), ("disabled", colors["panel2"])], foreground=[("disabled", colors["muted"])])
         self.style.configure("TScrollbar", background=colors["panel"], troughcolor=colors["bg"], arrowcolor=colors["muted"], bordercolor=colors["bg"], lightcolor=colors["panel"], darkcolor=colors["panel"])
         self.style.map("TScrollbar", background=[("active", colors["accent"])])
         self.style.configure("TCombobox", fieldbackground=colors["input"], background=colors["panel"], foreground=colors["text"], arrowcolor=colors["muted"], borderwidth=1, relief="flat", lightcolor=colors["border"], darkcolor=colors["border"], bordercolor=colors["border"], padding=(7, 6))
@@ -187,7 +307,8 @@ class UIThemeMixin:
             page_canvas = getattr(self, canvas_name, None)
             if page_canvas is not None:
                 page_canvas.configure(bg=colors["bg"], highlightbackground=colors["bg"])
-        text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "improve_prompt_box", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
+        self._apply_classic_widget_theme(self.root, colors)
+        text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "improve_prompt_box", None), getattr(self, "improvement_preview", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
         for widget in text_widgets:
             if widget:
                 is_chat = widget is getattr(self, "chat_view", None)
@@ -207,6 +328,9 @@ class UIThemeMixin:
                 )
         if hasattr(self, "sidebar_brand"):
             self.sidebar_brand.configure(bg=colors["sidebar"])
+            self.sidebar_brand_mark.configure(bg=colors["sidebar"])
+            self.sidebar_brand_mark.itemconfigure("sidebar_brand_mark", fill=colors["topbar_mark"], outline=colors["topbar_mark_border"])
+            self.sidebar_brand_mark.itemconfigure("sidebar_brand_icon", fill=colors["topbar_icon"])
             self.sidebar_brand_mark.configure(bg=colors["sidebar"])
             self.sidebar_brand_text.configure(bg=colors["sidebar"])
             self.sidebar_brand_title.configure(bg=colors["sidebar"], fg=colors["text"])
@@ -247,6 +371,13 @@ class UIThemeMixin:
         self.chat_view.tag_bind("quick_prompt", "<Enter>", lambda _e: self.chat_view.configure(cursor="hand2"))
         self.chat_view.tag_bind("quick_prompt", "<Leave>", lambda _e: self.chat_view.configure(cursor=""))
         self.chat_view.tag_bind("quick_prompt", "<Button-1>", self._quick_prompt_click)
+        if hasattr(self, "chat_context"):
+            self.chat_context.configure(
+                bg=colors["panel2"], fg=colors["text"],
+                activebackground=colors["select"], activeforeground=colors["text"],
+                disabledforeground=colors["muted"], relief="flat", bd=0,
+            )
+        self._apply_theme_to_open_windows()
         self._schedule_responsive_layout()
 
     def _apply_high_dpi_windows_icon(self) -> None:
@@ -271,34 +402,34 @@ class UIThemeMixin:
         except Exception:
             pass
 
-    def _apply_windows_titlebar_theme(self) -> None:
-        """Ask DWM to draw a dark native Windows title bar when supported."""
+    def _apply_windows_titlebar_theme(self, window: tk.Toplevel | None = None) -> None:
+        """Apply the active Windows title-bar palette to the main and child windows."""
         if os.name != "nt":
             return
+        target = window or self.root
         try:
-            self.root.update_idletasks()
+            target.update_idletasks()
             user32 = ctypes.windll.user32
             dwmapi = ctypes.windll.dwmapi
-            hwnd = user32.GetAncestor(self.root.winfo_id(), 2) or self.root.winfo_id()
+            target_id = target.winfo_id()
+            hwnd = user32.GetAncestor(target_id, 2) or target_id
             dark = 1 if self.config.get("theme", "Тёмная") != "Светлая" else 0
             value = ctypes.c_int(dark)
             size = ctypes.sizeof(value)
-            # Attribute 20 is supported by current Windows 10/11; 19 is the
-            # compatibility identifier used by earlier Windows 10 builds.
             result = dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), size)
             if result != 0:
                 dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(value), size)
             if dark:
-                caption = ctypes.c_uint(0x0010120B)  # deep navy caption (COLORREF)
+                caption = ctypes.c_uint(0x0010120B)
                 text_color = ctypes.c_uint(0x00ECF2FC)
                 border = ctypes.c_uint(0x0026364E)
             else:
-                caption = ctypes.c_uint(0xFFFFFFFF)  # system default
+                caption = ctypes.c_uint(0xFFFFFFFF)
                 text_color = ctypes.c_uint(0xFFFFFFFF)
                 border = ctypes.c_uint(0xFFFFFFFF)
             dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption))
             dwmapi.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(text_color), ctypes.sizeof(text_color))
             dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
         except Exception:
-            # Unsupported DWM attributes must never prevent the app from starting.
+            # Unsupported DWM attributes must never prevent the application from starting.
             return
