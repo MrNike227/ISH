@@ -364,7 +364,7 @@ class InterfaceModuleTests(unittest.TestCase):
         )[0]
         self.assertIn("self.accent_mark.place(", modern_section)
         self.assertIn("self.title_label.place(", modern_section)
-        self.assertIn("pady=self._content_padding + 25", modern_section)
+        self.assertIn("pady=self._content_padding + 20", modern_section)
         self.assertNotIn("tk.Canvas(", modern_section)
         self.assertNotIn("self.tk.call(", modern_section)
         self.assertNotIn(".pack(", modern_section)
