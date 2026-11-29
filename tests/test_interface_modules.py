@@ -20,6 +20,7 @@ import research_interface
 import self_improvement_interface
 import settings_interface
 import ui_components
+import ui_dialogs
 import ui_pages_interface
 import ui_theme_interface
 import update_interface
@@ -355,6 +356,57 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn('"Резервные копии"', pages)
         self.assertIn("section.set_palette(colors)", theme)
         self.assertIn('"SectionNav.Active.TButton"', theme)
+
+    def test_ish_dialog_service_and_global_window_theming_cover_all_dialogs(self):
+        main_source = Path(main.__file__).resolve().read_text(encoding="utf-8")
+        dialogs = Path(ui_dialogs.__file__).read_text(encoding="utf-8")
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("from ui_dialogs import messagebox, simpledialog", main_source)
+        self.assertNotIn("from tkinter import filedialog, messagebox, simpledialog, ttk", main_source)
+        self.assertIsInstance(main.messagebox, ui_dialogs.ThemedMessageBox)
+        self.assertIsInstance(main.simpledialog, ui_dialogs.ThemedSimpleDialog)
+        self.assertIn("def _run_message_dialog", dialogs)
+        self.assertIn("def _run_input_dialog", dialogs)
+        self.assertIn("def _apply_theme_to_open_windows(", theme)
+        self.assertIn("def _apply_classic_widget_theme(", theme)
+        self.assertIn('self.root.bind_all("<Map>"', theme)
+        self.assertIn('"TProgressbar"', theme)
+        self.assertIn('"TSpinbox"', theme)
+        self.assertIn('"Treeview.Heading"', theme)
+
+    def test_dark_and_light_themes_cover_chat_sidebar_avatar_and_controls(self):
+        pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        avatar = Path(main.__file__).resolve().parent.joinpath("avatar_widget.py").read_text(encoding="utf-8")
+        for palette_name in ("Тёмная", "Светлая"):
+            palette = ui_theme_interface.UIThemeMixin._palette_for_name(palette_name)
+            for key in ("bg", "sidebar", "surface", "panel", "input", "text", "muted", "accent", "select", "border"):
+                self.assertIn(key, palette)
+        self.assertIn('tags=("sidebar_brand_mark",)', pages)
+        self.assertIn('tags=("sidebar_brand_icon",)', pages)
+        self.assertIn('itemconfigure("sidebar_brand_mark"', theme)
+        self.assertIn('itemconfigure("sidebar_brand_icon"', theme)
+        self.assertIn("self.chat_context.configure(", theme)
+        self.assertIn("def set_theme(self, palette", avatar)
+
+    def test_ui_audit_rejects_legacy_section_frames_and_direct_native_dialog_imports(self):
+        root = Path(main.__file__).resolve().parent
+        ui_sources = (
+            "ui_pages_interface.py", "chat_interface.py", "backup_interface.py",
+            "cloud_interface.py", "memory_interface.py", "model_settings_interface.py",
+            "plugin_interface.py", "research_interface.py", "self_improvement_interface.py",
+            "settings_interface.py", "update_interface.py", "voice_interface.py",
+        )
+        for name in ui_sources:
+            source = (root / name).read_text(encoding="utf-8")
+            with self.subTest(module=name):
+                self.assertNotIn("ttk.LabelFrame(", source)
+                self.assertNotIn("from tkinter import messagebox", source)
+                self.assertNotIn("from tkinter import simpledialog", source)
+        version = (root / "version_info.txt").read_text(encoding="utf-8")
+        self.assertIn("filevers=(4, 3, 4, 0)", version)
+        self.assertIn("prodvers=(4, 3, 4, 0)", version)
+        self.assertIn("APP_VERSION = \"4.3.4\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
