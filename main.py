@@ -25,7 +25,8 @@ import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, ttk
+from ui_dialogs import messagebox, simpledialog
 from typing import Any
 
 # Lightweight test entry point: avoid importing the desktop application in Sandbox mode.
