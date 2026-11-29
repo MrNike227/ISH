@@ -438,9 +438,12 @@ class UIThemeMixin:
         try:
             icon_path = str(resource_path("app_icon.ico"))
             user32 = ctypes.windll.user32
+            user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+            user32.GetSystemMetrics.restype = ctypes.c_int
             user32.LoadImageW.restype = ctypes.c_void_p
             user32.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
             user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+            user32.SendMessageW.restype = ctypes.c_ssize_t
             load_from_file = 0x0010
             image_icon = 1
             hwnd = ctypes.c_void_p(self.root.winfo_id())
@@ -454,7 +457,7 @@ class UIThemeMixin:
             pass
 
     def _apply_windows_titlebar_theme(self, window: tk.Toplevel | None = None) -> None:
-        """Apply the active Windows title-bar palette to the main and child windows."""
+        """Apply the active Windows title-bar palette using pointer-safe Win32 signatures."""
         if os.name != "nt":
             return
         target = window or self.root
@@ -462,14 +465,31 @@ class UIThemeMixin:
             target.update_idletasks()
             user32 = ctypes.windll.user32
             dwmapi = ctypes.windll.dwmapi
-            target_id = target.winfo_id()
-            hwnd = user32.GetAncestor(target_id, 2) or target_id
+
+            # HWND is pointer-sized on 64-bit Windows. Without argtypes ctypes
+            # converts a Python int to c_int and can truncate the window handle.
+            user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            user32.GetAncestor.restype = ctypes.c_void_p
+            dwmapi.DwmSetWindowAttribute.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint,
+            ]
+            dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+
+            target_hwnd = ctypes.c_void_p(int(target.winfo_id()))
+            hwnd = user32.GetAncestor(target_hwnd, 2) or target_hwnd
+
             dark = 1 if self.config.get("theme", "Тёмная") != "Светлая" else 0
             value = ctypes.c_int(dark)
-            size = ctypes.sizeof(value)
-            result = dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), size)
+
+            def set_attribute(attribute: int, data: ctypes._SimpleCData) -> int:
+                pointer = ctypes.cast(ctypes.byref(data), ctypes.c_void_p)
+                return int(dwmapi.DwmSetWindowAttribute(
+                    hwnd, attribute, pointer, ctypes.sizeof(data),
+                ))
+
+            result = set_attribute(20, value)
             if result != 0:
-                dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(value), size)
+                set_attribute(19, value)
             if dark:
                 caption = ctypes.c_uint(0x0010120B)
                 text_color = ctypes.c_uint(0x00ECF2FC)
@@ -478,9 +498,9 @@ class UIThemeMixin:
                 caption = ctypes.c_uint(0xFFFFFFFF)
                 text_color = ctypes.c_uint(0xFFFFFFFF)
                 border = ctypes.c_uint(0xFFFFFFFF)
-            dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption))
-            dwmapi.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(text_color), ctypes.sizeof(text_color))
-            dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
+            set_attribute(35, caption)
+            set_attribute(36, text_color)
+            set_attribute(34, border)
         except Exception:
             # Unsupported DWM attributes must never prevent the application from starting.
             return
