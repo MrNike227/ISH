@@ -116,7 +116,7 @@ def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value
         font=("Segoe UI", 12, "bold"), anchor="w",
     ).pack(side="left", fill="x", expand=True)
     message_text = str(message or "")
-    if len(message_text) > 520 or message_text.count("\\n") >= 6:
+    if len(message_text) > 520 or message_text.count("\n") >= 6:
         message_frame = tk.Frame(shell, bg=colors["panel"])
         message_frame.pack(fill="both", expand=True, padx=24, pady=(5, 16))
         message_box = tk.Text(
