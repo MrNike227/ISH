@@ -87,10 +87,16 @@ def _finish_modal(dialog: tk.Toplevel, owner, result: dict, cancel):
 def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value=None, default_index=0):
     owner, _colors = _resolve_parent(parent)
     if owner is None:
-        native_name = {
-            "info": "showinfo", "warning": "showwarning", "error": "showerror",
-            "question": "askquestion",
-        }.get(kind, "showinfo")
+        if kind == "question":
+            values = [choice[1] for choice in choices]
+            if any(value is None for value in values):
+                native_name = "askyesnocancel"
+            elif all(isinstance(value, bool) for value in values):
+                native_name = "askyesno"
+            else:
+                native_name = "askquestion"
+        else:
+            native_name = {"info": "showinfo", "warning": "showwarning", "error": "showerror"}.get(kind, "showinfo")
         return getattr(_native_messagebox, native_name)(title, message, parent=parent)
 
     dialog, shell, colors = _make_window(title, owner, width=520)
@@ -140,6 +146,7 @@ def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value
             font=("Segoe UI", 9, "bold" if primary else "normal"),
             cursor="hand2", takefocus=True,
         )
+        button._ish_keep_colors = True
         button.pack(side="right", padx=(8, 0))
         if index == default_index:
             button.configure(default="active")
@@ -209,6 +216,7 @@ def _run_input_dialog(title, prompt, initialvalue=None, parent=None, show=None):
         activeforeground=colors["text"], relief="flat", bd=0, padx=17, pady=8,
         font=("Segoe UI", 9), cursor="hand2",
     )
+    cancel._ish_keep_colors = True
     cancel.pack(side="right", padx=(8, 0))
     accept = tk.Button(
         actions, text="Сохранить", command=lambda: close(entry.get()),
@@ -216,6 +224,7 @@ def _run_input_dialog(title, prompt, initialvalue=None, parent=None, show=None):
         activeforeground="#FFFFFF", relief="flat", bd=0, padx=17, pady=8,
         font=("Segoe UI", 9, "bold"), cursor="hand2",
     )
+    accept._ish_keep_colors = True
     accept.pack(side="right")
     dialog.bind("<Return>", lambda _event: (accept.invoke(), "break")[1])
     dialog.bind("<Escape>", lambda _event: (cancel.invoke(), "break")[1])
