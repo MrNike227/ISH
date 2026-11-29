@@ -7,12 +7,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseBuildTests(unittest.TestCase):
-    def test_application_release_version_is_433(self):
+    def test_application_release_version_is_434(self):
         config = (ROOT / "app_configuration.py").read_text(encoding="utf-8")
         self.assertIn('APP_VERSION = "4.3.4"', config)
         version = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 3, 0)", version)
-        self.assertIn("prodvers=(4, 3, 3, 0)", version)
+        self.assertIn("filevers=(4, 3, 4, 0)", version)
+        self.assertIn("prodvers=(4, 3, 4, 0)", version)
 
     def test_build_uses_onedir_and_manifested_zip(self):
         build = (ROOT / "BUILD_EXE.bat").read_text(encoding="utf-8-sig")
@@ -61,6 +61,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('--add-data "self_improvement_interface.py;source_project"', build)
         self.assertIn('--add-data "settings_interface.py;source_project"', build)
         self.assertIn('--add-data "ui_components.py;source_project"', build)
+        self.assertIn('--add-data "ui_dialogs.py;source_project"', build)
         self.assertIn('--add-data "update_interface.py;source_project"', build)
         self.assertIn('--add-data "voice_interface.py;source_project"', build)
         self.assertIn('--add-data "PLAN_4.2.6_RU.md;source_project"', build)
@@ -656,8 +657,8 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_windows_version_resource_matches_release_version(self):
         source = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 3, 0)", source)
-        self.assertIn("prodvers=(4, 3, 3, 0)", source)
+        self.assertIn("filevers=(4, 3, 4, 0)", source)
+        self.assertIn("prodvers=(4, 3, 4, 0)", source)
         self.assertIn("FileVersion', '4.3.4'", source)
         self.assertIn("ProductVersion', '4.3.4'", source)
 
