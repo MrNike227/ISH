@@ -555,8 +555,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertNotIn("$TempDir", script)
         self.assertNotIn("$backupExe", script)
         self.assertNotIn("Move-Item -LiteralPath $TargetDir -Destination $BackupDir", script)
-        self.assertIn("/MT:16", script)
-        self.assertNotIn("/MT:8", script)
+        self.assertIn('$threads = [Math]::Max(8, [Math]::Min(32, [Environment]::ProcessorCount))', script)
+        self.assertIn('("/MT:{0}" -f $threads)', script)
+        self.assertNotIn("/MT:16", script)
         self.assertIn("Stopwatch]::StartNew()", script)
 
     def test_directory_updater_uses_one_recursive_tree_scan(self):
@@ -625,6 +626,7 @@ class ReleaseBuildTests(unittest.TestCase):
         source = (ROOT / "package_onedir.py").read_text(encoding="utf-8")
         self.assertIn("build_manifest.json", source)
         self.assertIn("sha256", source)
+        self.assertIn("compresslevel=3", source)
         self.assertIn('stream.reconfigure(encoding="utf-8"', source)
         self.assertIn("ISH.zip", (ROOT / "updater.py").read_text(encoding="utf-8"))
 
