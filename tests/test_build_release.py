@@ -100,6 +100,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('"self_improvement_interface.py"', workspace_source)
         self.assertIn('"settings_interface.py"', workspace_source)
         self.assertIn('"ui_components.py"', workspace_source)
+        self.assertIn('"ui_dialogs.py"', workspace_source)
         self.assertIn('"update_interface.py"', workspace_source)
         self.assertIn('"voice_interface.py"', workspace_source)
         self.assertIn("class ISHApp(", source)
