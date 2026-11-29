@@ -2,95 +2,6 @@
 """Application startup, updater handshakes and packaged runtime smoke tests."""
 from __future__ import annotations
 
-def migrate_staged_exe_on_first_launch() -> bool:
-    """Install an EXE launched from update_staging into the chosen permanent folder.
-
-    Older releases downloaded the new EXE into AppData and sometimes launched it
-    directly. Do not try to overwrite the destination from this still-running EXE:
-    Windows locks the image file. Instead, start the detached PowerShell installer,
-    exit this process, and let the helper replace the target after both old instances
-    have closed. The helper verifies SHA-256, embedded version, actual launch path,
-    and the new process' startup receipt before reporting success.
-    """
-    if os.name != "nt" or not getattr(sys, "frozen", False):
-        return False
-    try:
-        running_exe = Path(sys.executable).resolve()
-        if running_exe.parent.name.casefold() != "update_staging":
-            return False
-
-        saved_config = load_json(CONFIG_PATH, {})
-        if not isinstance(saved_config, dict):
-            saved_config = {}
-        was_user_selected = bool(saved_config.get("install_dir_user_selected", False))
-        configured_root = str(saved_config.get("install_root_dir", "")).strip()
-        container_root = (
-            Path(configured_root).expanduser().resolve()
-            if configured_root
-            else default_install_root(
-                legacy_install_dir=saved_config.get("install_dir"),
-                running_exe=(
-                    None if running_exe.parent.name.casefold() == "update_staging"
-                    else running_exe
-                ),
-            )
-        )
-
-        if not was_user_selected and not configured_root:
-            chooser_root = tk.Tk()
-            chooser_root.withdraw()
-            try:
-                selected = filedialog.askdirectory(
-                    parent=chooser_root,
-                    title="Выбери корневую папку контейнера (в ней будут App и Updates)",
-                    initialdir=str(container_root),
-                    mustexist=False,
-                )
-            finally:
-                chooser_root.destroy()
-            if not selected:
-                # Keep the staged app usable; the user can set the target in Settings.
-                return False
-            container_root = Path(selected).expanduser().resolve()
-
-        layout = ensure_install_layout(container_root)
-        target_dir = ensure_install_dir_writable(layout["app"])
-        ensure_install_dir_writable(layout["updates"])
-        target_exe = target_dir / "ISH.exe"
-        saved_config["install_root_dir"] = str(layout["root"])
-        saved_config["updates_dir"] = str(layout["updates"])
-        saved_config["install_dir"] = str(target_dir)
-        saved_config["install_dir_user_selected"] = True
-        atomic_json_save(CONFIG_PATH, saved_config)
-        configure_temporary_storage(
-            config=saved_config,
-            config_path=CONFIG_PATH,
-            running_path=running_exe,
-        )
-
-        # This process is the staged EXE. The helper waits for it to exit, then
-        # atomically replaces target_exe and launches the verified new process.
-        launch_windows_replacement(
-            staged_path=running_exe,
-            target_path=target_exe,
-            parent_pid=os.getpid(),
-            log_path=DATA_DIR / "update.log",
-            expected_version=APP_VERSION,
-            receipt_path=get_temp_directory("updates") / "update_confirmation.json",
-        )
-        return True
-    except Exception as exc:
-        try:
-            messagebox.showerror(
-                "Установка Моей ИИшки",
-                f"Не удалось запустить безопасную установку из временной папки.\n\nПричина: {exc}\n\nСкачанный EXE сохранён здесь:\n{Path(sys.executable).resolve()}\n\nЖурнал установки:\n{DATA_DIR / 'update.log'}",
-            )
-        except Exception:
-            pass
-        return False
-
-
-
 def confirm_update_startup(receipt_path: str, expected_version: str, expected_sha256: str, expected_target: str) -> tuple[bool, str]:
     """Confirm an updater launch only when version, executable path and hash match."""
     receipt = Path(receipt_path).expanduser().resolve()
@@ -314,10 +225,7 @@ def main() -> None:
             shell32.SetCurrentProcessExplicitAppUserModelID("MrNike227.ISH.Desktop")
         except Exception:
             pass
-    _write_startup_checkpoint("temporary storage ready; checking staged update")
-    if migrate_staged_exe_on_first_launch():
-        _write_startup_checkpoint("staged update migration started")
-        return
+    _write_startup_checkpoint("temporary storage ready; preparing source workspace")
     _write_startup_checkpoint("preparing source workspace")
     prepare_source_workspace()
     _write_startup_checkpoint("creating Tk root window")

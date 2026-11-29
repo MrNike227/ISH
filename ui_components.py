@@ -12,16 +12,19 @@ class RoundedCard(tk.Frame):
 
     def __init__(
         self, master: tk.Misc, *, surface: str, fill: str, border: str,
-        radius: int = 12, inset: int = 10, min_height: int = 56,
+        radius: int = 12, inset: int = 8, min_height: int = 56,
     ) -> None:
         super().__init__(master, bg=surface, bd=0, highlightthickness=0)
         self._surface = surface
         self._fill = fill
         self._border = border
-        self._radius = max(4, int(radius))
-        self._inset = max(self._radius, int(inset))
+        self._inset = max(6, int(inset))
+        # The content frame is rectangular; keep the rounded corner inside
+        # its inset so it cannot paint square corners over the card surface.
+        self._radius = max(4, min(int(radius), self._inset))
         self._min_height = max(32, int(min_height))
         self._height_sync_pending = False
+        self._shape_item: int | None = None
         self.canvas = tk.Canvas(
             self, bg=surface, bd=0, highlightthickness=0, relief="flat",
         )
@@ -66,15 +69,22 @@ class RoundedCard(tk.Frame):
         height = self.canvas.winfo_height()
         if width < 3 or height < 3:
             return
-        self.canvas.delete("rounded-card")
         points = self._rounded_points(
             width - 1, height - 1, min(self._radius, width // 2, height // 2),
         )
-        self.canvas.create_polygon(
-            *points, fill=self._fill, outline=self._border, width=1,
-            tags=("rounded-card",),
-        )
-        self.canvas.tag_lower("rounded-card")
+        if self._shape_item is None:
+            self._shape_item = self.canvas.create_polygon(
+                *points, fill=self._fill, outline=self._border, width=1,
+                tags=("rounded-card",),
+            )
+        else:
+            # Reuse the existing canvas item; deleting/recreating it on every
+            # resize or hover generated avoidable Tcl work across many cards.
+            self.canvas.coords(self._shape_item, *points)
+            self.canvas.itemconfigure(
+                self._shape_item, fill=self._fill, outline=self._border, width=1,
+            )
+        self.canvas.tag_lower(self._shape_item)
 
     def _on_canvas_configure(self, event: tk.Event) -> None:
         width = max(1, int(event.width) - 2 * self._inset)
@@ -126,12 +136,12 @@ class ModernSection(tk.Frame):
     """
 
     def __init__(
-        self, master: tk.Misc, *, text: str, padding: int = 12,
+        self, master: tk.Misc, *, text: str, padding: int = 8,
         palette: dict[str, str] | None = None,
     ) -> None:
         self._palette = dict(palette or {})
         self._title = str(text or "")
-        self._content_padding = max(9, int(padding))
+        self._content_padding = max(6, min(10, int(padding)))
         panel = self._palette.get("panel", "#151F34")
         border = self._palette.get("border", "#293650")
         accent = self._palette.get("accent", "#A78BFA")
@@ -140,13 +150,13 @@ class ModernSection(tk.Frame):
             highlightthickness=1, highlightbackground=border,
             highlightcolor=accent,
             padx=self._content_padding,
-            pady=self._content_padding + 25,
+            pady=self._content_padding + 20,
         )
         self.accent_mark = tk.Frame(
             self, bg=accent, bd=0, highlightthickness=0,
         )
         self.accent_mark.place(
-            x=self._content_padding, y=11, width=4, height=20,
+            x=self._content_padding, y=7, width=3, height=16,
         )
         self.title_label = tk.Label(
             self, text=self._title, bg=panel,

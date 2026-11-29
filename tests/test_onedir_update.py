@@ -12,11 +12,10 @@ from updater_helper import (
     scan_application_copies,
     validate_app_directory,
     _directory_updater_script,
-    _powershell_script,
 )
 
 
-def write_fake_app(root: Path, version: str = "4.2.1") -> Path:
+def write_fake_app(root: Path, version: str = "4.3.4") -> Path:
     app = root / "ISH"
     internal = app / "_internal"
     internal.mkdir(parents=True)
@@ -113,7 +112,7 @@ class OnedirUpdateTests(unittest.TestCase):
 
         def fake_extract(archive, destination, version):
             self.assertEqual(archive.read_bytes(), payload)
-            self.assertEqual(version, "4.2.1")
+            self.assertEqual(version, "4.3.4")
             app = destination / "ISH"
             app.mkdir()
             exe = app / "ISH.exe"
@@ -123,7 +122,7 @@ class OnedirUpdateTests(unittest.TestCase):
         info = {
             "package_url": "https://example.test/ISH.zip",
             "checksum_url": "https://example.test/ISH.zip.sha256",
-            "version": "4.2.1",
+            "version": "4.3.4",
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "update_staging"
@@ -181,18 +180,9 @@ class OnedirUpdateTests(unittest.TestCase):
         self.assertNotIn("$TempDir", script)
         self.assertNotIn("$copiedHash", script)
         self.assertNotIn("Move-Item -LiteralPath $TargetDir -Destination $BackupDir", script)
-        self.assertIn("/MT:16", script)
-        self.assertNotIn("/MT:8", script)
-
-    def test_successful_single_exe_update_cleans_rollback_copies_after_receipt(self):
-        script = _powershell_script()
-        receipt_check = script.index(
-            "if (-not $confirmed) { throw 'Новая версия не подтвердила запуск за 90 секунд. Выполняется откат.' }"
-        )
-        cleanup = script.index("Удалена резервная копия после подтверждения обновления")
-        self.assertGreater(cleanup, receipt_check)
-        self.assertIn("foreach ($obsolete in @($backup, $oldSwap))", script)
-        self.assertIn("ПРЕДУПРЕЖДЕНИЕ: не удалось удалить резервную копию", script)
+        self.assertIn('$threads = [Math]::Max(8, [Math]::Min(32, [Environment]::ProcessorCount))', script)
+        self.assertIn('("/MT:{0}" -f $threads)', script)
+        self.assertNotIn("/MT:16", script)
 
     def test_successful_onedir_update_cleans_backup_and_staging_after_receipt(self):
         script = _directory_updater_script()
@@ -217,59 +207,53 @@ class OnedirUpdateTests(unittest.TestCase):
         self.assertIn("Новая версия не подтвердила запуск за 180 секунд", script)
         self.assertIn("if (-not $confirmed)", script)
 
-    def test_moyaishka_named_copy_is_found_in_legacy_folder(self):
+    def test_ish_named_copy_is_found_in_ish_folder(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            home = root / "home"
-            local = root / "local"
-            roaming = root / "roaming"
-            home.mkdir()
-            local.mkdir()
-            roaming.mkdir()
-            legacy = local / "MoyaIshka"
-            internal = legacy / "_internal"
-            internal.mkdir(parents=True)
-            executable = legacy / "Moyaishka.exe"
-            executable.write_bytes(b"old moyaishka")
-            (internal / "python311.dll").write_bytes(b"runtime")
-
-            results = scan_application_copies(
-                current_exe=home / "active" / "ISH.exe",
-                local_app_data=local,
-                roaming_app_data=roaming,
-                user_home=home,
-            )
-            found_paths = {Path(item["path"]) for item in results}
-            self.assertIn(executable.resolve(), found_paths)
-
-    def test_delete_moyaishka_onedir_copy_removes_its_program_folder(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            app = root / "MoyaIshka"
+            home, local, roaming = root / "home", root / "local", root / "roaming"
+            home.mkdir(); local.mkdir(); roaming.mkdir()
+            app = local / "ISH"
             internal = app / "_internal"
             internal.mkdir(parents=True)
-            executable = app / "Moyaishka.exe"
-            executable.write_bytes(b"old app")
+            executable = app / "ISH.exe"
+            executable.write_bytes(b"ISH")
             (internal / "python311.dll").write_bytes(b"runtime")
+            results = scan_application_copies(
+                current_exe=home / "active" / "ISH.exe",
+                local_app_data=local, roaming_app_data=roaming, user_home=home,
+            )
+            self.assertIn(executable.resolve(), {Path(item["path"]) for item in results})
 
+    def test_delete_ish_onedir_copy_removes_its_program_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = root / "ISH"
+            internal = app / "_internal"
+            internal.mkdir(parents=True)
+            executable = app / "ISH.exe"
+            executable.write_bytes(b"ISH")
+            (internal / "python311.dll").write_bytes(b"runtime")
             delete_application_copy(executable, current_exe=root / "current" / "ISH.exe")
-
             self.assertFalse(app.exists())
 
-    def test_delete_legacy_moyaishka_exe_preserves_unrelated_folder_files(self):
+    def test_delete_ish_exe_preserves_unrelated_folder_files(self):
         with tempfile.TemporaryDirectory() as temp:
-            folder = Path(temp) / "MoyaIshka"
+            folder = Path(temp) / "ISH"
             folder.mkdir()
-            executable = folder / "Moyaishka.exe"
-            executable.write_bytes(b"legacy exe")
+            executable = folder / "ISH.exe"
+            executable.write_bytes(b"ISH")
             notes = folder / "notes.txt"
             notes.write_text("user file", encoding="utf-8")
-
             delete_application_copy(executable)
-
             self.assertFalse(executable.exists())
             self.assertTrue(notes.is_file())
             self.assertTrue(folder.is_dir())
+
+    def test_legacy_moyaishka_executable_is_not_recognized(self):
+        from updater_helper import _looks_like_ish_executable
+        for name in ("MoyaIshka.exe", "MoyaIshka_update.exe", "Моя ИИшка.exe"):
+            with self.subTest(name=name):
+                self.assertFalse(_looks_like_ish_executable(name))
 
     def test_deleting_copy_in_active_onedir_folder_never_removes_active_folder(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -278,84 +262,89 @@ class OnedirUpdateTests(unittest.TestCase):
             internal.mkdir(parents=True)
             active = app / "ISH.exe"
             active.write_bytes(b"active")
-            duplicate = app / "MoyaIshka.exe"
+            duplicate = app / "ISH_update.exe"
             duplicate.write_bytes(b"duplicate")
             (app / "build_manifest.json").write_text(
-                json.dumps({"entrypoint": "MoyaIshka.exe", "files": []}),
-                encoding="utf-8",
+                json.dumps({"entrypoint": "ISH.exe", "files": []}), encoding="utf-8"
             )
-
             delete_application_copy(duplicate, current_exe=active)
-
             self.assertTrue(active.is_file())
             self.assertTrue(app.is_dir())
             self.assertFalse(duplicate.exists())
 
-    def test_download_extract_and_hash_buffers_are_fifty_megabytes(self):
+    def test_download_extract_and_hash_buffers_are_bounded_for_fast_io(self):
         from updater import (
             DOWNLOAD_CHUNK_BYTES, FILE_HASH_CHUNK_BYTES,
             EXTRACT_CHUNK_BYTES, MAX_PACKAGE_BYTES,
         )
         from updater_helper import FILE_HASH_CHUNK_BYTES as INSTALL_HASH_CHUNK_BYTES
 
-        expected = 50 * 1024 * 1024
         self.assertEqual(MAX_PACKAGE_BYTES, 2 * 1024 * 1024 * 1024)
-        self.assertEqual(DOWNLOAD_CHUNK_BYTES, expected)
-        self.assertEqual(FILE_HASH_CHUNK_BYTES, expected)
-        self.assertEqual(EXTRACT_CHUNK_BYTES, expected)
-        self.assertEqual(INSTALL_HASH_CHUNK_BYTES, expected)
-        self.assertEqual(SHA256_CHUNK_BYTES, expected)
+        self.assertEqual(DOWNLOAD_CHUNK_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(FILE_HASH_CHUNK_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(EXTRACT_CHUNK_BYTES, 4 * 1024 * 1024)
+        self.assertEqual(INSTALL_HASH_CHUNK_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(SHA256_CHUNK_BYTES, 8 * 1024 * 1024)
 
     def test_archive_path_traversal_is_rejected(self):
         for path in ("../evil.txt", "ISH/../../evil.txt", "/ISH/file", "C:/evil.txt"):
             with self.subTest(path=path), self.assertRaises(RuntimeError):
                 _safe_member_path(path)
 
-    def test_legacy_archive_root_remains_accepted_for_upgrade(self):
-        self.assertEqual(_safe_member_path("MoyaIshka/MoyaIshka.exe"), ("MoyaIshka", "MoyaIshka.exe"))
-
     def test_archive_root_must_be_ish(self):
-        with self.assertRaisesRegex(RuntimeError, "корневую папку"):
-            _safe_member_path("OtherApp/ISH.exe")
+        for path in ("OtherApp/ISH.exe", "MoyaIshka/MoyaIshka.exe"):
+            with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, "корневую папку"):
+                _safe_member_path(path)
 
     def test_folder_manifest_is_checked_file_by_file(self):
         with tempfile.TemporaryDirectory() as temp:
             app = write_fake_app(Path(temp))
-            self.assertEqual(validate_app_folder(app, "4.2.1")["version"], "4.2.1")
-            self.assertEqual(validate_app_directory(app, "4.2.1")["version"], "4.2.1")
+            self.assertEqual(validate_app_folder(app, "4.3.4")["version"], "4.3.4")
+            self.assertEqual(validate_app_directory(app, "4.3.4")["version"], "4.3.4")
 
     def test_unmanifested_runtime_dll_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             app = write_fake_app(Path(temp))
             (app / "_internal" / "unexpected.dll").write_bytes(b"unexpected")
             with self.assertRaisesRegex(RuntimeError, "лишние"):
-                validate_app_folder(app, "4.2.1")
+                validate_app_folder(app, "4.3.4")
             with self.assertRaisesRegex(RuntimeError, "лишние"):
-                validate_app_directory(app, "4.2.1")
+                validate_app_directory(app, "4.3.4")
 
     def test_tampered_file_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             app = write_fake_app(Path(temp))
-            (app / "_internal/python311.dll").write_bytes(b"tampered")
-            with self.assertRaisesRegex(RuntimeError, "Размер файла"):
-                validate_app_folder(app, "4.2.1")
+            # Keep the byte count unchanged so this specifically exercises SHA-256.
+            (app / "_internal/python311.dll").write_bytes(b"tamper dll")
+            with self.assertRaisesRegex(RuntimeError, "Контрольная сумма"):
+                validate_app_folder(app, "4.3.4")
+
+    def test_extraction_validation_skips_redundant_payload_hash_pass(self):
+        from unittest.mock import patch
+        from updater import _sha256_file
+
+        with tempfile.TemporaryDirectory() as temp:
+            app = write_fake_app(Path(temp))
+            with patch("updater._sha256_file", side_effect=AssertionError("unexpected full hash pass")):
+                manifest = validate_app_folder(app, "4.3.4", verify_hashes=False)
+            self.assertEqual(manifest["version"], "4.3.4")
 
     def test_wrong_version_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
-            app = write_fake_app(Path(temp), "4.1.8.3")
+            app = write_fake_app(Path(temp), "4.3.3")
             with self.assertRaisesRegex(RuntimeError, "Версия"):
-                validate_app_folder(app, "4.2.1")
+                validate_app_folder(app, "4.3.4")
 
     def test_built_zip_extracts_to_staging_folder_and_validates(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = write_fake_app(root)
             output = root / "ISH.zip"
-            build_package(source, output, "4.2.1")
-            staged = _extract_package(output, root / "update_staging", "4.2.1")
+            build_package(source, output, "4.3.4")
+            staged = _extract_package(output, root / "update_staging", "4.3.4")
             self.assertTrue(staged.is_file())
             self.assertTrue((staged.parent / "_internal/python311.dll").is_file())
-            self.assertEqual(validate_app_folder(staged.parent, "4.2.1")["version"], "4.2.1")
+            self.assertEqual(validate_app_folder(staged.parent, "4.3.4")["version"], "4.3.4")
 
     def test_duplicate_archive_entries_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -365,7 +354,7 @@ class OnedirUpdateTests(unittest.TestCase):
                 bundle.writestr("ISH/file.txt", "one")
                 bundle.writestr("ISH/file.txt", "two")
             with self.assertRaisesRegex(RuntimeError, "повторяется путь"):
-                _extract_package(archive, root / "stage", "4.2.1")
+                _extract_package(archive, root / "stage", "4.3.4")
 
 
 if __name__ == "__main__":

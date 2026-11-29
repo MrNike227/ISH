@@ -6,16 +6,86 @@ from ui_components import RoundedCard
 
 
 class ChatInterfaceMixin:
+    def _finish_page_transition(self) -> None:
+        """Finish a pending page slide before another navigation request."""
+        pending = getattr(self, "_page_transition_after_id", None)
+        if pending:
+            try:
+                self.root.after_cancel(pending)
+            except tk.TclError:
+                pass
+        old_page = getattr(self, "_page_transition_old", None)
+        target_page = getattr(self, "_page_transition_target", None)
+        if target_page is not None:
+            try:
+                target_page.place_configure(x=0, y=0, relwidth=1, relheight=1)
+                target_page.tkraise()
+            except tk.TclError:
+                pass
+        if old_page is not None and old_page is not target_page:
+            try:
+                old_page.place_forget()
+            except tk.TclError:
+                pass
+        self._page_transition_after_id = None
+        self._page_transition_old = None
+        self._page_transition_target = None
+
     def show_page(self, key: str) -> None:
-        self.pages[key].tkraise()
+        page = self.pages.get(key)
+        if page is None:
+            return
+
+        active_key = getattr(self, "active_page", None)
+        if active_key == key:
+            # A second click on the active tab must not restart animations.
+            self._finish_page_transition()
+            page.tkraise()
+            return
+
+        # A new request settles the previous transition first. This also keeps
+        # rapid repeated clicks from accumulating Tk after() callbacks.
+        self._finish_page_transition()
+        previous_page = self.pages.get(active_key) if active_key else None
         self.active_page = key
         self._animate_nav_selection(key)
-        if key == "memory":
-            self._refresh_memory_list()
-        elif key == "workshop":
-            self._refresh_skill_list()
-        elif key == "research":
-            self._refresh_research_list()
+
+        animations_enabled = bool(self.config.get("ui_animations", True))
+        if previous_page is None or previous_page is page or not animations_enabled:
+            page.place(x=0, y=0, relwidth=1, relheight=1)
+            page.tkraise()
+            for other_page in self.pages.values():
+                if other_page is not page:
+                    other_page.place_forget()
+            return
+
+        host_width = max(1, int(self.page_host.winfo_width()))
+        distance = max(18, min(34, host_width // 42))
+        page.place(x=distance, y=0, relwidth=1, relheight=1)
+        page.tkraise()
+        self._page_transition_old = previous_page
+        self._page_transition_target = page
+        frame_count = 8
+
+        def animate(frame: int = 0) -> None:
+            if not self.root.winfo_exists():
+                self._finish_page_transition()
+                return
+            progress = min(1.0, frame / frame_count)
+            eased = 1.0 - (1.0 - progress) ** 3
+            page.place_configure(x=round(distance * (1.0 - eased)))
+            if frame >= frame_count:
+                page.place_configure(x=0, y=0, relwidth=1, relheight=1)
+                previous_page.place_forget()
+                self._page_transition_after_id = None
+                self._page_transition_old = None
+                self._page_transition_target = None
+                return
+            self._page_transition_after_id = self.root.after(
+                16, lambda: animate(frame + 1),
+            )
+
+        self._page_transition_after_id = self.root.after(0, animate)
 
     @staticmethod
     def _blend_ui_color(start: str, end: str, ratio: float) -> str:
@@ -38,19 +108,28 @@ class ChatInterfaceMixin:
             except tk.TclError:
                 pass
         self._nav_animation_after_id = None
-        for name, button in self.nav_buttons.items():
-            button.state(["pressed"] if name == key else ["!pressed"])
+        previous_key = getattr(self, "_nav_highlight_key", None)
+        if previous_key in self.nav_buttons and previous_key != key:
             self.style.configure(
-                f"Nav.{name}.TButton",
+                f"Nav.{previous_key}.TButton",
                 background=self.colors["sidebar"],
                 foreground=self.colors["muted"],
             )
-        if key not in self.nav_buttons or not bool(self.config.get("ui_animations", True)):
+        if previous_key in self.nav_buttons and previous_key != key:
+            self.nav_buttons[previous_key].state(["!pressed"])
+        selected_button = self.nav_buttons.get(key)
+        if selected_button is None:
             return
+        selected_button.state(["pressed"])
 
         style_name = f"Nav.{key}.TButton"
         start_bg, end_bg = self.colors["sidebar"], self.colors["select"]
         start_fg, end_fg = self.colors["muted"], self.colors["text"]
+        self._nav_highlight_key = key
+        if not bool(self.config.get("ui_animations", True)):
+            self.style.configure(style_name, background=end_bg, foreground=end_fg)
+            return
+        self.style.configure(style_name, background=start_bg, foreground=start_fg)
 
         def animate(step: int = 0) -> None:
             if not self.root.winfo_exists():

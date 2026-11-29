@@ -6,7 +6,7 @@ from ui_components import ModernSection, RoundedCard
 
 
 class UIPageMixin:
-    def _make_section(self, master: tk.Misc, text: str, padding: int = 12) -> ModernSection:
+    def _make_section(self, master: tk.Misc, text: str, padding: int = 8) -> ModernSection:
         section = ModernSection(master, text=text, padding=padding, palette=self.colors)
         self._section_cards.append(section)
         return section
@@ -34,7 +34,7 @@ class UIPageMixin:
 
         # A distinct product bar separates the app identity from the workspace.
         self.topbar = tk.Frame(
-            self.shell, bg=self.colors["topbar"], height=60, bd=0, highlightthickness=0,
+            self.shell, bg=self.colors["topbar"], height=54, bd=0, highlightthickness=0,
         )
         self.topbar.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.topbar.grid_propagate(False)
@@ -51,7 +51,7 @@ class UIPageMixin:
             17, 16, text="✦", fill=self.colors["topbar_icon"],
             font=("Segoe UI Symbol", 18, "bold"), tags=("brand_icon",),
         )
-        self.topbar_logo.grid(row=0, column=0, padx=(18, 10), pady=10)
+        self.topbar_logo.grid(row=0, column=0, padx=(14, 8), pady=8)
         self.topbar_name = tk.Label(
             self.topbar, text="ISH", bg=self.colors["topbar"], fg="#FFFFFF",
             font=(self.font_family, 12, "bold"),
@@ -62,7 +62,7 @@ class UIPageMixin:
             bg=self.colors["topbar"], fg=self.colors["topbar_muted"],
             font=(self.font_family, 8, "bold"),
         )
-        self.topbar_subtitle.grid(row=0, column=2, sticky="w", padx=(16, 0), pady=8)
+        self.topbar_subtitle.grid(row=0, column=2, sticky="w", padx=(12, 0), pady=7)
         self.topbar_status = tk.Label(
             self.topbar, text="●  ЛИЧНЫЕ ДАННЫЕ ЗАЩИЩЕНЫ",
             bg=self.colors["topbar_status"], fg=self.colors["topbar_status_text"],
@@ -74,24 +74,28 @@ class UIPageMixin:
             fg=self.colors["topbar_version_text"],
             font=(self.font_family, 8, "bold"), padx=12, pady=6,
         )
-        self.topbar_version.grid(row=0, column=4, padx=(0, 18), pady=9, sticky="e")
+        self.topbar_version.grid(row=0, column=4, padx=(0, 12), pady=8, sticky="e")
 
         self.sidebar = ttk.Frame(
-            self.shell, width=292, padding=(15, 14), style="Sidebar.TFrame",
+            self.shell, width=236, padding=(10, 9), style="Sidebar.TFrame",
         )
         self.sidebar.grid(row=1, column=0, sticky="nsew")
         self.sidebar.grid_propagate(False)
-        self.main_area = ttk.Frame(self.shell, padding=(18, 14), style="Main.TFrame")
+        self.main_area = ttk.Frame(self.shell, padding=(12, 10), style="Main.TFrame")
         self.main_area.grid(row=1, column=1, sticky="nsew")
         self.main_area.rowconfigure(0, weight=1)
         self.main_area.columnconfigure(0, weight=1)
 
         self._build_sidebar()
+        self.page_host = ttk.Frame(self.main_area, style="Main.TFrame")
+        self.page_host.grid(row=0, column=0, sticky="nsew")
+        self.page_host.rowconfigure(0, weight=1)
+        self.page_host.columnconfigure(0, weight=1)
         self.pages: dict[str, ttk.Frame] = {}
         self._section_cards: list[ModernSection] = []
         for key in ("chat", "settings", "memory", "windows", "workshop", "research"):
-            page = ttk.Frame(self.main_area)
-            page.grid(row=0, column=0, sticky="nsew")
+            page = ttk.Frame(self.page_host, style="Main.TFrame")
+            page.place(x=0, y=0, relwidth=1, relheight=1)
             self.pages[key] = page
         self._build_chat_page()
         self._build_settings_page()
@@ -119,11 +123,11 @@ class UIPageMixin:
             return
         self._responsive_bucket = bucket
         if bucket == "compact":
-            sidebar_width, side_padding, main_padding = 204, (9, 8), (11, 10)
+            sidebar_width, side_padding, main_padding = 196, (8, 7), (8, 7)
         elif bucket == "balanced":
-            sidebar_width, side_padding, main_padding = 226, (10, 9), (15, 13)
+            sidebar_width, side_padding, main_padding = 216, (9, 8), (10, 8)
         else:
-            sidebar_width, side_padding, main_padding = 252, (12, 11), (20, 17)
+            sidebar_width, side_padding, main_padding = 236, (10, 9), (12, 10)
         self.sidebar.configure(width=sidebar_width, padding=side_padding)
         self.main_area.configure(padding=main_padding)
         if bucket == "wide":
@@ -193,21 +197,21 @@ class UIPageMixin:
     def _build_sidebar(self) -> None:
         brand = tk.Frame(self.sidebar, bg=self.colors["sidebar"], bd=0, highlightthickness=0)
         self.sidebar_brand = brand
-        brand.pack(fill="x", pady=(0, 22))
+        brand.pack(fill="x", pady=(0, 12))
         mark = tk.Canvas(
-            brand, width=48, height=48, bg=self.colors["sidebar"],
+            brand, width=42, height=42, bg=self.colors["sidebar"],
             bd=0, highlightthickness=0,
         )
-        mark.create_oval(2, 2, 46, 46, fill=self.colors["topbar_mark"], outline=self.colors["topbar_mark_border"], width=1, tags=("sidebar_brand_mark",))
+        mark.create_oval(2, 2, 40, 40, fill=self.colors["topbar_mark"], outline=self.colors["topbar_mark_border"], width=1, tags=("sidebar_brand_mark",))
         mark.create_text(
-            24, 23, text="✦", fill=self.colors["topbar_icon"], tags=("sidebar_brand_icon",),
-            font=("Segoe UI Symbol", 25, "bold"),
+            21, 20, text="✦", fill=self.colors["topbar_icon"], tags=("sidebar_brand_icon",),
+            font=("Segoe UI Symbol", 22, "bold"),
         )
         self.sidebar_brand_mark = mark
-        mark.pack(side="left", padx=(0, 12))
+        mark.pack(side="left", padx=(0, 8))
         brand_text = tk.Frame(brand, bg=self.colors["sidebar"], bd=0)
         self.sidebar_brand_text = brand_text
-        brand_text.pack(side="left", fill="y", pady=(5, 0))
+        brand_text.pack(side="left", fill="y", pady=(3, 0))
         self.sidebar_brand_title = tk.Label(
             brand_text, text="ISH", bg=self.colors["sidebar"],
             fg=self.colors["text"], font=(self.font_family, 14, "bold"),
@@ -238,15 +242,15 @@ class UIPageMixin:
                 style=f"Nav.{key}.TButton",
                 command=lambda page=key: self.show_page(page),
             )
-            button.pack(fill="x", pady=3, ipady=3)
+            button.pack(fill="x", pady=2, ipady=2)
             self.nav_buttons[key] = button
 
-        ttk.Separator(self.sidebar, style="Sidebar.TSeparator").pack(fill="x", pady=15)
+        ttk.Separator(self.sidebar, style="Sidebar.TSeparator").pack(fill="x", pady=10)
         self.new_chat_button = ttk.Button(
             self.sidebar, text="＋   Новый диалог",
             style="Accent.TButton", command=self.new_chat,
         )
-        self.new_chat_button.pack(fill="x", pady=(0, 13), ipady=3)
+        self.new_chat_button.pack(fill="x", pady=(0, 9), ipady=2)
         ttk.Label(
             self.sidebar, text="ПОИСК ПО ИСТОРИИ",
             style="Section.TLabel",
@@ -258,7 +262,7 @@ class UIPageMixin:
         self.search_var.trace_add("write", lambda *_: self._refresh_chat_list())
 
         recent_heading = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
-        recent_heading.pack(fill="x", pady=(10, 7))
+        recent_heading.pack(fill="x", pady=(7, 5))
         ttk.Label(recent_heading, text="НЕДАВНИЕ ДИАЛОГИ", style="Section.TLabel").pack(side="left", anchor="w")
         self.recent_count_var = tk.StringVar(value="0")
         self.recent_count_label = tk.Label(
@@ -304,7 +308,7 @@ class UIPageMixin:
         page.columnconfigure(0, weight=1)
 
         header = ttk.Frame(page, style="Main.TFrame")
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         header.columnconfigure(0, weight=1)
 
         title_box = ttk.Frame(header, style="Main.TFrame")
@@ -326,7 +330,7 @@ class UIPageMixin:
         self.chat_subtitle_label.pack(anchor="w", pady=(4, 0))
 
         actions = ttk.Frame(header, style="Main.TFrame")
-        actions.grid(row=0, column=1, sticky="e", padx=(12, 0), pady=(9, 0))
+        actions.grid(row=0, column=1, sticky="e", padx=(8, 0), pady=(6, 0))
         self.chat_mode_combo = ttk.Combobox(
             actions, textvariable=self.chat_mode_var, state="readonly",
             width=17, values=["Авто", "Только онлайн", "Только локально"],
@@ -348,20 +352,20 @@ class UIPageMixin:
 
         self.chat_surface_card = RoundedCard(
             page, surface=self.colors["bg"], fill=self.colors["surface"],
-            border=self.colors["border"], radius=18, inset=14,
+            border=self.colors["border"], radius=18, inset=9,
             min_height=260,
         )
         self.chat_surface_card.grid(row=1, column=0, sticky="nsew")
         body = ttk.Frame(
             self.chat_surface_card.content, style="ChatSurface.TFrame",
-            padding=(8, 8),
+            padding=(4, 4),
         )
         body.pack(fill="both", expand=True)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
         self.chat_view = tk.Text(
             body, wrap="word", state="disabled", relief="flat",
-            borderwidth=0, highlightthickness=0, padx=26, pady=24,
+            borderwidth=0, highlightthickness=0, padx=14, pady=12,
             font=(self.font_family, int(self.config.get("font_size", 12))),
             spacing1=4, spacing3=12, undo=False, selectborderwidth=0,
         )
@@ -390,12 +394,12 @@ class UIPageMixin:
 
         self.composer_card = RoundedCard(
             page, surface=self.colors["bg"], fill=self.colors["panel"],
-            border=self.colors["border"], radius=18, inset=11,
+            border=self.colors["border"], radius=18, inset=8,
             min_height=124,
         )
-        self.composer_card.grid(row=2, column=0, sticky="ew", pady=(12, 0))
+        self.composer_card.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         composer = ttk.Frame(
-            self.composer_card.content, padding=(12, 10, 12, 9),
+            self.composer_card.content, padding=(8, 7, 8, 7),
             style="Composer.TFrame",
         )
         composer.pack(fill="both", expand=True)
@@ -486,7 +490,7 @@ class UIPageMixin:
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas.grid(row=2, column=0, sticky="nsew")
         scrollbar.grid(row=2, column=1, sticky="ns")
-        content = ttk.Frame(canvas, padding=(2, 2, 12, 18))
+        content = ttk.Frame(canvas, padding=(2, 2, 6, 8))
         self.settings_content = content
         window_id = canvas.create_window((0, 0), window=content, anchor="nw")
         content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))

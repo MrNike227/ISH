@@ -364,7 +364,7 @@ class InterfaceModuleTests(unittest.TestCase):
         )[0]
         self.assertIn("self.accent_mark.place(", modern_section)
         self.assertIn("self.title_label.place(", modern_section)
-        self.assertIn("pady=self._content_padding + 25", modern_section)
+        self.assertIn("pady=self._content_padding + 20", modern_section)
         self.assertNotIn("tk.Canvas(", modern_section)
         self.assertNotIn("self.tk.call(", modern_section)
         self.assertNotIn(".pack(", modern_section)
@@ -465,15 +465,145 @@ class InterfaceModuleTests(unittest.TestCase):
                 self.assertNotIn("from tkinter import messagebox", source)
                 self.assertNotIn("from tkinter import simpledialog", source)
         version = (root / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 4, 0)", version)
-        self.assertIn("prodvers=(4, 3, 4, 0)", version)
-        self.assertIn("APP_VERSION = \"4.3.4\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
+        self.assertIn("filevers=(4, 3, 5, 0)", version)
+        self.assertIn("prodvers=(4, 3, 5, 0)", version)
+        self.assertIn("APP_VERSION = \"4.3.5\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
         voice = Path(voice_interface.__file__).read_text(encoding="utf-8")
         self.assertIn('"assistant_name": self.name_var.get().strip() or "ISH"', settings)
         self.assertIn('self.config.get("assistant_name", "ISH")', voice)
+
+    def test_rounded_card_reuses_canvas_shape_instead_of_recreating_it(self):
+        class FakeCanvas:
+            def __init__(self):
+                self.width = 120
+                self.height = 72
+                self.created = 0
+                self.coords_calls = 0
+                self.config_calls = 0
+            def winfo_width(self):
+                return self.width
+            def winfo_height(self):
+                return self.height
+            def create_polygon(self, *points, **kwargs):
+                self.created += 1
+                return 41
+            def coords(self, item, *points):
+                self.coords_calls += 1
+            def itemconfigure(self, item, **kwargs):
+                self.config_calls += 1
+            def tag_lower(self, item):
+                pass
+
+        card = object.__new__(ui_components.RoundedCard)
+        card.canvas = FakeCanvas()
+        card._shape_item = None
+        card._radius = 14
+        card._fill = "#18243A"
+        card._border = "#30415A"
+        card.winfo_exists = lambda: True
+        ui_components.RoundedCard._draw_card(card)
+        card.canvas.width = 180
+        ui_components.RoundedCard._draw_card(card)
+        self.assertEqual(card.canvas.created, 1)
+        self.assertEqual(card.canvas.coords_calls, 1)
+        self.assertEqual(card.canvas.config_calls, 1)
+        source = Path(ui_components.__file__).read_text(encoding="utf-8")
+        self.assertIn("self._radius = max(4, min(int(radius), self._inset))", source)
+
+    def test_page_navigation_skips_reloading_already_built_page_data(self):
+        class FakePage:
+            def __init__(self):
+                self.placed = False
+                self.raised = 0
+                self.forgotten = 0
+            def place(self, **kwargs):
+                self.placed = True
+                self.last_place = kwargs
+            def place_configure(self, **kwargs):
+                self.last_place_configure = kwargs
+            def place_forget(self):
+                self.placed = False
+                self.forgotten += 1
+            def tkraise(self):
+                self.raised += 1
+
+        class FakeRoot:
+            def after_cancel(self, _identifier):
+                pass
+
+        app = object.__new__(chat_interface.ChatInterfaceMixin)
+        app.pages = {name: FakePage() for name in ("chat", "memory", "workshop", "research")}
+        app.active_page = "chat"
+        app.root = FakeRoot()
+        app.page_host = types.SimpleNamespace(winfo_width=lambda: 1200)
+        app.config = {"ui_animations": False}
+        app.nav_buttons = {}
+        app._animate_nav_selection = lambda _key: None
+        app._refresh_memory_list = unittest.mock.Mock()
+        app._refresh_skill_list = unittest.mock.Mock()
+        app._refresh_research_list = unittest.mock.Mock()
+        app.show_page("memory")
+        app.show_page("workshop")
+        app.show_page("research")
+        app._refresh_memory_list.assert_not_called()
+        app._refresh_skill_list.assert_not_called()
+        app._refresh_research_list.assert_not_called()
+        self.assertEqual(app.active_page, "research")
+        self.assertTrue(app.pages["research"].placed)
+
+    def test_page_navigation_uses_short_eased_transition_when_enabled(self):
+        class FakePage:
+            def __init__(self):
+                self.place_calls = []
+                self.raised = 0
+                self.hidden = False
+            def place(self, **kwargs):
+                self.place_calls.append(kwargs)
+            def place_configure(self, **kwargs):
+                self.place_calls.append(kwargs)
+            def place_forget(self):
+                self.hidden = True
+            def tkraise(self):
+                self.raised += 1
+
+        class FakeRoot:
+            def __init__(self):
+                self.scheduled = []
+            def after_cancel(self, _identifier):
+                pass
+            def after(self, delay, callback):
+                self.scheduled.append((delay, callback))
+                return "transition-1"
+            def winfo_exists(self):
+                return True
+
+        app = object.__new__(chat_interface.ChatInterfaceMixin)
+        app.pages = {name: FakePage() for name in ("chat", "research")}
+        app.active_page = "chat"
+        app.root = FakeRoot()
+        app.page_host = types.SimpleNamespace(winfo_width=lambda: 1200)
+        app.config = {"ui_animations": True}
+        app.nav_buttons = {}
+        app._animate_nav_selection = lambda _key: None
+        app.show_page("research")
+        self.assertEqual(app.active_page, "research")
+        self.assertEqual(app.pages["research"].place_calls[0]["x"], 28)
+        self.assertEqual(app.root.scheduled[0][0], 0)
+        app.root.scheduled[0][1]()
+        self.assertTrue(any(delay == 16 for delay, _callback in app.root.scheduled))
+
+    def test_modern_section_and_workspace_use_compact_spacing(self):
+        components = Path(ui_components.__file__).read_text(encoding="utf-8")
+        pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("pady=self._content_padding + 20", components)
+        self.assertIn("self._content_padding = max(6, min(10, int(padding)))", components)
+        self.assertIn("self.main_area = ttk.Frame(self.shell, padding=(12, 10)", pages)
+        self.assertIn("padding=(2, 2, 6, 8)", pages)
+        self.assertIn("radius=18, inset=9", pages)
+        self.assertIn("self.page_host = ttk.Frame(self.main_area", pages)
 
     def test_modern_workspace_features_are_part_of_existing_mixins(self):
         self.assertIn("RoundedCard", chat_interface.__dict__)

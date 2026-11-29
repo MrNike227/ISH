@@ -23,7 +23,8 @@ from temporary_storage import get_temp_directory
 
 
 WINDOWS_GENERATED_METADATA_FILES = frozenset({"desktop.ini", "thumbs.db", "ehthumbs.db"})
-FILE_HASH_CHUNK_BYTES = 50 * 1024 * 1024
+FILE_HASH_CHUNK_BYTES = 8 * 1024 * 1024
+APPLICATION_DIRECTORY_NAMES = frozenset({"ish"})
 
 
 def user_install_dir() -> Path:
@@ -93,482 +94,14 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def _powershell_script() -> str:
-    """Return a transactional updater script with a startup-confirmation handshake.
-
-    The helper waits for the old process, verifies the staged file, makes a backup,
-    replaces the target, launches it and waits until the new app confirms its own
-    version/path/hash. Any failure triggers rollback and a restart of the old EXE.
-    """
-    return r'''param(
-    [Parameter(Mandatory=$true)][string]$StagedPath,
-    [Parameter(Mandatory=$true)][string]$TargetPath,
-    [Parameter(Mandatory=$true)][int]$ParentPid,
-    [Parameter(Mandatory=$true)][string]$ExpectedSha256,
-    [Parameter(Mandatory=$true)][string]$ExpectedVersion,
-    [Parameter(Mandatory=$true)][string]$LogPath,
-    [Parameter(Mandatory=$true)][string]$ReceiptPath
-)
-$ErrorActionPreference = 'Stop'
-$TargetPath = [System.IO.Path]::GetFullPath($TargetPath)
-$StagedPath = [System.IO.Path]::GetFullPath($StagedPath)
-$targetDir = Split-Path -Parent $TargetPath
-$backup = Join-Path $targetDir 'ISH.previous.exe'
-$oldSwap = Join-Path $targetDir 'ISH.rollback.exe'
-$tempTarget = Join-Path $targetDir 'ISH.installing.exe'
-$newProcess = $null
-$hadPrevious = Test-Path -LiteralPath $TargetPath -PathType Leaf
-$previousHash = $null
-$backupReady = $false
-
-function Write-UpdateLog([string]$Message) {
-    $line = "{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
-    $candidates = @($LogPath, (Join-Path $targetDir 'update.log')) | Select-Object -Unique
-    foreach ($candidate in $candidates) {
-        try {
-            $dir = Split-Path -Parent $candidate
-            if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-            Add-Content -LiteralPath $candidate -Value $line -Encoding UTF8
-            return
-        } catch {}
-    }
-}
-function Write-Receipt([bool]$Confirmed, [string]$Message) {
-    try {
-        $dir = Split-Path -Parent $ReceiptPath
-        if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-        $obj = [ordered]@{
-            confirmed = $Confirmed
-            version = $ExpectedVersion
-            target = $TargetPath
-            sha256 = $ExpectedSha256.ToLowerInvariant()
-            message = $Message
-            timestamp = (Get-Date).ToString('o')
-        }
-        $json = $obj | ConvertTo-Json -Depth 4
-        $tmpReceipt = "$ReceiptPath.tmp"
-        [System.IO.File]::WriteAllText($tmpReceipt, $json, [System.Text.UTF8Encoding]::new($false))
-        Move-Item -LiteralPath $tmpReceipt -Destination $ReceiptPath -Force
-    } catch {}
-}
-function Restore-Previous([string]$Reason) {
-    Write-UpdateLog ("Начат откат: " + $Reason)
-    if ($newProcess -and -not $newProcess.HasExited) {
-        try { Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue } catch {}
-        Start-Sleep -Milliseconds 700
-    }
-    if ($hadPrevious) {
-        try {
-            if ($backupReady -and (Test-Path -LiteralPath $backup -PathType Leaf)) {
-                if (Test-Path -LiteralPath $TargetPath) {
-                    Remove-Item -LiteralPath $TargetPath -Force -ErrorAction SilentlyContinue
-                }
-                Copy-Item -LiteralPath $backup -Destination $TargetPath -Force
-                if ($previousHash) {
-                    $restoredHash = (Get-FileHash -LiteralPath $TargetPath -Algorithm SHA256).Hash.ToLowerInvariant()
-                    if ($restoredHash -ne $previousHash) { throw 'Контрольная сумма резервной копии не совпала.' }
-                }
-            }
-            if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
-                $alreadyRunning = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
-                    Where-Object { $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq [System.IO.Path]::GetFullPath($TargetPath)) }
-                if (-not $alreadyRunning) {
-                    Start-Process -FilePath $TargetPath -WorkingDirectory $targetDir | Out-Null
-                    Write-UpdateLog "Предыдущая версия восстановлена и запущена: $TargetPath"
-                } else {
-                    Write-UpdateLog "Предыдущий EXE остался запущен: $TargetPath"
-                }
-            } else {
-                throw 'После отката исполняемый файл старой версии не найден.'
-            }
-        } catch {
-            Write-UpdateLog ("КРИТИЧЕСКАЯ ОШИБКА отката: " + $_.Exception.Message)
-        }
-    } elseif (Test-Path -LiteralPath $TargetPath) {
-        Remove-Item -LiteralPath $TargetPath -Force -ErrorAction SilentlyContinue
-        Write-UpdateLog 'Предыдущей версии не было; неудачный новый EXE удалён.'
-    }
-}
-
-try {
-    Write-UpdateLog "Получена задача установки версии $ExpectedVersion. Целевой EXE: $TargetPath. Временный EXE: $StagedPath"
-    if (-not (Test-Path -LiteralPath $StagedPath -PathType Leaf)) { throw "Не найден загруженный файл: $StagedPath" }
-
-    # Wait for the app that requested the update to exit fully.
-    $deadline = (Get-Date).AddSeconds(120)
-    while ((Get-Date) -lt $deadline) {
-        $oldProcess = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
-        if (-not $oldProcess) { break }
-        Start-Sleep -Milliseconds 300
-    }
-    if (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) {
-        throw 'Старая ИИшка не закрылась за 120 секунд. Файл не заменён.'
-    }
-
-    # Close an older instance that may still be running from the destination EXE.
-    # The user has explicitly accepted the update; request a normal window close first.
-    $runningFromTarget = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq [System.IO.Path]::GetFullPath($TargetPath)) }
-    foreach ($entry in @($runningFromTarget)) {
-        if (-not $entry) { continue }
-        $existing = Get-Process -Id ([int]$entry.ProcessId) -ErrorAction SilentlyContinue
-        if ($existing) {
-            Write-UpdateLog "Запрашиваю закрытие старого экземпляра (PID $($entry.ProcessId)) из $TargetPath."
-            [void]$existing.CloseMainWindow()
-            if (-not $existing.WaitForExit(20000)) {
-                throw 'Старая копия в целевой папке не закрылась за 20 секунд. Закрой её вручную и повтори обновление.'
-            }
-        }
-    }
-    $lockDeadline = (Get-Date).AddSeconds(10)
-    $runningFromTarget = $null
-    while ((Get-Date) -lt $lockDeadline) {
-        $runningFromTarget = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq [System.IO.Path]::GetFullPath($TargetPath)) }
-        if (-not $runningFromTarget) { break }
-        Start-Sleep -Milliseconds 300
-    }
-    if ($runningFromTarget) { throw 'Не удалось освободить EXE в целевой папке. Замена отменена, старая версия сохранена.' }
-
-    $stagedHash = (Get-FileHash -LiteralPath $StagedPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($stagedHash -ne $ExpectedSha256.ToLowerInvariant()) { throw 'SHA-256 загруженного EXE не совпадает с релизом.' }
-
-    New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
-    $probe = Join-Path $targetDir ('.moya_update_write_test_' + [guid]::NewGuid().ToString('N'))
-    [System.IO.File]::WriteAllText($probe, 'ok')
-    Remove-Item -LiteralPath $probe -Force
-
-    # Stage the replacement on the same volume as the final target.
-    if (Test-Path -LiteralPath $tempTarget) { Remove-Item -LiteralPath $tempTarget -Force }
-    Copy-Item -LiteralPath $StagedPath -Destination $tempTarget -Force
-    $tempHash = (Get-FileHash -LiteralPath $tempTarget -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($tempHash -ne $ExpectedSha256.ToLowerInvariant()) { throw 'Копия EXE в папке установки повреждена. Замена отменена.' }
-
-    # Save a byte-for-byte backup before touching the active executable.
-    if ($hadPrevious) {
-        if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
-        Copy-Item -LiteralPath $TargetPath -Destination $backup -Force
-        $previousHash = (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($previousHash -ne (Get-FileHash -LiteralPath $TargetPath -Algorithm SHA256).Hash.ToLowerInvariant()) {
-            throw 'Не удалось создать проверенную резервную копию старой версии.'
-        }
-        $backupReady = $true
-        if (Test-Path -LiteralPath $oldSwap) { Remove-Item -LiteralPath $oldSwap -Force }
-        try {
-            # Prefer the atomic same-volume replace operation.
-            [System.IO.File]::Replace($tempTarget, $TargetPath, $oldSwap, $true)
-        } catch {
-            Write-UpdateLog ("Атомарная замена недоступна, использую безопасный резервный путь: " + $_.Exception.Message)
-            if (Test-Path -LiteralPath $oldSwap) { Remove-Item -LiteralPath $oldSwap -Force }
-            Move-Item -LiteralPath $TargetPath -Destination $oldSwap
-            try {
-                Move-Item -LiteralPath $tempTarget -Destination $TargetPath
-            } catch {
-                if (Test-Path -LiteralPath $oldSwap) { Move-Item -LiteralPath $oldSwap -Destination $TargetPath -Force }
-                throw
-            }
-        }
-    } else {
-        Move-Item -LiteralPath $tempTarget -Destination $TargetPath
-    }
-
-    # Verify actual bytes and embedded Windows file-version metadata before launch.
-    $installedHash = (Get-FileHash -LiteralPath $TargetPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($installedHash -ne $ExpectedSha256.ToLowerInvariant()) { throw 'После замены SHA-256 установленного EXE не совпадает.' }
-    # Windows version resources are useful metadata, but some valid PyInstaller
-    # builds expose empty ProductVersion/FileVersion in Explorer. Do not block
-    # installation on missing metadata: the launched application must confirm
-    # its own APP_VERSION, exact path and SHA-256 through the receipt handshake.
-    $fileInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($TargetPath)
-    $embeddedVersion = [string]$fileInfo.ProductVersion
-    if ([string]::IsNullOrWhiteSpace($embeddedVersion)) { $embeddedVersion = [string]$fileInfo.FileVersion }
-    if ([string]::IsNullOrWhiteSpace($embeddedVersion)) {
-        Write-UpdateLog 'В свойствах Windows нет FileVersion/ProductVersion. Продолжаю: версию подтвердит само приложение при запуске.'
-    } elseif ($embeddedVersion -notmatch [regex]::Escape($ExpectedVersion)) {
-        throw "В EXE записана версия '$embeddedVersion', ожидалась '$ExpectedVersion'."
-    } else {
-        Write-UpdateLog "Windows version metadata совпадает: $embeddedVersion. Дополнительно проверю версию через запуск приложения."
-    }
-
-    if (Test-Path -LiteralPath $ReceiptPath) { Remove-Item -LiteralPath $ReceiptPath -Force }
-    # Pass the confirmation data through the child process environment.
-    # This avoids Windows command-line quoting issues for user folders containing
-    # spaces, Cyrillic characters or other non-ASCII symbols.
-    $env:MOYA_UPDATE_RECEIPT = $ReceiptPath
-    $env:MOYA_UPDATE_VERSION = $ExpectedVersion
-    $env:MOYA_UPDATE_SHA256 = $ExpectedSha256
-    $env:MOYA_UPDATE_TARGET = $TargetPath
-
-    $launchErrors = @()
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        try {
-            $newProcess = Start-Process -FilePath $TargetPath -WorkingDirectory $targetDir -WindowStyle Normal -PassThru -ErrorAction Stop
-            if ($newProcess) { break }
-        } catch {
-            $launchErrors += $_.Exception.Message
-            Write-UpdateLog "Попытка запуска новой версии $attempt/3 завершилась ошибкой: $($_.Exception.Message)"
-            Start-Sleep -Seconds 2
-        }
-    }
-    if (-not $newProcess) {
-        throw ("Не удалось автоматически запустить установленный EXE после трёх попыток: " + ($launchErrors -join "; "))
-    }
-    $launchAttempt = 1
-    Write-UpdateLog "Новая программа запущена (PID $($newProcess.Id)); ожидаю подтверждение версии и пути."
-
-    # Do not claim success until the new application verifies itself after its GUI starts.
-    $confirmDeadline = (Get-Date).AddSeconds(90)
-    $confirmed = $false
-    while ((Get-Date) -lt $confirmDeadline) {
-        if (Test-Path -LiteralPath $ReceiptPath -PathType Leaf) {
-            try {
-                $receipt = Get-Content -LiteralPath $ReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                if ($receipt.confirmed -eq $true -and
-                    [string]$receipt.version -eq $ExpectedVersion -and
-                    [string]$receipt.sha256 -eq $ExpectedSha256.ToLowerInvariant() -and
-                    [string]$receipt.target -ieq $TargetPath) {
-                    $confirmed = $true
-                    break
-                }
-                if ($receipt.confirmed -eq $false) { throw "Новая версия отклонила запуск: $($receipt.message)" }
-            } catch {
-                if ($_.Exception.Message -like 'Новая версия отклонила запуск:*') { throw }
-            }
-        }
-        if ($newProcess.HasExited) {
-            $newProcess.Refresh()
-            if ($launchAttempt -ge 3) {
-                throw "Новая версия закрылась до подтверждения запуска после трёх попыток (код $($newProcess.ExitCode))."
-            }
-            $launchAttempt++
-            Write-UpdateLog "Новая версия завершилась до подтверждения. Повторный запуск $launchAttempt/3."
-            Start-Sleep -Seconds 2
-            $newProcess = Start-Process -FilePath $TargetPath -WorkingDirectory $targetDir -WindowStyle Normal -PassThru -ErrorAction Stop
-            continue
-        }
-        Start-Sleep -Milliseconds 400
-    }
-    if (-not $confirmed) { throw 'Новая версия не подтвердила запуск за 90 секунд. Выполняется откат.' }
-
-    # The new process has confirmed its version, path and hash. Rollback files are
-    # no longer needed; remove them now, but never let a cleanup failure undo a
-    # verified installation.
-    foreach ($obsolete in @($backup, $oldSwap)) {
-        if (Test-Path -LiteralPath $obsolete -PathType Leaf) {
-            try {
-                Remove-Item -LiteralPath $obsolete -Force -ErrorAction Stop
-                if (Test-Path -LiteralPath $obsolete) { throw 'Файл остался после удаления.' }
-                Write-UpdateLog "Удалена резервная копия после подтверждения обновления: $obsolete"
-            } catch {
-                Write-UpdateLog "ПРЕДУПРЕЖДЕНИЕ: не удалось удалить резервную копию $obsolete : $($_.Exception.Message)"
-            }
-        }
-    }
-    Remove-Item -LiteralPath $StagedPath -Force -ErrorAction SilentlyContinue
-    $stagingAttemptDir = Split-Path -Parent $StagedPath
-    if ((Split-Path -Leaf $stagingAttemptDir) -like 'ISH_update_*') {
-        try {
-            if (Test-Path -LiteralPath $stagingAttemptDir -PathType Container) {
-                Remove-Item -LiteralPath $stagingAttemptDir -Recurse -Force -ErrorAction Stop
-            }
-        } catch {
-            Write-UpdateLog "ПРЕДУПРЕЖДЕНИЕ: не удалось удалить временную папку $stagingAttemptDir : $($_.Exception.Message)"
-        }
-    }
-    Remove-Item -LiteralPath $ReceiptPath -Force -ErrorAction SilentlyContinue
-    Write-UpdateLog "ПОДТВЕРЖДЕНО: версия $ExpectedVersion установлена и запущена из $TargetPath. SHA-256 проверен."
-    exit 0
-} catch {
-    $message = $_.Exception.Message
-    Write-UpdateLog ("ОШИБКА УСТАНОВКИ: " + $message)
-    Write-Receipt $false $message
-    Restore-Previous $message
-    if (Test-Path -LiteralPath $tempTarget) { Remove-Item -LiteralPath $tempTarget -Force -ErrorAction SilentlyContinue }
-    if (Test-Path -LiteralPath $oldSwap) { Remove-Item -LiteralPath $oldSwap -Force -ErrorAction SilentlyContinue }
-    exit 1
-} finally {
-    try { if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } } catch {}
-}
-'''
-
-
-def write_powershell_updater_script(script_path: str | Path) -> Path:
-    """Write the detached updater as a UTF-8-BOM Windows CRLF PowerShell file.
-
-    Windows PowerShell 5.1 is sensitive to script encoding/newlines. Keeping this
-    in a separately testable helper prevents an invalid ``newline`` argument from
-    silently stopping the installation before PowerShell is launched.
-    """
-    path = Path(script_path).expanduser().resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8-sig", newline="\r\n") as stream:
-        stream.write(_powershell_script())
-    payload = path.read_bytes()
-    if b"\r\n" not in payload or b"\n" in payload.replace(b"\r\n", b""):
-        path.unlink(missing_ok=True)
-        raise OSError("Не удалось создать PowerShell-скрипт с корректными переводами строк Windows (CRLF).")
-    return path
-
-
-def launch_windows_replacement(
-    staged_path: str | Path,
-    target_path: str | Path,
-    parent_pid: int,
-    log_path: str | Path,
-    expected_version: str = "",
-    receipt_path: str | Path | None = None,
-    *,
-    platform_name: str | None = None,
-) -> Path:
-    """Launch a detached updater and verify replacement using a startup handshake.
-
-    ``platform_name`` is an internal test seam; production calls use ``os.name``.
-    """
-    if (platform_name or os.name) != "nt":
-        raise OSError("Автоматическая замена EXE поддерживается только в Windows.")
-
-    staged = Path(staged_path).resolve()
-    target = Path(target_path).resolve()
-    log = Path(log_path).resolve()
-    receipt = Path(receipt_path).resolve() if receipt_path else log.with_name("update_confirmation.json")
-    if not staged.is_file():
-        raise FileNotFoundError(f"Файл обновления не найден: {staged}")
-    if target.suffix.lower() != ".exe":
-        raise ValueError("Путь установленного приложения должен оканчиваться на .exe")
-    if not expected_version.strip():
-        raise ValueError("Не передана ожидаемая версия обновления; установка без проверки версии запрещена.")
-
-    digest = sha256_file(staged)
-    receipt.parent.mkdir(parents=True, exist_ok=True)
-    receipt.unlink(missing_ok=True)
-    log.parent.mkdir(parents=True, exist_ok=True)
-    # Create the log before launching PowerShell. If the helper never starts,
-    # the user still gets a clear record that launch was attempted.
-    try:
-        with log.open("a", encoding="utf-8") as stream:
-            stream.write(f"{_dt.datetime.now().astimezone().isoformat()}  Запуск установщика обновления {expected_version.strip().lstrip('v')}.\n")
-            stream.write(f"Целевой EXE: {target}\nВременный EXE: {staged}\n")
-    except OSError as exc:
-        raise OSError(f"Не удалось создать журнал обновления {log}: {exc}") from exc
-    helper_fd, helper_name = tempfile.mkstemp(
-        prefix="ISH_Updater_", suffix=".ps1", dir=str(get_temp_directory("installers"))
-    )
-    os.close(helper_fd)
-    helper = Path(helper_name)
-    try:
-        write_powershell_updater_script(helper)
-
-        # Prefer the Windows-provided PowerShell executable. A PATH entry can
-        # point to a shim or an unexpected copy, which is especially undesirable
-        # in a privileged file-replacement step.
-        system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-        candidates: list[str] = []
-        for candidate in (
-            system_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe",
-            system_root / "Sysnative" / "WindowsPowerShell" / "v1.0" / "powershell.exe",
-            system_root / "SysWOW64" / "WindowsPowerShell" / "v1.0" / "powershell.exe",
-        ):
-            if candidate.is_file():
-                value = str(candidate)
-                if os.path.normcase(value) not in {os.path.normcase(item) for item in candidates}:
-                    candidates.append(value)
-        for name in ("powershell.exe", "powershell", "pwsh.exe", "pwsh"):
-            found = shutil.which(name)
-            if found and os.path.normcase(found) not in {os.path.normcase(item) for item in candidates}:
-                candidates.append(found)
-        if not candidates:
-            raise FileNotFoundError("Windows PowerShell не найден. Он обычно входит в Windows 10.")
-
-        command_tail = [
-            "-NoLogo", "-NoProfile", "-NonInteractive",
-            "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-            "-File", str(helper),
-            str(staged), str(target), str(int(parent_pid)), digest,
-            expected_version.strip().lstrip("v"), str(log), str(receipt),
-        ]
-        startupinfo = None
-        startupinfo_type = getattr(subprocess, "STARTUPINFO", None)
-        if startupinfo_type is not None:
-            startupinfo = startupinfo_type()
-            startupinfo.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 1)
-            startupinfo.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
-
-        # CREATE_NO_WINDOW is sufficient to keep PowerShell invisible. Do not
-        # combine it with DETACHED_PROCESS; retry without flags if Windows denies
-        # process creation with the hidden-console flag.
-        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        flag_attempts = [no_window]
-        if no_window:
-            flag_attempts.append(0)
-        launch_errors: list[str] = []
-        for powershell in candidates:
-            command = [powershell, *command_tail]
-            for flags in flag_attempts:
-                options: dict[str, Any] = {"close_fds": True, "creationflags": flags}
-                if startupinfo is not None:
-                    options["startupinfo"] = startupinfo
-                try:
-                    process = subprocess.Popen(command, **options)
-                except OSError as exc:
-                    error_code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
-                    launch_errors.append(
-                        f"{powershell} (creationflags={flags}, error={error_code}): {exc}"
-                    )
-                    continue
-
-                try:
-                    with log.open("a", encoding="utf-8") as stream:
-                        stream.write(
-                            f"{_dt.datetime.now().astimezone().isoformat()}  "
-                            f"PowerShell-установщик запущен: {powershell}; PID: {getattr(process, 'pid', 'unknown')}\n"
-                        )
-                except OSError:
-                    pass
-                return helper
-
-        details = "; ".join(launch_errors) or "Windows не вернул подробности ошибки."
-        raise OSError(f"Не удалось запустить PowerShell-установщик. Попытки: {details}")
-    except Exception as exc:
-        helper.unlink(missing_ok=True)
-        try:
-            with log.open("a", encoding="utf-8") as stream:
-                stream.write(f"{_dt.datetime.now().astimezone().isoformat()}  ОШИБКА запуска PowerShell-установщика: {exc}\n")
-        except OSError:
-            pass
-        raise
-
-
-# Backward-compatible entry point for older packaged builds.
-def apply_update(staged_path: str, target_path: str, process_id: str) -> int:
-    try:
-        launch_windows_replacement(
-            staged_path, target_path, int(process_id),
-            user_install_dir() / "update.log", expected_version="4.1.7",
-        )
-        return 0
-    except Exception:
-        return 1
-
-
-APPLICATION_DIRECTORY_NAMES = frozenset({
-    "ish", "moyaishka", "моя иишка", "мояишка",
-})
-
-
 def _looks_like_ish_executable(filename: str) -> bool:
-    """Recognize current, legacy and updater EXE names case-insensitively."""
+    """Recognize current ISH and updater EXE names case-insensitively."""
     name = filename.casefold()
     exact_names = {
-        "ish.exe", "moyaishka.exe", "moya_ishka.exe", "moya-ishka.exe",
-        "moya ishka.exe", "моя иишка.exe", "мояишка.exe",
-        "ish_update.exe", "moyaishka_update.exe", "моя иишка_update.exe",
+        "ish.exe", "ish_update.exe",
         "ish.previous.exe", "ish.rollback.exe", "ish.installing.exe",
-        "moyaishka.previous.exe", "moyaishka.rollback.exe", "moyaishka.installing.exe",
     }
-    return (
-        name in exact_names
-        or (name.startswith(("ish_", "moyaishka_", "моя иишка_")) and name.endswith(".exe"))
-    )
+    return name in exact_names or (name.startswith("ish_") and name.endswith(".exe"))
 
 
 def _is_reparse_point(path: Path) -> bool:
@@ -595,9 +128,7 @@ def _is_complete_application_directory(executable: Path) -> bool:
             return False
     internal = directory / "_internal"
     return (
-        executable.name.casefold() in {
-            "ish.exe", "moyaishka.exe", "moya_ishka.exe", "моя иишка.exe", "мояишка.exe",
-        }
+        executable.name.casefold() == "ish.exe"
         and internal.is_dir()
         and (internal / "python311.dll").is_file()
     )
@@ -630,11 +161,9 @@ def scan_application_copies(
     roaming_app_data: str | Path | None = None,
     user_home: str | Path | None = None,
 ) -> list[dict[str, str | int | bool]]:
-    """Find current and legacy ISH/MoyaIshka copies in bounded known locations.
+    """Find duplicate ISH installations in bounded known locations.
 
-    It does not crawl entire drives. In addition to common user folders it checks
-    exact application-named sibling folders beside the selected/current install,
-    which catches older MoyaIshka installations without searching unrelated data.
+    It does not crawl entire drives and recognizes only current ISH executable names.
     """
     home = Path(user_home or Path.home()).expanduser()
     local = Path(local_app_data or os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
@@ -651,8 +180,7 @@ def scan_application_copies(
     if running:
         add_root(running.parent, 2)
 
-    # Look for exact product-named sibling folders at the install and container
-    # levels. This finds D:\MoyaIshka next to D:\ISH\App without crawling D:\.
+    # Look for exact ISH-named sibling folders without crawling entire drives.
     anchors: list[Path] = []
     for value in (configured, running.parent if running else None):
         if value:
@@ -674,7 +202,7 @@ def scan_application_copies(
                     if sibling.is_dir() and not _is_reparse_point(sibling) and (
                         sibling_name.startswith("app.previous.")
                         or sibling_name.startswith("ish.previous.")
-                        or sibling_name.startswith("moyaishka.previous.")
+
                     ):
                         add_root(sibling, 4)
             except OSError:
@@ -685,13 +213,9 @@ def scan_application_copies(
     roots.extend([
         (local / "Programs", 5),
         (local / "ISH", 4),
-        (local / "MoyaIshka", 4),
         (roaming / "ISH", 4),
-        (roaming / "MoyaIshka", 4),
         (roaming / "ISH" / "update_staging", 3),
-        (roaming / "MoyaIshka" / "update_staging", 3),
         (home / "ISH", 4),
-        (home / "MoyaIshka", 4),
         (home / "Desktop", 3),
         (home / "Downloads", 3),
     ])
@@ -772,7 +296,7 @@ def delete_application_copy(path: str | Path, current_exe: str | Path | None = N
         raise ValueError("Нельзя удалять файл или папку через ссылку/reparse point.")
     target = raw_target.resolve(strict=True)
     if not target.is_file() or not _looks_like_ish_executable(target.name):
-        raise ValueError("Выбранный файл не распознан как исполняемый файл ISH/MoyaIshka.")
+        raise ValueError("Выбранный файл не распознан как исполняемый файл ISH.")
     running = Path(current_exe).expanduser().resolve() if current_exe else None
     if running and target == running:
         raise ValueError("Нельзя удалить приложение, которое сейчас запущено.")
@@ -1026,7 +550,10 @@ def _directory_updater_script() -> str:
         }
         New-Item -ItemType Directory -Force -Path $Destination | Out-Null
         $copy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-        & $copy $Source $Destination /E /COPY:DAT /DCOPY:DAT /R:2 /W:1 /MT:16 /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+        # Use more workers on modern multi-core PCs, while capping concurrency
+        # to avoid overwhelming slower disks and lower-end Windows machines.
+        $threads = [Math]::Max(8, [Math]::Min(32, [Environment]::ProcessorCount))
+        & $copy $Source $Destination /E /COPY:DAT /DCOPY:DAT /R:2 /W:1 ("/MT:{0}" -f $threads) /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
         $copyCode = $LASTEXITCODE
         if ($copyCode -gt 7) {
             throw ($Purpose + ': robocopy завершился с кодом ' + $copyCode + '.')
@@ -1100,9 +627,8 @@ def _directory_updater_script() -> str:
                 if ($BackupReady -and (Test-Path -LiteralPath $BackupDir -PathType Container)) {
                     [void](CopyDirectoryContents $BackupDir $TargetDir 'Восстановление резервной копии')
                     $restoredExe = Join-Path $TargetDir 'ISH.exe'
-                    if (-not (Test-Path -LiteralPath $restoredExe -PathType Leaf)) { $restoredExe = Join-Path $TargetDir 'MoyaIshka.exe' }
                     if (-not (Test-Path -LiteralPath $restoredExe -PathType Leaf)) {
-                        throw 'После отката не найден прежний ISH.exe или MoyaIshka.exe.'
+                        throw 'После отката не найден прежний ISH.exe.'
                     }
                     $restoredHash = (Get-FileHash -LiteralPath $restoredExe -Algorithm SHA256).Hash.ToLowerInvariant()
                     if ($PreviousExeHash -and $restoredHash -ne $PreviousExeHash) {
@@ -1133,8 +659,8 @@ def _directory_updater_script() -> str:
         }
         if (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) { throw 'Программа не закрылась за 120 секунд.' }
 
-        $running = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq (Join-Path $TargetDir 'ISH.exe') -or [IO.Path]::GetFullPath($_.ExecutablePath) -ieq (Join-Path $TargetDir 'MoyaIshka.exe')) }
+        $running = Get-CimInstance Win32_Process -Filter "Name='ISH.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq (Join-Path $TargetDir 'ISH.exe')) }
         foreach ($entry in @($running)) {
             if (-not $entry) { continue }
             $proc = Get-Process -Id ([int]$entry.ProcessId) -ErrorAction SilentlyContinue
@@ -1156,7 +682,6 @@ def _directory_updater_script() -> str:
             $HadPrevious = ($oldItems.Count -gt 0)
             if ($HadPrevious -and -not (
                 (Test-Path -LiteralPath (Join-Path $TargetDir 'ISH.exe') -PathType Leaf) -or
-                (Test-Path -LiteralPath (Join-Path $TargetDir 'MoyaIshka.exe') -PathType Leaf) -or
                 (Test-Path -LiteralPath (Join-Path $TargetDir 'build_manifest.json') -PathType Leaf)
             )) {
                 throw 'Целевая папка уже содержит другие файлы и не распознана как установка ISH. Выбери отдельную папку.'
@@ -1167,9 +692,8 @@ def _directory_updater_script() -> str:
         # The target directory itself is never moved or renamed.
         if ($HadPrevious) {
             $previousExe = Join-Path $TargetDir 'ISH.exe'
-            if (-not (Test-Path -LiteralPath $previousExe -PathType Leaf)) { $previousExe = Join-Path $TargetDir 'MoyaIshka.exe' }
             if (-not (Test-Path -LiteralPath $previousExe -PathType Leaf)) {
-                throw 'В прежней установке отсутствует ISH.exe или MoyaIshka.exe; замена отменена.'
+                throw 'В прежней установке отсутствует ISH.exe; замена отменена.'
             }
             $PreviousExeHash = (Get-FileHash -LiteralPath $previousExe -Algorithm SHA256).Hash.ToLowerInvariant()
             [void](CopyDirectoryContents $TargetDir $BackupDir 'Создание резервной копии')

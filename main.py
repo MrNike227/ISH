@@ -18,7 +18,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import tkinter as tk
@@ -203,7 +202,6 @@ from updater_helper import (
     ensure_install_dir_writable,
     install_from_source,
     launch_windows_directory_replacement,
-    launch_windows_replacement,
     resolve_install_dir,
     scan_application_copies,
     sha256_file,
@@ -283,7 +281,6 @@ post_json = _app_helpers.post_json
 extract_openai_content = _app_helpers.extract_openai_content
 read_attachment = _app_helpers.read_attachment
 
-migrate_staged_exe_on_first_launch = _app_startup.migrate_staged_exe_on_first_launch
 confirm_update_startup = _app_startup.confirm_update_startup
 _handle_update_confirmation_args = _app_startup._handle_update_confirmation_args
 _packaged_import_self_test = _app_startup._packaged_import_self_test
@@ -409,8 +406,6 @@ def _packaged_startup_smoke_test() -> int:
                 )
             except Exception:
                 pass
-        if migrate_staged_exe_on_first_launch():
-            raise RuntimeError("Startup smoke test unexpectedly entered the staged-update migration path.")
         prepare_source_workspace()
 
         root = tk.Tk()
@@ -472,7 +467,4 @@ if __name__ == "__main__":
         raise SystemExit(_packaged_ui_smoke_test())
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-imports":
         raise SystemExit(_packaged_import_self_test())
-    if len(sys.argv) >= 4 and sys.argv[1] == "--apply-update":
-        from updater_helper import apply_update
-        raise SystemExit(apply_update(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "0"))
     _run_desktop_application()

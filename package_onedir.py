@@ -10,7 +10,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-SHA256_CHUNK_BYTES = 50 * 1024 * 1024
+SHA256_CHUNK_BYTES = 8 * 1024 * 1024
 
 
 def sha256_file(path: Path) -> str:
