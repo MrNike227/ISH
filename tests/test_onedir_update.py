@@ -196,7 +196,8 @@ class OnedirUpdateTests(unittest.TestCase):
 
     def test_successful_onedir_update_cleans_backup_and_staging_after_receipt(self):
         script = _directory_updater_script()
-        receipt_check = script.index("if (-not $confirmed) { throw 'Новая версия не подтвердила запуск за 90 секунд.' }")
+        receipt_check = script.index("if (-not $confirmed) {")
+        self.assertIn("за 180 секунд", script[receipt_check:receipt_check + 500])
         backup_cleanup = script.index('Log "Резервная папка старой версии удалена: $BackupDir"')
         staging_cleanup = script.index("Remove-Item -LiteralPath $StagedDir -Recurse -Force")
         self.assertGreater(backup_cleanup, receipt_check)
