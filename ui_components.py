@@ -116,6 +116,70 @@ class RoundedCard(tk.Frame):
         self._draw_card()
 
 
+
+class ModernSection(tk.Frame):
+    """Theme-aware card section with a rounded surface and clear heading hierarchy."""
+
+    def __init__(
+        self, master: tk.Misc, *, text: str, padding: int = 12,
+        palette: dict[str, str] | None = None,
+    ) -> None:
+        self._palette = dict(palette or {})
+        outer = self._palette.get("bg", "#090E1B")
+        panel = self._palette.get("panel", "#151F34")
+        super().__init__(
+            master, bg=outer, bd=0, highlightthickness=0,
+            padx=max(9, int(padding)), pady=max(9, int(padding)),
+        )
+        self.canvas = tk.Canvas(self, bg=outer, bd=0, highlightthickness=0, relief="flat")
+        self.canvas.place(x=0, y=0, relwidth=1, relheight=1)
+        try:
+            self.tk.call("lower", self.canvas._w)
+        except tk.TclError:
+            pass
+        self.header = tk.Frame(self, bg=panel, bd=0, highlightthickness=0)
+        self.header.pack(fill="x", pady=(0, 10))
+        self.accent_mark = tk.Frame(
+            self.header, bg=self._palette.get("accent", "#A78BFA"), width=4, height=20,
+        )
+        self.accent_mark.pack(side="left", fill="y", padx=(0, 9))
+        self.title_label = tk.Label(
+            self.header, text=text, bg=panel,
+            fg=self._palette.get("text", "#F1F2FF"),
+            font=("Segoe UI", 10, "bold"), anchor="w",
+        )
+        self.title_label.pack(side="left", fill="x", expand=True)
+        self.bind("<Configure>", self._draw_surface, add="+")
+        self._draw_surface()
+
+    def _draw_surface(self, _event: tk.Event | None = None) -> None:
+        if not self.winfo_exists():
+            return
+        width, height = max(2, self.winfo_width()), max(2, self.winfo_height())
+        panel = self._palette.get("panel", "#151F34")
+        border = self._palette.get("border", "#293650")
+        self.canvas.configure(bg=self._palette.get("bg", "#090E1B"))
+        self.canvas.delete("section-surface")
+        points = RoundedCard._rounded_points(
+            width - 1, height - 1, min(13, width // 2, height // 2),
+        )
+        self.canvas.create_polygon(
+            *points, fill=panel, outline=border, width=1, tags=("section-surface",),
+        )
+        self.canvas.tag_lower("section-surface")
+
+    def set_palette(self, palette: dict[str, str]) -> None:
+        """Refresh card and heading colors without rebuilding child controls."""
+        self._palette = dict(palette)
+        outer = self._palette.get("bg", "#090E1B")
+        panel = self._palette.get("panel", "#151F34")
+        self.configure(bg=outer)
+        self.header.configure(bg=panel)
+        self.accent_mark.configure(bg=self._palette.get("accent", "#A78BFA"))
+        self.title_label.configure(bg=panel, fg=self._palette.get("text", "#F1F2FF"))
+        self._draw_surface()
+
+
 class PurpleCheckbox(tk.Frame):
     """Accessible click/keyboard checkbox with a solid purple square when enabled."""
 

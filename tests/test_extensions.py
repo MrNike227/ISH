@@ -473,11 +473,11 @@ class PluginTests(unittest.TestCase):
 
 
 class UtilityTests(unittest.TestCase):
-    def test_application_release_version_is_433(self):
+    def test_application_release_version_is_434(self):
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from main import APP_VERSION
-        self.assertEqual(APP_VERSION, "4.3.3")
+        self.assertEqual(APP_VERSION, "4.3.4")
 
     def test_saved_container_overrides_legacy_install_directory(self):
         import main
