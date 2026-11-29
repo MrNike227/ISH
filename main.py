@@ -371,7 +371,10 @@ def _packaged_startup_smoke_test() -> int:
         )
         if os.name == "nt":
             try:
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                shell32 = ctypes.windll.shell32
+                shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [ctypes.c_wchar_p]
+                shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
+                shell32.SetCurrentProcessExplicitAppUserModelID(
                     "MrNike227.ISH.StartupSmokeTest"
                 )
             except Exception:
