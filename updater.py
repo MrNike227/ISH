@@ -123,11 +123,8 @@ def check_latest_release(repository: str, current_version: str) -> dict[str, Any
     data = json.loads(_get(f"https://api.github.com/repos/{repository}/releases/latest").decode("utf-8"))
     tag = str(data.get("tag_name", ""))
     assets = data.get("assets", [])
-    # Prefer new ISH assets, but keep old package names readable during migration.
-    package = next((a for a in assets if str(a.get("name", "")).lower() == "ish.zip"), None)
-    package = package or next((a for a in assets if str(a.get("name", "")).lower() == "moyaishka.zip"), None)
-    checksum = next((a for a in assets if str(a.get("name", "")).lower() == "ish.zip.sha256"), None)
-    checksum = checksum or next((a for a in assets if str(a.get("name", "")).lower() == "moyaishka.zip.sha256"), None)
+    package = next((a for a in assets if str(a.get("name", "")).casefold() == "ish.zip"), None)
+    checksum = next((a for a in assets if str(a.get("name", "")).casefold() == "ish.zip.sha256"), None)
     return {
         "version": tag.lstrip("v"),
         "url": data.get("html_url", ""),
@@ -146,7 +143,7 @@ def _safe_member_path(name: str) -> tuple[str, ...]:
     parts = tuple(part for part in raw.rstrip("/").split("/") if part)
     if not parts or any(part in {".", ".."} for part in parts):
         raise RuntimeError("Архив содержит небезопасный путь.")
-    if parts[0].casefold() not in {"ish", "moyaishka"}:
+    if parts[0].casefold() != "ish":
         raise RuntimeError("Архив должен содержать только корневую папку ISH.")
     return parts
 

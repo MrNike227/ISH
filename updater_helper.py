@@ -170,7 +170,7 @@ function Restore-Previous([string]$Reason) {
                 }
             }
             if (Test-Path -LiteralPath $TargetPath -PathType Leaf) {
-                $alreadyRunning = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
+                $alreadyRunning = Get-CimInstance Win32_Process -Filter "Name='ISH.exe'" -ErrorAction SilentlyContinue |
                     Where-Object { $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq [System.IO.Path]::GetFullPath($TargetPath)) }
                 if (-not $alreadyRunning) {
                     Start-Process -FilePath $TargetPath -WorkingDirectory $targetDir | Out-Null
@@ -207,7 +207,7 @@ try {
 
     # Close an older instance that may still be running from the destination EXE.
     # The user has explicitly accepted the update; request a normal window close first.
-    $runningFromTarget = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
+    $runningFromTarget = Get-CimInstance Win32_Process -Filter "Name='ISH.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq [System.IO.Path]::GetFullPath($TargetPath)) }
     foreach ($entry in @($runningFromTarget)) {
         if (-not $entry) { continue }
@@ -223,7 +223,7 @@ try {
     $lockDeadline = (Get-Date).AddSeconds(10)
     $runningFromTarget = $null
     while ((Get-Date) -lt $lockDeadline) {
-        $runningFromTarget = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
+        $runningFromTarget = Get-CimInstance Win32_Process -Filter "Name='ISH.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq [System.IO.Path]::GetFullPath($TargetPath)) }
         if (-not $runningFromTarget) { break }
         Start-Sleep -Milliseconds 300
@@ -538,37 +538,17 @@ def launch_windows_replacement(
         raise
 
 
-# Backward-compatible entry point for older packaged builds.
-def apply_update(staged_path: str, target_path: str, process_id: str) -> int:
-    try:
-        launch_windows_replacement(
-            staged_path, target_path, int(process_id),
-            user_install_dir() / "update.log", expected_version="4.1.7",
-        )
-        return 0
-    except Exception:
-        return 1
-
-
-APPLICATION_DIRECTORY_NAMES = frozenset({
-    "ish", "moyaishka", "моя иишка", "мояишка",
-})
+APPLICATION_DIRECTORY_NAMES = frozenset({"ish"})
 
 
 def _looks_like_ish_executable(filename: str) -> bool:
     """Recognize current, legacy and updater EXE names case-insensitively."""
     name = filename.casefold()
     exact_names = {
-        "ish.exe", "moyaishka.exe", "moya_ishka.exe", "moya-ishka.exe",
-        "moya ishka.exe", "моя иишка.exe", "мояишка.exe",
-        "ish_update.exe", "moyaishka_update.exe", "моя иишка_update.exe",
+        "ish.exe", "ish_update.exe",
         "ish.previous.exe", "ish.rollback.exe", "ish.installing.exe",
-        "moyaishka.previous.exe", "moyaishka.rollback.exe", "moyaishka.installing.exe",
     }
-    return (
-        name in exact_names
-        or (name.startswith(("ish_", "moyaishka_", "моя иишка_")) and name.endswith(".exe"))
-    )
+    return name in exact_names or (name.startswith("ish_") and name.endswith(".exe"))
 
 
 def _is_reparse_point(path: Path) -> bool:
@@ -595,9 +575,7 @@ def _is_complete_application_directory(executable: Path) -> bool:
             return False
     internal = directory / "_internal"
     return (
-        executable.name.casefold() in {
-            "ish.exe", "moyaishka.exe", "moya_ishka.exe", "моя иишка.exe", "мояишка.exe",
-        }
+        executable.name.casefold() == "ish.exe"
         and internal.is_dir()
         and (internal / "python311.dll").is_file()
     )
@@ -630,11 +608,9 @@ def scan_application_copies(
     roaming_app_data: str | Path | None = None,
     user_home: str | Path | None = None,
 ) -> list[dict[str, str | int | bool]]:
-    """Find current and legacy ISH/MoyaIshka copies in bounded known locations.
+    """Find duplicate ISH installations in bounded known locations.
 
-    It does not crawl entire drives. In addition to common user folders it checks
-    exact application-named sibling folders beside the selected/current install,
-    which catches older MoyaIshka installations without searching unrelated data.
+    It does not crawl entire drives and recognizes only current ISH executable names.
     """
     home = Path(user_home or Path.home()).expanduser()
     local = Path(local_app_data or os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
@@ -651,8 +627,7 @@ def scan_application_copies(
     if running:
         add_root(running.parent, 2)
 
-    # Look for exact product-named sibling folders at the install and container
-    # levels. This finds D:\MoyaIshka next to D:\ISH\App without crawling D:\.
+    # Look for exact ISH-named sibling folders without crawling entire drives.
     anchors: list[Path] = []
     for value in (configured, running.parent if running else None):
         if value:
@@ -674,7 +649,7 @@ def scan_application_copies(
                     if sibling.is_dir() and not _is_reparse_point(sibling) and (
                         sibling_name.startswith("app.previous.")
                         or sibling_name.startswith("ish.previous.")
-                        or sibling_name.startswith("moyaishka.previous.")
+
                     ):
                         add_root(sibling, 4)
             except OSError:
@@ -685,13 +660,9 @@ def scan_application_copies(
     roots.extend([
         (local / "Programs", 5),
         (local / "ISH", 4),
-        (local / "MoyaIshka", 4),
         (roaming / "ISH", 4),
-        (roaming / "MoyaIshka", 4),
         (roaming / "ISH" / "update_staging", 3),
-        (roaming / "MoyaIshka" / "update_staging", 3),
         (home / "ISH", 4),
-        (home / "MoyaIshka", 4),
         (home / "Desktop", 3),
         (home / "Downloads", 3),
     ])
@@ -772,7 +743,7 @@ def delete_application_copy(path: str | Path, current_exe: str | Path | None = N
         raise ValueError("Нельзя удалять файл или папку через ссылку/reparse point.")
     target = raw_target.resolve(strict=True)
     if not target.is_file() or not _looks_like_ish_executable(target.name):
-        raise ValueError("Выбранный файл не распознан как исполняемый файл ISH/MoyaIshka.")
+        raise ValueError("Выбранный файл не распознан как исполняемый файл ISH.")
     running = Path(current_exe).expanduser().resolve() if current_exe else None
     if running and target == running:
         raise ValueError("Нельзя удалить приложение, которое сейчас запущено.")
@@ -1100,9 +1071,8 @@ def _directory_updater_script() -> str:
                 if ($BackupReady -and (Test-Path -LiteralPath $BackupDir -PathType Container)) {
                     [void](CopyDirectoryContents $BackupDir $TargetDir 'Восстановление резервной копии')
                     $restoredExe = Join-Path $TargetDir 'ISH.exe'
-                    if (-not (Test-Path -LiteralPath $restoredExe -PathType Leaf)) { $restoredExe = Join-Path $TargetDir 'MoyaIshka.exe' }
                     if (-not (Test-Path -LiteralPath $restoredExe -PathType Leaf)) {
-                        throw 'После отката не найден прежний ISH.exe или MoyaIshka.exe.'
+                        throw 'После отката не найден прежний ISH.exe.'
                     }
                     $restoredHash = (Get-FileHash -LiteralPath $restoredExe -Algorithm SHA256).Hash.ToLowerInvariant()
                     if ($PreviousExeHash -and $restoredHash -ne $PreviousExeHash) {
@@ -1133,8 +1103,8 @@ def _directory_updater_script() -> str:
         }
         if (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) { throw 'Программа не закрылась за 120 секунд.' }
 
-        $running = Get-CimInstance Win32_Process -Filter "Name='ISH.exe' OR Name='MoyaIshka.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq (Join-Path $TargetDir 'ISH.exe') -or [IO.Path]::GetFullPath($_.ExecutablePath) -ieq (Join-Path $TargetDir 'MoyaIshka.exe')) }
+        $running = Get-CimInstance Win32_Process -Filter "Name='ISH.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq (Join-Path $TargetDir 'ISH.exe')) }
         foreach ($entry in @($running)) {
             if (-not $entry) { continue }
             $proc = Get-Process -Id ([int]$entry.ProcessId) -ErrorAction SilentlyContinue
@@ -1156,7 +1126,6 @@ def _directory_updater_script() -> str:
             $HadPrevious = ($oldItems.Count -gt 0)
             if ($HadPrevious -and -not (
                 (Test-Path -LiteralPath (Join-Path $TargetDir 'ISH.exe') -PathType Leaf) -or
-                (Test-Path -LiteralPath (Join-Path $TargetDir 'MoyaIshka.exe') -PathType Leaf) -or
                 (Test-Path -LiteralPath (Join-Path $TargetDir 'build_manifest.json') -PathType Leaf)
             )) {
                 throw 'Целевая папка уже содержит другие файлы и не распознана как установка ISH. Выбери отдельную папку.'
@@ -1167,9 +1136,8 @@ def _directory_updater_script() -> str:
         # The target directory itself is never moved or renamed.
         if ($HadPrevious) {
             $previousExe = Join-Path $TargetDir 'ISH.exe'
-            if (-not (Test-Path -LiteralPath $previousExe -PathType Leaf)) { $previousExe = Join-Path $TargetDir 'MoyaIshka.exe' }
             if (-not (Test-Path -LiteralPath $previousExe -PathType Leaf)) {
-                throw 'В прежней установке отсутствует ISH.exe или MoyaIshka.exe; замена отменена.'
+                throw 'В прежней установке отсутствует ISH.exe; замена отменена.'
             }
             $PreviousExeHash = (Get-FileHash -LiteralPath $previousExe -Algorithm SHA256).Hash.ToLowerInvariant()
             [void](CopyDirectoryContents $TargetDir $BackupDir 'Создание резервной копии')
