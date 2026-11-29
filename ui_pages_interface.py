@@ -198,9 +198,9 @@ class UIPageMixin:
             brand, width=48, height=48, bg=self.colors["sidebar"],
             bd=0, highlightthickness=0,
         )
-        mark.create_oval(2, 2, 46, 46, fill="#34264F", outline="#7961A8", width=1)
+        mark.create_oval(2, 2, 46, 46, fill=self.colors["topbar_mark"], outline=self.colors["topbar_mark_border"], width=1, tags=("sidebar_brand_mark",))
         mark.create_text(
-            24, 23, text="✦", fill="#D9C8FF",
+            24, 23, text="✦", fill=self.colors["topbar_icon"], tags=("sidebar_brand_icon",),
             font=("Segoe UI Symbol", 25, "bold"),
         )
         self.sidebar_brand_mark = mark
