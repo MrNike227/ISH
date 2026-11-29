@@ -117,26 +117,35 @@ jobs:
             throw "Onedir EXE failed without Python on PATH (exit code $($process.ExitCode))."
           }
 
-      - name: Verify packaged Tk interface starts and renders sections
+      - name: Verify full packaged ISH startup before updater confirmation
         shell: pwsh
         run: |
           $exePath = (Resolve-Path 'dist/ISH/ISH.exe').Path
+          $testAppData = Join-Path $env:RUNNER_TEMP 'ISH-startup-smoke-appdata'
+          $testContainer = Join-Path $env:RUNNER_TEMP 'ISH-startup-smoke-container'
+          New-Item -ItemType Directory -Force -Path $testAppData, $testContainer | Out-Null
           $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
           $startInfo.FileName = $exePath
-          $startInfo.Arguments = '--self-test-ui'
+          $startInfo.Arguments = '--self-test-startup'
           $startInfo.WorkingDirectory = (Split-Path -Parent $exePath)
           $startInfo.UseShellExecute = $false
           $startInfo.CreateNoWindow = $true
           $startInfo.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+          $startInfo.Environment['APPDATA'] = $testAppData
+          $startInfo.Environment['ISH_SMOKE_TEST_CONTAINER'] = $testContainer
           $startInfo.Environment.Remove('PYTHONHOME')
           $startInfo.Environment.Remove('PYTHONPATH')
           $process = [System.Diagnostics.Process]::Start($startInfo)
           if (-not $process.WaitForExit(60000)) {
             $process.Kill()
-            throw 'Packaged Tk interface smoke test did not finish within 60 seconds.'
+            throw 'Full packaged ISH startup smoke test did not finish within 60 seconds.'
           }
           if ($process.ExitCode -ne 0) {
-            throw "Packaged Tk interface smoke test failed (exit code $($process.ExitCode))."
+            $diagnosticLog = Join-Path $testAppData 'ISH\startup_crash.log'
+            if (Test-Path $diagnosticLog) {
+              Get-Content $diagnosticLog -Raw | Write-Host
+            }
+            throw "Full packaged ISH startup smoke test failed (exit code $($process.ExitCode))."
           }
 
       - name: Verify onedir package contains all runtime files
