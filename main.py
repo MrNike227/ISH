@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 # Standard library
+import atexit
 import ctypes
 import faulthandler
 import json
@@ -34,6 +35,33 @@ from typing import Any
 # Keep a native-crash stack trace even when a frozen Windows process terminates
 # with an access violation before Python can show a normal exception dialog.
 _NATIVE_CRASH_LOG_HANDLE = None
+_NATIVE_CRASH_LOG_ENABLED = False
+
+
+def _close_native_crash_log() -> None:
+    """Disable the owned faulthandler target and close its file at process exit."""
+    global _NATIVE_CRASH_LOG_HANDLE, _NATIVE_CRASH_LOG_ENABLED
+    handle = _NATIVE_CRASH_LOG_HANDLE
+    if handle is None:
+        return
+    if _NATIVE_CRASH_LOG_ENABLED:
+        try:
+            if faulthandler.is_enabled():
+                faulthandler.disable()
+        except Exception:
+            pass
+    _NATIVE_CRASH_LOG_ENABLED = False
+    try:
+        handle.flush()
+    except Exception:
+        pass
+    try:
+        handle.close()
+    except Exception:
+        pass
+    _NATIVE_CRASH_LOG_HANDLE = None
+
+
 try:
     _crash_log_root = Path(os.environ.get("APPDATA") or Path.home()) / "ISH"
     _crash_log_root.mkdir(parents=True, exist_ok=True)
@@ -46,8 +74,10 @@ try:
     )
     _NATIVE_CRASH_LOG_HANDLE.flush()
     faulthandler.enable(file=_NATIVE_CRASH_LOG_HANDLE, all_threads=True)
+    _NATIVE_CRASH_LOG_ENABLED = True
+    atexit.register(_close_native_crash_log)
 except Exception:
-    _NATIVE_CRASH_LOG_HANDLE = None
+    _close_native_crash_log()
 
 # Lightweight test entry point: avoid importing the desktop application in Sandbox mode.
 if __name__ == "__main__" and len(sys.argv) >= 4 and sys.argv[1] == "--run-proposal-tests":

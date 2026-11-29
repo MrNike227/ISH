@@ -637,6 +637,31 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('stream.reconfigure(encoding="utf-8"', source)
         self.assertIn("ISH.zip", (ROOT / "updater.py").read_text(encoding="utf-8"))
 
+    def test_native_crash_log_is_closed_cleanly_and_idempotently(self):
+        import io
+        from unittest.mock import patch
+        import main
+
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("atexit.register(_close_native_crash_log)", source)
+        original_handle = main._NATIVE_CRASH_LOG_HANDLE
+        original_enabled = main._NATIVE_CRASH_LOG_ENABLED
+        test_handle = io.StringIO()
+        try:
+            main._NATIVE_CRASH_LOG_HANDLE = test_handle
+            main._NATIVE_CRASH_LOG_ENABLED = True
+            with patch("main.faulthandler.is_enabled", return_value=True), patch(
+                "main.faulthandler.disable"
+            ) as disable:
+                main._close_native_crash_log()
+                disable.assert_called_once_with()
+            self.assertTrue(test_handle.closed)
+            self.assertIsNone(main._NATIVE_CRASH_LOG_HANDLE)
+            main._close_native_crash_log()
+        finally:
+            main._NATIVE_CRASH_LOG_HANDLE = original_handle
+            main._NATIVE_CRASH_LOG_ENABLED = original_enabled
+
     def test_runtime_crypto_self_test_passes_in_build_environment(self):
         from main import _packaged_import_self_test
         self.assertEqual(_packaged_import_self_test(), 0)
