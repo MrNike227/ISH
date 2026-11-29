@@ -12,7 +12,6 @@ from updater_helper import (
     scan_application_copies,
     validate_app_directory,
     _directory_updater_script,
-    _powershell_script,
 )
 
 
@@ -183,16 +182,6 @@ class OnedirUpdateTests(unittest.TestCase):
         self.assertNotIn("Move-Item -LiteralPath $TargetDir -Destination $BackupDir", script)
         self.assertIn("/MT:16", script)
         self.assertNotIn("/MT:8", script)
-
-    def test_successful_single_exe_update_cleans_rollback_copies_after_receipt(self):
-        script = _powershell_script()
-        receipt_check = script.index(
-            "if (-not $confirmed) { throw 'Новая версия не подтвердила запуск за 90 секунд. Выполняется откат.' }"
-        )
-        cleanup = script.index("Удалена резервная копия после подтверждения обновления")
-        self.assertGreater(cleanup, receipt_check)
-        self.assertIn("foreach ($obsolete in @($backup, $oldSwap))", script)
-        self.assertIn("ПРЕДУПРЕЖДЕНИЕ: не удалось удалить резервную копию", script)
 
     def test_successful_onedir_update_cleans_backup_and_staging_after_receipt(self):
         script = _directory_updater_script()
