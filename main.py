@@ -417,13 +417,13 @@ def _packaged_startup_smoke_test() -> int:
 def _run_desktop_application() -> None:
     """Persist ordinary Python startup exceptions in windowed EXE builds."""
     try:
-        _run_desktop_application()
+        main()
     except BaseException:
         if _NATIVE_CRASH_LOG_HANDLE is not None:
             try:
                 _NATIVE_CRASH_LOG_HANDLE.write(
-                    f"\\n{datetime.now().astimezone().isoformat()}  "
-                    "UNHANDLED PYTHON STARTUP EXCEPTION\\n"
+                    f"\n{datetime.now().astimezone().isoformat()}  "
+                    "UNHANDLED PYTHON STARTUP EXCEPTION\n"
                 )
                 traceback.print_exc(file=_NATIVE_CRASH_LOG_HANDLE)
                 _NATIVE_CRASH_LOG_HANDLE.flush()
@@ -442,4 +442,4 @@ if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "--apply-update":
         from updater_helper import apply_update
         raise SystemExit(apply_update(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "0"))
-    main()
+     _run_desktop_application()
