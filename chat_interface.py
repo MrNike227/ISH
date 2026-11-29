@@ -115,10 +115,12 @@ class ChatInterfaceMixin:
                 background=self.colors["sidebar"],
                 foreground=self.colors["muted"],
             )
-        for name, button in self.nav_buttons.items():
-            button.state(["pressed"] if name == key else ["!pressed"])
-        if key not in self.nav_buttons:
+        if previous_key in self.nav_buttons and previous_key != key:
+            self.nav_buttons[previous_key].state(["!pressed"])
+        selected_button = self.nav_buttons.get(key)
+        if selected_button is None:
             return
+        selected_button.state(["pressed"])
 
         style_name = f"Nav.{key}.TButton"
         start_bg, end_bg = self.colors["sidebar"], self.colors["select"]
