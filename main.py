@@ -269,7 +269,58 @@ _FEATURE_MODULE_BINDING_REPORT = _app_runtime.bind_main_globals(
     _update_interface, _voice_interface,
 )
 
+def _packaged_ui_smoke_test() -> int:
+    """Exercise real Tk widgets and both supported section content layouts."""
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        palette = {
+            "bg": "#090E1B", "panel": "#151F34",
+            "border": "#293650", "accent": "#A78BFA",
+            "text": "#F1F2FF",
+        }
+
+        grid_parent = tk.Frame(root)
+        grid_parent.pack(fill="both", expand=True)
+        grid_section = _ui_components.ModernSection(
+            grid_parent, text="ISH grid layout", palette=palette,
+        )
+        grid_section.grid(row=0, column=0, sticky="nsew")
+        tk.Label(grid_section, text="Grid content").grid(
+            row=0, column=0, sticky="w",
+        )
+        grid_parent.grid_columnconfigure(0, weight=1)
+
+        pack_parent = tk.Frame(root)
+        pack_parent.pack(fill="both", expand=True)
+        pack_section = _ui_components.ModernSection(
+            pack_parent, text="ISH pack layout", palette=palette,
+        )
+        pack_section.pack(fill="both", expand=True)
+        tk.Label(pack_section, text="Pack content").pack(anchor="w")
+
+        root.update_idletasks()
+        grid_section.set_palette({
+            **palette, "panel": "#1B2942", "accent": "#B69CFF",
+        })
+        root.update_idletasks()
+        return 0
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return 74
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-ui":
+        raise SystemExit(_packaged_ui_smoke_test())
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-imports":
         raise SystemExit(_packaged_import_self_test())
     if len(sys.argv) >= 4 and sys.argv[1] == "--apply-update":
