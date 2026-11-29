@@ -374,6 +374,23 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn('"TSpinbox"', theme)
         self.assertIn('"Treeview.Heading"', theme)
 
+    def test_all_app_owned_toplevels_are_in_audited_theme_paths(self):
+        root = Path(main.__file__).resolve().parent
+        owners = {
+            path.name for path in root.glob("*.py")
+            if "tk.Toplevel(" in path.read_text(encoding="utf-8")
+        }
+        self.assertEqual(
+            owners,
+            {"avatar_widget.py", "backup_interface.py", "ui_dialogs.py", "update_interface.py"},
+        )
+        theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
+        self.assertIn("def _apply_theme_to_open_windows(", theme)
+        self.assertIn("def _apply_classic_widget_theme(", theme)
+        self.assertIn('elif widget_class == "Scrollbar":', theme)
+        self.assertIn('self.style.map("TCheckbutton"', theme)
+        self.assertIn('self.style.map("TRadiobutton"', theme)
+
     def test_dark_and_light_themes_cover_chat_sidebar_avatar_and_controls(self):
         pages = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
         theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
