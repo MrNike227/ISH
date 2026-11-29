@@ -260,7 +260,7 @@ def _write_startup_checkpoint(stage: str) -> None:
         return
     try:
         handle.write(
-            f"{datetime.now().astimezone().isoformat()}  STARTUP: {stage}\\n"
+            f"{datetime.now().astimezone().isoformat()}  STARTUP: {stage}\n"
         )
         handle.flush()
     except Exception:
