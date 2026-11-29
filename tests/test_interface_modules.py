@@ -510,6 +510,8 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertEqual(card.canvas.created, 1)
         self.assertEqual(card.canvas.coords_calls, 1)
         self.assertEqual(card.canvas.config_calls, 1)
+        source = Path(ui_components.__file__).read_text(encoding="utf-8")
+        self.assertIn("self._radius = max(4, min(int(radius), self._inset))", source)
 
     def test_page_navigation_skips_reloading_already_built_page_data(self):
         class FakePage:

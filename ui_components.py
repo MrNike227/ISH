@@ -18,8 +18,10 @@ class RoundedCard(tk.Frame):
         self._surface = surface
         self._fill = fill
         self._border = border
-        self._radius = max(4, int(radius))
         self._inset = max(6, int(inset))
+        # The content frame is rectangular; keep the rounded corner inside
+        # its inset so it cannot paint square corners over the card surface.
+        self._radius = max(4, min(int(radius), self._inset))
         self._min_height = max(32, int(min_height))
         self._height_sync_pending = False
         self._shape_item: int | None = None
