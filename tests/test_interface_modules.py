@@ -386,6 +386,12 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("app = ISHApp(root)", source)
         self.assertIn("root.mainloop()", source)
 
+    def test_update_handshake_logs_whether_parent_environment_was_received(self):
+        source = Path(app_startup.__file__).read_text(encoding="utf-8")
+        self.assertIn("checking update confirmation arguments and environment", source)
+        self.assertIn("update confirmation environment received", source)
+        self.assertIn("update confirmation environment is missing", source)
+
     def test_windows_titlebar_apis_use_pointer_sized_signatures(self):
         source = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
         self.assertIn("user32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]", source)
