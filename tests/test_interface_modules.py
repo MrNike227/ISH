@@ -367,6 +367,7 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIsInstance(main.simpledialog, ui_dialogs.ThemedSimpleDialog)
         self.assertIn("def _run_message_dialog", dialogs)
         self.assertIn("def _run_input_dialog", dialogs)
+        self.assertIn('message_text.count("\\n")', dialogs)
         self.assertIn("def _apply_theme_to_open_windows(", theme)
         self.assertIn("def _apply_classic_widget_theme(", theme)
         self.assertIn('self.root.bind_all("<Map>"', theme)
