@@ -9,6 +9,7 @@ from __future__ import annotations
 
 # Standard library
 import ctypes
+import faulthandler
 import json
 import os
 import queue
@@ -20,6 +21,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+import traceback
 import urllib.error
 import urllib.request
 import uuid
@@ -28,6 +30,24 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 from ui_dialogs import messagebox, simpledialog
 from typing import Any
+
+# Keep a native-crash stack trace even when a frozen Windows process terminates
+# with an access violation before Python can show a normal exception dialog.
+_NATIVE_CRASH_LOG_HANDLE = None
+try:
+    _crash_log_root = Path(os.environ.get("APPDATA") or Path.home()) / "ISH"
+    _crash_log_root.mkdir(parents=True, exist_ok=True)
+    _crash_log_path = _crash_log_root / "startup_crash.log"
+    if _crash_log_path.exists() and _crash_log_path.stat().st_size > 1_000_000:
+        _crash_log_path.replace(_crash_log_path.with_suffix(".previous.log"))
+    _NATIVE_CRASH_LOG_HANDLE = _crash_log_path.open("a", encoding="utf-8")
+    _NATIVE_CRASH_LOG_HANDLE.write(
+        f"\\n--- ISH startup {datetime.now().astimezone().isoformat()} ---\\n"
+    )
+    _NATIVE_CRASH_LOG_HANDLE.flush()
+    faulthandler.enable(file=_NATIVE_CRASH_LOG_HANDLE, all_threads=True)
+except Exception:
+    _NATIVE_CRASH_LOG_HANDLE = None
 
 # Lightweight test entry point: avoid importing the desktop application in Sandbox mode.
 if __name__ == "__main__" and len(sys.argv) >= 4 and sys.argv[1] == "--run-proposal-tests":
@@ -307,7 +327,6 @@ def _packaged_ui_smoke_test() -> int:
         root.update_idletasks()
         return 0
     except Exception:
-        import traceback
         traceback.print_exc()
         return 74
     finally:
