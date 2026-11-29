@@ -337,7 +337,86 @@ def _packaged_ui_smoke_test() -> int:
                 pass
 
 
+def _packaged_startup_smoke_test() -> int:
+    """Run the real packaged application initialization in an isolated profile."""
+    root = None
+    app = None
+    try:
+        container_value = os.environ.get("ISH_SMOKE_TEST_CONTAINER", "").strip()
+        if not container_value:
+            raise RuntimeError("ISH_SMOKE_TEST_CONTAINER was not provided by the test runner.")
+        container_root = Path(container_value).expanduser().resolve()
+        smoke_config = dict(DEFAULT_CONFIG)
+        smoke_config.update({
+            "install_root_dir": str(container_root),
+            "install_dir": str(container_root / "App"),
+            "updates_dir": str(container_root / "Updates"),
+            "install_dir_user_selected": True,
+            "research_auto_user_configured": True,
+            "research_auto_enabled": False,
+            "research_limits_user_configured": True,
+            "cloud_auto_sync_user_configured": True,
+            "cloud_auto_sync": False,
+            "auto_backup_enabled": False,
+            "auto_update_check": False,
+            "self_improve_auto_enabled": False,
+            "plugins_enabled": False,
+        })
+        atomic_json_save(CONFIG_PATH, smoke_config)
+        configure_temporary_storage(
+            config=smoke_config,
+            config_path=CONFIG_PATH,
+            running_path=Path(sys.executable).resolve(),
+            source_root=Path(__file__).resolve().parent,
+        )
+        if os.name == "nt":
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                    "MrNike227.ISH.StartupSmokeTest"
+                )
+            except Exception:
+                pass
+        if migrate_staged_exe_on_first_launch():
+            raise RuntimeError("Startup smoke test unexpectedly entered the staged-update migration path.")
+        prepare_source_workspace()
+
+        root = tk.Tk()
+        root.geometry("1000x700+0+0")
+        app = ISHApp(root)
+        _handle_update_confirmation_args(root)
+        root.update_idletasks()
+        # Exercise the normal Tk event queue, map/configure handlers and delayed
+        # title-bar/icon initialization before exiting the test process.
+        root.after(1200, root.quit)
+        root.mainloop()
+        return 0
+    except Exception:
+        traceback.print_exc()
+        return 75
+    finally:
+        if app is not None:
+            try:
+                app.on_close()
+            except Exception:
+                try:
+                    app.resource_governor.stop()
+                except Exception:
+                    pass
+                try:
+                    app.store.close()
+                except Exception:
+                    pass
+        elif root is not None:
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+
+
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-startup":
+        raise SystemExit(_packaged_startup_smoke_test())
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-ui":
         raise SystemExit(_packaged_ui_smoke_test())
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-imports":
