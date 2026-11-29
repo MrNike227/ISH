@@ -118,37 +118,36 @@ class RoundedCard(tk.Frame):
 
 
 class ModernSection(tk.Frame):
-    """Theme-aware card section with a rounded surface and clear heading hierarchy."""
+    """Theme-aware card whose decoration never manages application child widgets.
+
+    The heading is painted on a background Canvas (managed with place), rather
+    than packed as a child. Callers may therefore use either pack or grid for
+    their own controls without mixing geometry managers in this frame.
+    """
 
     def __init__(
         self, master: tk.Misc, *, text: str, padding: int = 12,
         palette: dict[str, str] | None = None,
     ) -> None:
         self._palette = dict(palette or {})
+        self._title = str(text or "")
+        self._content_padding = max(9, int(padding))
         outer = self._palette.get("bg", "#090E1B")
-        panel = self._palette.get("panel", "#151F34")
+        # Reserve a title band above the caller-managed controls.
         super().__init__(
             master, bg=outer, bd=0, highlightthickness=0,
-            padx=max(9, int(padding)), pady=max(9, int(padding)),
+            padx=self._content_padding,
+            pady=self._content_padding + 20,
         )
-        self.canvas = tk.Canvas(self, bg=outer, bd=0, highlightthickness=0, relief="flat")
+        self.canvas = tk.Canvas(
+            self, bg=outer, bd=0, highlightthickness=0, relief="flat",
+            takefocus=0,
+        )
         self.canvas.place(x=0, y=0, relwidth=1, relheight=1)
         try:
             self.tk.call("lower", self.canvas._w)
         except tk.TclError:
             pass
-        self.header = tk.Frame(self, bg=panel, bd=0, highlightthickness=0)
-        self.header.pack(fill="x", pady=(0, 10))
-        self.accent_mark = tk.Frame(
-            self.header, bg=self._palette.get("accent", "#A78BFA"), width=4, height=20,
-        )
-        self.accent_mark.pack(side="left", fill="y", padx=(0, 9))
-        self.title_label = tk.Label(
-            self.header, text=text, bg=panel,
-            fg=self._palette.get("text", "#F1F2FF"),
-            font=("Segoe UI", 10, "bold"), anchor="w",
-        )
-        self.title_label.pack(side="left", fill="x", expand=True)
         self.bind("<Configure>", self._draw_surface, add="+")
         self._draw_surface()
 
@@ -158,25 +157,34 @@ class ModernSection(tk.Frame):
         width, height = max(2, self.winfo_width()), max(2, self.winfo_height())
         panel = self._palette.get("panel", "#151F34")
         border = self._palette.get("border", "#293650")
+        accent = self._palette.get("accent", "#A78BFA")
+        foreground = self._palette.get("text", "#F1F2FF")
         self.canvas.configure(bg=self._palette.get("bg", "#090E1B"))
-        self.canvas.delete("section-surface")
+        self.canvas.delete("all")
         points = RoundedCard._rounded_points(
             width - 1, height - 1, min(13, width // 2, height // 2),
         )
         self.canvas.create_polygon(
-            *points, fill=panel, outline=border, width=1, tags=("section-surface",),
+            *points, fill=panel, outline=border, width=1,
+            tags=("section-surface",),
         )
-        self.canvas.tag_lower("section-surface")
+        title_x = self._content_padding + 12
+        self.canvas.create_rectangle(
+            self._content_padding, 11,
+            self._content_padding + 4, 31,
+            fill=accent, outline=accent, tags=("section-heading",),
+        )
+        self.canvas.create_text(
+            title_x, 21, text=self._title, fill=foreground,
+            font=("Segoe UI", 10, "bold"), anchor="w",
+            width=max(80, width - title_x - self._content_padding),
+            tags=("section-heading",),
+        )
 
     def set_palette(self, palette: dict[str, str]) -> None:
         """Refresh card and heading colors without rebuilding child controls."""
         self._palette = dict(palette)
-        outer = self._palette.get("bg", "#090E1B")
-        panel = self._palette.get("panel", "#151F34")
-        self.configure(bg=outer)
-        self.header.configure(bg=panel)
-        self.accent_mark.configure(bg=self._palette.get("accent", "#A78BFA"))
-        self.title_label.configure(bg=panel, fg=self._palette.get("text", "#F1F2FF"))
+        self.configure(bg=self._palette.get("bg", "#090E1B"))
         self._draw_surface()
 
 
