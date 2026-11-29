@@ -134,8 +134,10 @@ def confirm_update_startup(receipt_path: str, expected_version: str, expected_sh
 def _handle_update_confirmation_args(root: tk.Tk) -> None:
     """Process the private command line handshake passed by the Windows updater."""
     confirmation = None
+    _write_startup_checkpoint("checking update confirmation arguments and environment")
     if len(sys.argv) >= 6 and sys.argv[1] == "--confirm-update":
         confirmation = tuple(sys.argv[2:6])
+        _write_startup_checkpoint("update confirmation command-line arguments received")
     elif all(os.environ.get(key) for key in (
         "MOYA_UPDATE_RECEIPT", "MOYA_UPDATE_VERSION",
         "MOYA_UPDATE_SHA256", "MOYA_UPDATE_TARGET",
@@ -146,6 +148,9 @@ def _handle_update_confirmation_args(root: tk.Tk) -> None:
             os.environ["MOYA_UPDATE_SHA256"],
             os.environ["MOYA_UPDATE_TARGET"],
         )
+        _write_startup_checkpoint("update confirmation environment received")
+    else:
+        _write_startup_checkpoint("update confirmation environment is missing")
     if confirmation:
         receipt, version, expected_hash, target = confirmation
 
