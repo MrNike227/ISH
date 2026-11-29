@@ -90,13 +90,52 @@ class UIThemeMixin:
         except tk.TclError:
             self._theme_window_scan_pending = False
 
-    def _apply_classic_widget_theme(self, widget: tk.Widget, colors: dict[str, str]) -> None:
-        """Theme classic Tk controls; ttk controls inherit the shared ttk styles."""
+    def _apply_classic_widget_theme(
+        self, widget: tk.Widget, colors: dict[str, str],
+        previous: dict[str, str] | None = None,
+    ) -> None:
+        """Theme classic Tk controls while preserving their semantic palette roles."""
+        def remap(option: str) -> str | None:
+            if not previous:
+                return None
+            try:
+                current = str(widget.cget(option)).lower()
+            except (tk.TclError, AttributeError):
+                return None
+            for key, old_value in previous.items():
+                if current == str(old_value).lower():
+                    return colors.get(key, current)
+            return None
         try:
             widget_class = widget.winfo_class()
             if widget_class == "Toplevel":
-                widget.configure(bg=colors["bg"])
+                new_bg = remap("bg") or colors["bg"]
+                widget.configure(bg=new_bg)
                 widget._ish_palette = dict(colors)
+            elif widget_class == "Frame":
+                new_bg = remap("bg")
+                if new_bg:
+                    widget.configure(bg=new_bg)
+            elif widget_class == "Label":
+                options = {}
+                for option in ("bg", "fg", "activebackground", "activeforeground", "disabledforeground"):
+                    new_value = remap(option)
+                    if new_value:
+                        options[option] = new_value
+                if options:
+                    widget.configure(**options)
+            elif widget_class == "Canvas":
+                new_bg = remap("bg")
+                if new_bg:
+                    widget.configure(bg=new_bg)
+            elif widget_class == "Scrollbar":
+                options = {}
+                for option in ("bg", "troughcolor", "activebackground", "highlightbackground", "highlightcolor"):
+                    new_value = remap(option)
+                    if new_value:
+                        options[option] = new_value
+                if options:
+                    widget.configure(**options)
             elif widget_class == "Text":
                 background = colors["panel2"]
                 if widget is getattr(self, "chat_view", None):
@@ -123,14 +162,23 @@ class UIThemeMixin:
                     highlightbackground=colors["border"], highlightcolor=colors["accent"],
                     relief="flat", borderwidth=0, activestyle="none",
                 )
-            elif widget_class == "Button" and not getattr(widget, "_ish_keep_colors", False):
-                widget.configure(
-                    bg=colors["panel2"], fg=colors["text"],
-                    activebackground=colors["select"], activeforeground=colors["text"],
-                    disabledforeground=colors["muted"], relief="flat", bd=0,
-                    highlightthickness=1, highlightbackground=colors["border"],
-                    highlightcolor=colors["accent"], cursor="hand2",
-                )
+            elif widget_class == "Button":
+                if getattr(widget, "_ish_keep_colors", False):
+                    options = {}
+                    for option in ("bg", "fg", "activebackground", "activeforeground", "disabledforeground", "highlightbackground", "highlightcolor"):
+                        new_value = remap(option)
+                        if new_value:
+                            options[option] = new_value
+                    if options:
+                        widget.configure(**options)
+                else:
+                    widget.configure(
+                        bg=colors["panel2"], fg=colors["text"],
+                        activebackground=colors["select"], activeforeground=colors["text"],
+                        disabledforeground=colors["muted"], relief="flat", bd=0,
+                        highlightthickness=1, highlightbackground=colors["border"],
+                        highlightcolor=colors["accent"], cursor="hand2",
+                    )
             elif widget_class in {"Checkbutton", "Radiobutton"}:
                 widget.configure(
                     bg=colors["panel"], fg=colors["text"],
@@ -163,7 +211,7 @@ class UIThemeMixin:
         except (tk.TclError, AttributeError):
             return
         for child in children:
-            self._apply_classic_widget_theme(child, colors)
+            self._apply_classic_widget_theme(child, colors, getattr(self, "_last_applied_theme_palette", None))
 
     def _apply_theme_to_open_windows(self) -> None:
         """Restyle all app-owned windows, including dialogs opened after startup."""
@@ -185,6 +233,7 @@ class UIThemeMixin:
             return
 
     def _apply_theme(self) -> None:
+        previous_palette = getattr(self, "_last_applied_theme_palette", None)
         colors = self._palette_for_theme()
         self.colors = colors
         self.root._ish_palette = dict(colors)
@@ -307,7 +356,7 @@ class UIThemeMixin:
             page_canvas = getattr(self, canvas_name, None)
             if page_canvas is not None:
                 page_canvas.configure(bg=colors["bg"], highlightbackground=colors["bg"])
-        self._apply_classic_widget_theme(self.root, colors)
+        self._apply_classic_widget_theme(self.root, colors, previous_palette)
         text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "improve_prompt_box", None), getattr(self, "improvement_preview", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
         for widget in text_widgets:
             if widget:
@@ -378,6 +427,7 @@ class UIThemeMixin:
                 disabledforeground=colors["muted"], relief="flat", bd=0,
             )
         self._apply_theme_to_open_windows()
+        self._last_applied_theme_palette = dict(colors)
         self._schedule_responsive_layout()
 
     def _apply_high_dpi_windows_icon(self) -> None:
