@@ -117,6 +117,28 @@ jobs:
             throw "Onedir EXE failed without Python on PATH (exit code $($process.ExitCode))."
           }
 
+      - name: Verify packaged Tk interface starts and renders sections
+        shell: pwsh
+        run: |
+          $exePath = (Resolve-Path 'dist/ISH/ISH.exe').Path
+          $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+          $startInfo.FileName = $exePath
+          $startInfo.Arguments = '--self-test-ui'
+          $startInfo.WorkingDirectory = (Split-Path -Parent $exePath)
+          $startInfo.UseShellExecute = $false
+          $startInfo.CreateNoWindow = $true
+          $startInfo.Environment['PATH'] = "$env:SystemRoot\\System32;$env:SystemRoot"
+          $startInfo.Environment.Remove('PYTHONHOME')
+          $startInfo.Environment.Remove('PYTHONPATH')
+          $process = [System.Diagnostics.Process]::Start($startInfo)
+          if (-not $process.WaitForExit(60000)) {
+            $process.Kill()
+            throw 'Packaged Tk interface smoke test did not finish within 60 seconds.'
+          }
+          if ($process.ExitCode -ne 0) {
+            throw "Packaged Tk interface smoke test failed (exit code $($process.ExitCode))."
+          }
+
       - name: Verify onedir package contains all runtime files
         shell: pwsh
         run: |
