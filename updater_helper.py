@@ -1200,7 +1200,11 @@ def _directory_updater_script() -> str:
         $env:MOYA_UPDATE_TARGET = Join-Path $TargetDir 'ISH.exe'
         $NewProcess = Start-Process -FilePath $env:MOYA_UPDATE_TARGET -WorkingDirectory $TargetDir -PassThru -ErrorAction Stop
         Log "Новая программа запущена PID $($NewProcess.Id); проверяю подтверждение."
-        $limit = (Get-Date).AddSeconds(90)
+        # Give slow first-run migrations and large local histories more room, but
+        # keep a bounded rollback timeout. Log periodic liveness and the last
+        # checkpoint written by the new app so a missing receipt is diagnosable.
+        $limit = (Get-Date).AddSeconds(180)
+        $nextStartupDiagnostic = (Get-Date).AddSeconds(10)
         $confirmed = $false
         while ((Get-Date) -lt $limit) {
             if (Test-Path -LiteralPath $ReceiptPath -PathType Leaf) {
@@ -1216,10 +1220,43 @@ def _directory_updater_script() -> str:
                     if ($_.Exception.Message -like 'Приложение отклонило запуск:*') { throw }
                 }
             }
+            $NewProcess.Refresh()
             if ($NewProcess.HasExited) { throw "Новая версия завершилась до подтверждения (код $($NewProcess.ExitCode))." }
+
+            if ((Get-Date) -ge $nextStartupDiagnostic) {
+                $lastCheckpoint = 'журнал запуска ещё не создан'
+                try {
+                    if ($env:APPDATA) {
+                        $diagnosticLog = Join-Path (Join-Path $env:APPDATA 'ISH') 'startup_crash.log'
+                        if (Test-Path -LiteralPath $diagnosticLog -PathType Leaf) {
+                            $diagnosticLines = @(Get-Content -LiteralPath $diagnosticLog -Tail 8 -ErrorAction SilentlyContinue)
+                            if ($diagnosticLines.Count -gt 0) {
+                                $lastCheckpoint = [string]$diagnosticLines[-1]
+                            }
+                        }
+                    }
+                } catch {}
+                $receiptState = if (Test-Path -LiteralPath $ReceiptPath -PathType Leaf) { 'файл ответа есть, формат/проверка не завершены' } else { 'файл ответа отсутствует' }
+                Log "Ожидание подтверждения: PID $($NewProcess.Id) работает; $receiptState; последний этап: $lastCheckpoint"
+                $nextStartupDiagnostic = (Get-Date).AddSeconds(15)
+            }
             Start-Sleep -Milliseconds 400
         }
-        if (-not $confirmed) { throw 'Новая версия не подтвердила запуск за 90 секунд.' }
+        if (-not $confirmed) {
+            $NewProcess.Refresh()
+            $processState = if ($NewProcess.HasExited) { "процесс завершился с кодом $($NewProcess.ExitCode)" } else { 'процесс остался запущен' }
+            $lastCheckpoint = 'журнал запуска ещё не создан'
+            try {
+                if ($env:APPDATA) {
+                    $diagnosticLog = Join-Path (Join-Path $env:APPDATA 'ISH') 'startup_crash.log'
+                    if (Test-Path -LiteralPath $diagnosticLog -PathType Leaf) {
+                        $diagnosticLines = @(Get-Content -LiteralPath $diagnosticLog -Tail 8 -ErrorAction SilentlyContinue)
+                        if ($diagnosticLines.Count -gt 0) { $lastCheckpoint = [string]$diagnosticLines[-1] }
+                    }
+                }
+            } catch {}
+            throw "Новая версия не подтвердила запуск за 180 секунд; PID $($NewProcess.Id): $processState; последний этап: $lastCheckpoint."
+        }
         # The startup receipt is the rollback boundary. Only after it has been
         # verified may the previous installation and this attempt's staging data
         # be removed. Cleanup failures are warnings, not installation failures.
