@@ -332,6 +332,8 @@ class UIThemeMixin:
             )
         self.style.configure("TCheckbutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TRadiobutton", background=colors["panel"], foreground=colors["text"])
+        self.style.map("TCheckbutton", background=[("active", colors["panel2"])], foreground=[("disabled", colors["muted"])])
+        self.style.map("TRadiobutton", background=[("active", colors["panel2"])], foreground=[("disabled", colors["muted"])])
         self.style.configure(
             "Treeview", background=colors["panel2"], fieldbackground=colors["panel2"],
             foreground=colors["text"], bordercolor=colors["border"], rowheight=28,
