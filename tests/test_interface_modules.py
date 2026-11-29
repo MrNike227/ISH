@@ -357,6 +357,18 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("section.set_palette(colors)", theme)
         self.assertIn('"SectionNav.Active.TButton"', theme)
 
+    def test_modern_section_never_mixes_child_geometry_managers(self):
+        components = Path(ui_components.__file__).read_text(encoding="utf-8")
+        modern_section = components.split("class ModernSection(tk.Frame):", 1)[1].split(
+            "class PurpleCheckbox(tk.Frame):", 1
+        )[0]
+        self.assertIn("self.canvas.place(", modern_section)
+        self.assertIn("self.canvas.create_text(", modern_section)
+        self.assertIn("pady=self._content_padding + 20", modern_section)
+        self.assertNotIn(".pack(", modern_section)
+        self.assertNotIn(".grid(", modern_section)
+        self.assertIn("either pack or grid", modern_section)
+
     def test_ish_dialog_service_and_global_window_theming_cover_all_dialogs(self):
         main_source = Path(main.__file__).resolve().read_text(encoding="utf-8")
         dialogs = Path(ui_dialogs.__file__).read_text(encoding="utf-8")
