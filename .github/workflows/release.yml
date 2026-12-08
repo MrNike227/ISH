@@ -1,4 +1,4 @@
-name: Build Windows release — verified 4.3.5 onedir
+name: Build Windows release — verified 4.3.6 onedir
 
 on:
   push:
@@ -41,6 +41,10 @@ jobs:
           python -m pip install --upgrade -r requirements.txt
           python -c "import cryptography, cffi, _cffi_backend; from cryptography.exceptions import InvalidTag; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; from cryptography.hazmat.primitives.kdf.scrypt import Scrypt; print('cryptography preflight OK:', cryptography.__version__)"
 
+      - name: Prepare offline Cyrillic OCR model
+        shell: pwsh
+        run: python prepare_ocr_models.py --output-dir build_runtime/ocr_models
+
       - name: Run release configuration and unit tests
         shell: pwsh
         run: python -m unittest discover -s tests -p "test_*.py" -v
@@ -61,6 +65,15 @@ jobs:
               throw "Required app-local runtime DLL is missing: $dll"
             }
           }
+
+      - name: Verify bundled Cyrillic OCR model
+        shell: pwsh
+        run: |
+          $model = 'dist/ISH/_internal/ocr_models/cyrillic_PP-OCRv5_rec_mobile.onnx'
+          if (-not (Test-Path -LiteralPath $model -PathType Leaf)) {
+            throw 'Cyrillic OCR model is missing from the onedir package.'
+          }
+          python -c "from pathlib import Path; from ocr_support import is_valid_ocr_model; assert is_valid_ocr_model(Path(r'dist/ISH/_internal/ocr_models/cyrillic_PP-OCRv5_rec_mobile.onnx')), 'OCR model SHA-256 mismatch'; print('Cyrillic OCR model verified')"
 
       - name: Validate PowerShell folder updater syntax
         shell: powershell
@@ -93,7 +106,7 @@ jobs:
 
       - name: Verify package manifest and all file hashes
         shell: pwsh
-        run: python -c "from updater_helper import validate_app_directory; print('Validated package:', validate_app_directory('dist/ISH', '4.3.5')['version'])"
+        run: python -c "from updater_helper import validate_app_directory; print('Validated package:', validate_app_directory('dist/ISH', '4.3.6')['version'])"
 
       - name: Verify onedir EXE starts without Python on PATH
         shell: pwsh
@@ -154,13 +167,13 @@ jobs:
           if (-not (Test-Path 'dist/ISH.zip')) { throw 'Onedir ZIP package was not created.' }
           if (-not (Test-Path 'dist/ISH.zip.sha256')) { throw 'ZIP SHA-256 sidecar was not created.' }
           $manifest = Get-Content 'dist/ISH/build_manifest.json' -Raw | ConvertFrom-Json
-          if ($manifest.version -ne '4.3.5') { throw "Unexpected package version: $($manifest.version)" }
+          if ($manifest.version -ne '4.3.6') { throw "Unexpected package version: $($manifest.version)" }
           if (@($manifest.files).Count -lt 100) { throw 'Onedir manifest unexpectedly contains too few runtime files.' }
 
       - name: Upload onedir package artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ISH-4.3.5-onedir
+          name: ISH-4.3.6-onedir
           path: |
             dist/ISH.zip
             dist/ISH.zip.sha256
@@ -168,11 +181,11 @@ jobs:
           retention-days: 14
 
       - name: Create release or replace assets
-        if: github.ref == 'refs/tags/v4.3.5' || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.3.5]'))
+        if: github.ref == 'refs/tags/v4.3.6' || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.3.6]'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.5' }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.6' }}
         run: |
           $tag = $env:RELEASE_TAG
           gh release view "$tag" --repo "$env:GITHUB_REPOSITORY" *> $null
@@ -184,8 +197,8 @@ jobs:
             gh release create "$tag" 'dist/ISH.zip' 'dist/ISH.zip.sha256' --title "ISH $tag" --generate-notes --repo "$env:GITHUB_REPOSITORY"
           }
 
-      - name: Update v4.3.5 tag to validated root source
-        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.3.5]')
+      - name: Update v4.3.6 tag to validated root source
+        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.3.6]')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -193,5 +206,5 @@ jobs:
           gh auth setup-git
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag --force --annotate --message "ISH 4.3.5 — onedir Windows 10 package" v4.3.5 $env:GITHUB_SHA
-          git push --force origin refs/tags/v4.3.5
+          git tag --force --annotate --message "ISH 4.3.6 — onedir Windows 10 package" v4.3.6 $env:GITHUB_SHA
+          git push --force origin refs/tags/v4.3.6
