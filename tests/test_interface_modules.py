@@ -467,7 +467,7 @@ class InterfaceModuleTests(unittest.TestCase):
         version = (root / "version_info.txt").read_text(encoding="utf-8")
         self.assertIn("filevers=(4, 3, 6, 0)", version)
         self.assertIn("prodvers=(4, 3, 6, 0)", version)
-        self.assertIn("APP_VERSION = \"4.3.5\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
+        self.assertIn("APP_VERSION = \"4.3.6\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
