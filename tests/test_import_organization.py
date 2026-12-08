@@ -146,7 +146,8 @@ class ImportOrganizationTests(unittest.TestCase):
     def test_imports_inside_functions_are_reserved_for_lazy_or_platform_specific_dependencies(self):
         expected_local = {
             "main.py": {"improvement_testing", "updater_helper"},
-            "app_helpers.py": {"pypdf", "docx"},
+            "app_helpers.py": {"pypdf", "docx", "PIL"},
+            "ocr_support.py": {"rapidocr"},
             "app_initialization_interface.py": {"tkinter.font"},
             "app_startup.py": {"cffi", "_cffi_backend"},
             "improvement_testing.py": {

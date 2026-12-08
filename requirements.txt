@@ -1,5 +1,8 @@
 # Dependencies bundled into the onedir Windows package by BUILD_EXE.bat
 pypdf>=4.0
+rapidocr==3.10.1
+onnxruntime>=1.20,<2
+Pillow>=10.0,<13
 python-docx>=1.1
 SpeechRecognition>=3.10
 pyttsx3>=2.90

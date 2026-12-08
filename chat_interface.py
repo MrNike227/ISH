@@ -504,23 +504,53 @@ class ChatInterfaceMixin:
         return "break"
 
     def attach_file(self) -> None:
+        if getattr(self, "attachment_processing", False):
+            self._set_status("Подожди завершения распознавания текущего изображения.")
+            return
         path = filedialog.askopenfilename(
-            title="Прикрепить документ",
-            filetypes=[("Поддерживаемые документы", "*.txt *.md *.csv *.json *.py *.log *.xml *.html *.htm *.yaml *.yml *.ini *.sql *.pdf *.docx"), ("Все файлы", "*.*")],
+            title="Прикрепить документ или PNG",
+            filetypes=[
+                ("Поддерживаемые файлы", "*.png *.txt *.md *.csv *.json *.py *.log *.xml *.html *.htm *.yaml *.yml *.ini *.sql *.pdf *.docx"),
+                ("Изображения PNG", "*.png"),
+                ("Документы", "*.txt *.md *.csv *.json *.py *.log *.xml *.html *.htm *.yaml *.yml *.ini *.sql *.pdf *.docx"),
+                ("Все файлы", "*.*"),
+            ],
         )
         if not path:
             return
+        attachment_path = Path(path)
+        if attachment_path.suffix.lower() == ".png":
+            self.attachment_processing = True
+            self.attachment_label_var.set(f"⏳ Распознаю текст на PNG: {attachment_path.name}…")
+            self._set_status("Распознаю текст на изображении локально. При первом запуске может загружаться OCR-модель.")
+            threading.Thread(
+                target=self._read_png_attachment_worker,
+                args=(attachment_path,),
+                daemon=True,
+            ).start()
+            return
         try:
-            text = read_attachment(Path(path))
+            text = read_attachment(attachment_path)
         except Exception as exc:
             messagebox.showerror("Не удалось прочитать файл", str(exc))
             return
-        self.pending_attachment = (Path(path).name, text)
-        self.attachment_label_var.set(f"📎 {Path(path).name} · текст будет добавлен к следующему запросу     ×")
-        self._set_status(f"Файл прикреплён: {Path(path).name}")
+        self.pending_attachment = (attachment_path.name, text)
+        self.attachment_label_var.set(f"📎 {attachment_path.name} · текст будет добавлен к следующему запросу     ×")
+        self._set_status(f"Файл прикреплён: {attachment_path.name}")
+
+    def _read_png_attachment_worker(self, path: Path) -> None:
+        try:
+            text = read_attachment(path)
+        except Exception as exc:
+            self.events.put(("png_attachment_error", (path.name, str(exc))))
+        else:
+            self.events.put(("png_attachment_ready", (path.name, text)))
 
     def send_message(self) -> None:
         if self.busy:
+            return
+        if getattr(self, "attachment_processing", False):
+            self._set_status("Дождись завершения распознавания PNG, затем отправь сообщение.")
             return
         prompt = self.input_box.get("1.0", "end").strip()
         if not prompt and not self.pending_attachment:
@@ -1003,6 +1033,28 @@ class ChatInterfaceMixin:
                         else:
                             self.backup_status_var.set("Восстановление не выполнено. Текущие данные сохранены.")
                             messagebox.showerror("Восстановление не выполнено", str(detail))
+                elif event == "png_attachment_ready":
+                    self.attachment_processing = False
+                    filename, recognized_text = payload
+                    self.pending_attachment = (str(filename), str(recognized_text))
+                    self.attachment_label_var.set(
+                        f"📎 {filename} · текст с изображения распознан и готов к отправке     ×"
+                    )
+                    self._set_status(f"PNG обработан локально · извлечено символов: {len(recognized_text)}")
+                elif event == "png_attachment_error":
+                    self.attachment_processing = False
+                    filename, error_text = payload
+                    if self.pending_attachment:
+                        self.attachment_label_var.set(
+                            f"📎 {self.pending_attachment[0]} · текст будет добавлен к следующему запросу     ×"
+                        )
+                    else:
+                        self.attachment_label_var.set("")
+                    messagebox.showerror(
+                        "Не удалось прочитать PNG",
+                        f"{filename}\n\n{error_text}",
+                    )
+                    self._set_status("Не удалось распознать изображение.")
                 elif event == "reply":
                     conversation_id, answer, source = payload
                     self.store.add_message(conversation_id, "assistant", answer, source)
