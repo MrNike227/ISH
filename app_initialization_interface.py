@@ -194,6 +194,7 @@ class ApplicationInitializationMixin:
         self.windows_sandbox_status_busy = False
         self._auto_research_after_id: str | None = None
         self.pending_attachment: tuple[str, str] | None = None
+        self.attachment_processing = False
         self.search_var = tk.StringVar()
         self.chat_mode_var = tk.StringVar(value=self.config.get("mode", "Авто"))
         self.chat_title_var = tk.StringVar(value="Новый диалог")
