@@ -107,17 +107,17 @@ def recognize_text(image: Any, model_path: str | Path) -> list[str]:
     with _ENGINE_LOCK:
         if _ENGINE is None or _ENGINE_MODEL_PATH != path:
             try:
-                from rapidocr import RapidOCR
+                from rapidocr import EngineType, ModelType, OCRVersion, RapidOCR
             except ImportError as exc:
                 raise RuntimeError(
                     "Компонент OCR не установлен. Обнови ISH до версии 4.3.6."
                 ) from exc
             _ENGINE = RapidOCR(
                 params={
-                    "Rec.engine_type": "onnxruntime",
+                    "Rec.engine_type": EngineType.ONNXRUNTIME,
                     "Rec.lang_type": "cyrillic",
-                    "Rec.model_type": "mobile",
-                    "Rec.ocr_version": "PP-OCRv5",
+                    "Rec.model_type": ModelType.MOBILE,
+                    "Rec.ocr_version": OCRVersion.PPOCRV5,
                     "Rec.model_path": path,
                 }
             )

@@ -465,8 +465,8 @@ class InterfaceModuleTests(unittest.TestCase):
                 self.assertNotIn("from tkinter import messagebox", source)
                 self.assertNotIn("from tkinter import simpledialog", source)
         version = (root / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 5, 0)", version)
-        self.assertIn("prodvers=(4, 3, 5, 0)", version)
+        self.assertIn("filevers=(4, 3, 6, 0)", version)
+        self.assertIn("prodvers=(4, 3, 6, 0)", version)
         self.assertIn("APP_VERSION = \"4.3.5\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
