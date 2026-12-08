@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-echo Building ISH 4.3.5 onedir Windows application...
+echo Building ISH 4.3.6 onedir Windows application...
 
 if defined MOYA_BUILD_PYTHON (
   set "PY=%MOYA_BUILD_PYTHON%"
@@ -35,6 +35,8 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto crypto_failed
 %PY% prepare_python_runtime.py
 if errorlevel 1 goto runtime_failed
+%PY% prepare_ocr_models.py --output-dir "build_runtime\ocr_models"
+if errorlevel 1 goto failed
 
 if exist "dist\ISH" rmdir /s /q "dist\ISH"
 if exist "build\ISH" rmdir /s /q "build\ISH"
@@ -107,6 +109,9 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "requirements.txt;source_project" ^
   --add-data "requirements_voice.txt;source_project" ^
   --add-data "prepare_python_runtime.py;source_project" ^
+  --add-data "ocr_support.py;source_project" ^
+  --add-data "prepare_ocr_models.py;source_project" ^
+  --add-data "build_runtime\ocr_models\cyrillic_PP-OCRv5_rec_mobile.onnx;ocr_models" ^
   --add-data "verify_pe_dependencies.py;source_project" ^
   --add-binary "build_runtime\python_runtime;." ^
   --add-data "START.bat;source_project" ^
@@ -121,6 +126,8 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "CHANGELOG_RU.md;source_project" ^
   --add-data "PLAN_4.3.4_RU.md;source_project" ^
   --add-data "PLAN_4.3.5_RU.md;source_project" ^
+  --add-data "PLAN_4.3.6_RU.md;source_project" ^
+  --add-data "licenses\APACHE-2.0.txt;source_project\licenses" ^
   --add-data "LICENSE.txt;source_project" ^
   --add-data "THIRD_PARTY_NOTICES.md;source_project" ^
   --add-data "licenses/GPL-3.0.txt;source_project/licenses" ^
@@ -130,6 +137,7 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data ".github;source_project/.github" ^
   --add-data "skills;source_project/skills" ^
   --collect-all pypdf --collect-all docx --collect-all speech_recognition ^
+  --collect-all rapidocr --collect-all onnxruntime ^
   --collect-all piper --collect-all onnxruntime ^
   --collect-all pyaudio --collect-all pyttsx3 --collect-all comtypes ^
   --collect-all cryptography --collect-submodules cryptography --collect-binaries cryptography --collect-data cryptography ^
@@ -154,9 +162,9 @@ if errorlevel 1 goto dependency_failed
 if errorlevel 1 goto crypto_bundle_failed
 %PY% -c "import shutil; shutil.copy2('TEST_WINDOWS10.ps1', 'dist/ISH/TEST_WINDOWS10.ps1')"
 if errorlevel 1 goto failed
-%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.3.5
+%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.3.6
 if errorlevel 1 goto failed
-%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.3.5')"
+%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.3.6')"
 if errorlevel 1 goto failed
 
 echo.
