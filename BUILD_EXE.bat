@@ -137,7 +137,7 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data ".github;source_project/.github" ^
   --add-data "skills;source_project/skills" ^
   --collect-all pypdf --collect-all docx --collect-all speech_recognition ^
-  --collect-all rapidocr --collect-all onnxruntime ^
+  --collect-all rapidocr ^
   --collect-all piper --collect-all onnxruntime ^
   --collect-all pyaudio --collect-all pyttsx3 --collect-all comtypes ^
   --collect-all cryptography --collect-submodules cryptography --collect-binaries cryptography --collect-data cryptography ^

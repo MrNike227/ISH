@@ -77,7 +77,8 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("rapidocr==3.10.1", requirements)
         self.assertIn("onnxruntime>=1.20,<2", requirements)
         self.assertIn("prepare_ocr_models.py --output-dir", build)
-        self.assertIn("--collect-all rapidocr --collect-all onnxruntime", build)
+        self.assertIn("--collect-all rapidocr", build)
+        self.assertIn("--collect-all onnxruntime", build)
         self.assertIn("cyrillic_PP-OCRv5_rec_mobile.onnx;ocr_models", build)
         self.assertIn('licenses\\APACHE-2.0.txt;source_project\\licenses', build)
         self.assertIn('"ocr_support.py"', workspace)
@@ -771,12 +772,12 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("elseif ($env:GITHUB_REF -eq 'refs/heads/main')", release_step)
         self.assertIn("Refusing to create a new release from main", release_step)
 
-    def test_refresh_marker_updates_existing_v435_release_and_tag_only(self):
+    def test_refresh_marker_updates_existing_v436_release_and_tag_only(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.6' }}", workflow)
         self.assertIn("- name: Update v4.3.6 tag to validated root source", workflow)
         self.assertIn("git push --force origin refs/tags/v4.3.6", workflow)
-        self.assertIn('ISH 4.3.6 — onedir Windows 10 package" v4.3.5 $env:GITHUB_SHA', workflow)
+        self.assertIn('ISH 4.3.6 — onedir Windows 10 package" v4.3.6 $env:GITHUB_SHA', workflow)
         self.assertIn("git tag --force --annotate --message", workflow)
         self.assertIn('git config user.name "github-actions[bot]"', workflow)
         self.assertIn('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"', workflow)
@@ -880,7 +881,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("if multi_file and bundle_dir is not None:", pr_method)
         self.assertIn("create_draft_pull_request(", pr_method)
 
-    def test_inno_setup_installer_version_is_435(self):
+    def test_inno_setup_installer_version_is_436(self):
         installer = (ROOT / "INSTALLER.iss").read_text(encoding="utf-8")
         self.assertIn("AppVersion=4.3.6", installer)
 
