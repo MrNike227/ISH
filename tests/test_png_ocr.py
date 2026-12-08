@@ -96,7 +96,7 @@ class PngAttachmentTests(unittest.TestCase):
             with (
                 mock.patch.object(ocr_support, "OCR_MODEL_SHA256", expected),
                 mock.patch.object(ocr_support, "OCR_DET_MODEL_SHA256", expected),
-                mock.patch.object(ocr_support.urllib.request, "urlopen", return_value=_FakeResponse(payload)) as urlopen,
+                mock.patch.object(ocr_support.urllib.request, "urlopen", side_effect=lambda *args, **kwargs: _FakeResponse(payload)) as urlopen,
             ):
                 path = ocr_support.ensure_ocr_model(temp)
                 self.assertEqual(path.read_bytes(), payload)
