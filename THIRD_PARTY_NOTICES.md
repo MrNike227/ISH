@@ -25,8 +25,10 @@
 - Пакет: `rapidocr==3.10.1`; движок выполнения ONNX Runtime: `onnxruntime>=1.20,<2`.
 - Назначение: локальное извлечение текста из PNG-вложений.
 - Лицензия RapidOCR и зарегистрированных в его реестре OCR-моделей: Apache License 2.0. Полный текст включён в `licenses/APACHE-2.0.txt`.
-- Модель: `cyrillic_PP-OCRv5_rec_mobile.onnx`, источник: https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx
-- SHA-256 модели: `90f761b4bfcce0c8c561c0cb5c887b0971d3ec01c32164bdf7374a35b0982711`.
+- Модели: `cyrillic_PP-OCRv5_rec_mobile.onnx` (распознавание) и `ch_PP-OCRv5_det_mobile.onnx` (обнаружение текстовых областей).
+- Источники: https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx и https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx
+- SHA-256: распознавание `90f761b4bfcce0c8c561c0cb5c887b0971d3ec01c32164bdf7374a35b0982711`; обнаружение `4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae`.
+- Необязательная модель поворота строк отключена, поэтому приложение не загружает дополнительные OCR-модели при первом распознавании.
 - Исходные веса модели относятся к PaddleOCR/Baidu и распространяются по Apache-2.0 согласно уведомлению RapidOCR: https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/.
 - В Windows EXE модель входит в onedir-пакет; при запуске из исходников загружается по требованию и проверяется по SHA-256.
 

@@ -112,6 +112,7 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "ocr_support.py;source_project" ^
   --add-data "prepare_ocr_models.py;source_project" ^
   --add-data "build_runtime\ocr_models\cyrillic_PP-OCRv5_rec_mobile.onnx;ocr_models" ^
+  --add-data "build_runtime\ocr_models\ch_PP-OCRv5_det_mobile.onnx;ocr_models" ^
   --add-data "verify_pe_dependencies.py;source_project" ^
   --add-binary "build_runtime\python_runtime;." ^
   --add-data "START.bat;source_project" ^

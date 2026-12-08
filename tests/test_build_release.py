@@ -80,6 +80,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("--collect-all rapidocr", build)
         self.assertIn("--collect-all onnxruntime", build)
         self.assertIn("cyrillic_PP-OCRv5_rec_mobile.onnx;ocr_models", build)
+        self.assertIn("ch_PP-OCRv5_det_mobile.onnx;ocr_models", build)
         self.assertIn('licenses\\APACHE-2.0.txt;source_project\\licenses', build)
         self.assertIn('"ocr_support.py"', workspace)
         self.assertIn('"prepare_ocr_models.py"', workspace)
@@ -88,6 +89,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("Verify bundled Cyrillic OCR model", workflow)
         self.assertIn("Rec.lang_type", ocr_support)
         self.assertIn("OCR_MODEL_SHA256", ocr_support)
+        self.assertIn("OCR_DET_MODEL_SHA256", ocr_support)
+        self.assertIn('"Global.use_cls": False', ocr_support)
+        self.assertIn('"Det.model_path": detection_path', ocr_support)
 
     def test_module_dependency_analyzer_is_in_packaged_source_workspace(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")

@@ -69,11 +69,16 @@ jobs:
       - name: Verify bundled Cyrillic OCR model
         shell: pwsh
         run: |
-          $model = 'dist/ISH/_internal/ocr_models/cyrillic_PP-OCRv5_rec_mobile.onnx'
-          if (-not (Test-Path -LiteralPath $model -PathType Leaf)) {
-            throw 'Cyrillic OCR model is missing from the onedir package.'
+          $models = @(
+            'dist/ISH/_internal/ocr_models/cyrillic_PP-OCRv5_rec_mobile.onnx',
+            'dist/ISH/_internal/ocr_models/ch_PP-OCRv5_det_mobile.onnx'
+          )
+          foreach ($model in $models) {
+            if (-not (Test-Path -LiteralPath $model -PathType Leaf)) {
+              throw "OCR model is missing from the onedir package: $model"
+            }
           }
-          python -c "from pathlib import Path; from ocr_support import is_valid_ocr_model; assert is_valid_ocr_model(Path(r'dist/ISH/_internal/ocr_models/cyrillic_PP-OCRv5_rec_mobile.onnx')), 'OCR model SHA-256 mismatch'; print('Cyrillic OCR model verified')"
+          python -c "from pathlib import Path; from ocr_support import is_valid_ocr_model, is_valid_ocr_detector_model; root=Path('dist/ISH/_internal/ocr_models'); assert is_valid_ocr_model(root/'cyrillic_PP-OCRv5_rec_mobile.onnx'), 'Recognition model SHA-256 mismatch'; assert is_valid_ocr_detector_model(root/'ch_PP-OCRv5_det_mobile.onnx'), 'Detection model SHA-256 mismatch'; print('Both offline OCR models verified')"
 
       - name: Validate PowerShell folder updater syntax
         shell: powershell
