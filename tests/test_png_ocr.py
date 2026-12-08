@@ -41,14 +41,14 @@ class PngAttachmentTests(unittest.TestCase):
             path = self._make_png(Path(temp) / "screen.png")
             received = {}
 
-            def fake_recognize(image, model_path):
+            def fake_recognize(image, model_path, detector_model_path):
                 received["mode"] = image.mode
                 received["size"] = image.size
-                received["model"] = model_path
+                received["models"] = (model_path, detector_model_path)
                 return ["Проверка документа", "Сумма: 1 250 ₽"]
 
             with (
-                mock.patch.object(app_helpers, "_get_png_ocr_model_path", return_value=Path(temp) / "model.onnx"),
+                mock.patch.object(app_helpers, "_get_png_ocr_model_path", return_value=Path(temp) / "rec.onnx"),
                 mock.patch.object(app_helpers, "recognize_text", side_effect=fake_recognize),
             ):
                 extracted = app_helpers.read_attachment(path)
@@ -95,26 +95,31 @@ class PngAttachmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             with (
                 mock.patch.object(ocr_support, "OCR_MODEL_SHA256", expected),
+                mock.patch.object(ocr_support, "OCR_DET_MODEL_SHA256", expected),
                 mock.patch.object(ocr_support.urllib.request, "urlopen", return_value=_FakeResponse(payload)) as urlopen,
             ):
                 path = ocr_support.ensure_ocr_model(temp)
                 self.assertEqual(path.read_bytes(), payload)
                 self.assertEqual(ocr_support.ensure_ocr_model(temp), path)
-                urlopen.assert_called_once()
+                self.assertTrue((Path(temp) / ocr_support.OCR_DET_MODEL_FILENAME).is_file())
+                self.assertEqual(urlopen.call_count, 2)
 
     def test_ocr_model_with_wrong_checksum_is_not_saved(self):
         payload = b"tampered model bytes"
         with tempfile.TemporaryDirectory() as temp:
             with (
                 mock.patch.object(ocr_support, "OCR_MODEL_SHA256", "0" * 64),
+                mock.patch.object(ocr_support, "OCR_DET_MODEL_SHA256", "0" * 64),
                 mock.patch.object(ocr_support.urllib.request, "urlopen", return_value=_FakeResponse(payload)),
             ):
                 with self.assertRaisesRegex(RuntimeError, "SHA-256"):
                     ocr_support.ensure_ocr_model(temp)
             self.assertFalse((Path(temp) / ocr_support.OCR_MODEL_FILENAME).exists())
+            self.assertFalse((Path(temp) / ocr_support.OCR_DET_MODEL_FILENAME).exists())
 
     @unittest.skipUnless(
-        (ROOT / "build_runtime" / "ocr_models" / ocr_support.OCR_MODEL_FILENAME).is_file(),
+        (ROOT / "build_runtime" / "ocr_models" / ocr_support.OCR_MODEL_FILENAME).is_file()
+        and (ROOT / "build_runtime" / "ocr_models" / ocr_support.OCR_DET_MODEL_FILENAME).is_file(),
         "OCR integration model is prepared by the Windows release workflow.",
     )
     def test_real_ocr_recognizes_russian_png_text(self):
@@ -125,7 +130,8 @@ class PngAttachmentTests(unittest.TestCase):
         draw = ImageDraw.Draw(image)
         draw.text((35, 40), "ПРОВЕРКА 123", font=ImageFont.truetype(str(font_path), 72), fill="black")
         model_path = ROOT / "build_runtime" / "ocr_models" / ocr_support.OCR_MODEL_FILENAME
-        lines = ocr_support.recognize_text(image, model_path)
+        detector_path = ROOT / "build_runtime" / "ocr_models" / ocr_support.OCR_DET_MODEL_FILENAME
+        lines = ocr_support.recognize_text(image, model_path, detector_path)
         normalized = "".join(ch for ch in " ".join(lines).upper() if ch.isalnum())
         self.assertIn("ПРОВЕРКА", normalized)
 

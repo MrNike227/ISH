@@ -20,7 +20,9 @@ def main() -> int:
     )
     args = parser.parse_args()
     model = ensure_ocr_model(args.output_dir)
-    print(f"OCR-модель готова: {model}")
+    detection = args.output_dir / "ch_PP-OCRv5_det_mobile.onnx"
+    print(f"OCR-модель распознавания готова: {model}")
+    print(f"OCR-модель обнаружения текста готова: {detection}")
     return 0
 
 

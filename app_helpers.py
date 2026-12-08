@@ -13,8 +13,10 @@ from typing import Any
 
 from ocr_support import (
     OCR_MODEL_FILENAME,
+    OCR_DET_MODEL_FILENAME,
     ensure_ocr_model,
     is_valid_ocr_model,
+    is_valid_ocr_detector_model,
     recognize_text,
 )
 
@@ -123,10 +125,12 @@ def extract_openai_content(data: dict[str, Any]) -> str:
 def _get_png_ocr_model_path() -> Path:
     """Prefer the model bundled into ISH; source mode caches it in the user profile."""
     packaged = resource_path(f"ocr_models/{OCR_MODEL_FILENAME}")
-    if is_valid_ocr_model(packaged):
+    packaged_detector = packaged.parent / OCR_DET_MODEL_FILENAME
+    if is_valid_ocr_model(packaged) and is_valid_ocr_detector_model(packaged_detector):
         return packaged
     source_model = Path(__file__).resolve().parent / "build_runtime" / "ocr_models" / OCR_MODEL_FILENAME
-    if is_valid_ocr_model(source_model):
+    source_detector = source_model.parent / OCR_DET_MODEL_FILENAME
+    if is_valid_ocr_model(source_model) and is_valid_ocr_detector_model(source_detector):
         return source_model
     appdata = Path(os.environ.get("APPDATA") or Path.home())
     return ensure_ocr_model(appdata / "ISH" / "ocr_models")
@@ -171,7 +175,8 @@ def _read_png_attachment(path: Path) -> str:
         raise RuntimeError(f"PNG-файл повреждён или не может быть открыт: {exc}") from exc
 
     model_path = _get_png_ocr_model_path()
-    lines = recognize_text(image, model_path)
+    detector_model_path = model_path.parent / OCR_DET_MODEL_FILENAME
+    lines = recognize_text(image, model_path, detector_model_path)
     text = "\n".join(line for line in lines if line.strip()).strip()
     if not text:
         raise RuntimeError("Текст на изображении не обнаружен или его качество слишком низкое.")
