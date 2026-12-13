@@ -1093,6 +1093,12 @@ class UIPageMixin:
         target_row.pack(fill="x", pady=(8, 4))
         ttk.Label(target_row, text="Файл проекта", style="Panel.TLabel").pack(side="left", padx=(0, 8))
         ttk.Combobox(target_row, textvariable=self.improve_target_var, state="readonly", values=editable_project_files(), width=38).pack(side="left")
+        review_actions = WrappingRow(self_dev)
+        review_actions.pack(fill="x", pady=(2, 4))
+        for label, section in (("Обзор проекта", "Связи модулей"), ("Поиск дубликатов", "Дубликаты"),
+                               ("Зависимости", "Зависимости"), ("Архитектура", "Архитектура"),
+                               ("Регрессионные тесты", "Регрессионные тесты"), ("История и откат", "История")):
+            ttk.Button(review_actions, text=label, command=lambda key=section: self.open_project_review(key))
         self.improve_dependency_var = tk.StringVar(value="Связи модулей: будут проверены перед анализом.")
         ttk.Label(self_dev, textvariable=self.improve_dependency_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(2, 6))
         prompt_frame = ttk.Frame(self_dev, style="Panel.TFrame")
@@ -1203,6 +1209,11 @@ class UIPageMixin:
         ).pack(anchor="w", pady=(0, 6))
         self.windows_sandbox_status_var = tk.StringVar(value="Состояние Windows Sandbox ещё не проверено.")
         ttk.Label(sandbox_frame, textvariable=self.windows_sandbox_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(0, 8))
+        self.compare_performance_var = tk.BooleanVar(value=True)
+        self._make_checkbox(
+            sandbox_frame, "Сравнить время одинаковых тестов до и после изменений (два запуска Sandbox)",
+            self.compare_performance_var, background_key="panel",
+        ).pack(anchor="w", pady=4)
         sandbox_actions = WrappingRow(sandbox_frame)
         sandbox_actions.pack(fill="x")
         self.sandbox_install_button = ttk.Button(sandbox_actions, text="Установить Windows Sandbox", command=self.install_windows_sandbox)

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import ast
 import os
+import stat
 from collections import defaultdict, deque
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -27,6 +30,14 @@ def _module_name(relative_path: str) -> str:
     return ".".join(parts)
 
 
+def _is_link(path: Path) -> bool:
+    try:
+        info = path.lstat()
+        return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return True
+
+
 def _safe_python_files(root: Path, warnings: list[str]) -> list[tuple[str, Path]]:
     result: list[tuple[str, Path]] = []
     root = root.resolve()
@@ -35,14 +46,14 @@ def _safe_python_files(root: Path, warnings: list[str]) -> list[tuple[str, Path]
         directories[:] = sorted(
             name for name in directories
             if name.casefold() not in SKIP_DIRECTORIES
-            and not (current_path / name).is_symlink()
+            and not _is_link(current_path / name)
         )
         for filename in sorted(filenames):
             if not filename.casefold().endswith(".py"):
                 continue
             candidate = current_path / filename
             try:
-                if candidate.is_symlink():
+                if _is_link(candidate):
                     continue
                 resolved = candidate.resolve()
                 if root not in resolved.parents or not resolved.is_file():
@@ -133,26 +144,20 @@ def _static_dynamic_import(
     return ({raw_name} if raw_name in module_to_path else set()), False
 
 
-def analyze_module_dependencies(
-    project_root: str | Path,
-    target_relative_path: str,
-) -> dict[str, Any]:
-    """Build a bounded AST import graph and list modules/tests that may be affected."""
+@dataclass
+class ImportGraph:
+    modules: dict[str, str]
+    edges: dict[str, set[str]]
+    reverse: dict[str, set[str]]
+    names: dict[str, set[str]]
+    warnings: list[str]
+
+
+def build_import_graph(
+    project_root: str | Path, *, visit: Callable[[str, ast.Module], None] | None = None,
+) -> ImportGraph:
+    """Parse each file once. Optional consumers inspect one tree at a time."""
     root = Path(project_root).expanduser().resolve()
-    relative = str(target_relative_path).replace("\\", "/").strip()
-    pure = PurePosixPath(relative)
-    if (
-        not relative
-        or pure.is_absolute()
-        or any(part in {"", ".", ".."} or ":" in part for part in pure.parts)
-        or pure.suffix.casefold() != ".py"
-    ):
-        raise ValueError("Для анализа связей укажи относительный путь к Python-модулю.")
-    target = root.joinpath(*pure.parts)
-    if target.is_symlink() or not target.is_file() or root not in target.resolve().parents:
-        raise ValueError("Выбранный модуль отсутствует или находится вне проекта.")
-    target_resolved = target.resolve()
-    relative = target_resolved.relative_to(root).as_posix()
     warnings: list[str] = []
     files = _safe_python_files(root, warnings)
 
@@ -167,27 +172,23 @@ def analyze_module_dependencies(
         # package initializer with the same import name.
         module_to_path.setdefault(module_name, path)
 
-    if relative not in path_to_module:
-        raise ValueError("Выбранный модуль не удалось включить в карту Python-импортов.")
-    target_module = path_to_module[relative]
-
     # Parse one file at a time. Retaining every AST and source string until the
     # graph is complete can consume several gigabytes on large projects.
     edges: dict[str, set[str]] = {}
     imported_names_by_path: dict[str, set[str]] = defaultdict(set)
-    parsed_paths: list[str] = []
     for path, full_path in files:
         current_module = path_to_module.get(path)
         if not current_module:
             continue
         try:
-            source = full_path.read_text(encoding="utf-8")
+            source = full_path.read_text(encoding="utf-8-sig")
             tree = ast.parse(source, filename=path)
         except (OSError, UnicodeError, SyntaxError) as exc:
             warnings.append(f"{path}: не удалось разобрать статические импорты ({type(exc).__name__}).")
             continue
 
-        parsed_paths.append(path)
+        if visit:
+            visit(path, tree)
         module_edges: set[str] = set()
         for node in ast.walk(tree):
             candidates: set[str] = set()
@@ -233,6 +234,37 @@ def analyze_module_dependencies(
     for source_path, destinations in edges.items():
         for destination in destinations:
             reverse[destination].add(source_path)
+
+    return ImportGraph(path_to_module, edges, reverse, imported_names_by_path, warnings)
+
+
+def analyze_module_dependencies(
+    project_root: str | Path,
+    target_relative_path: str,
+) -> dict[str, Any]:
+    """Build a bounded AST import graph and list modules/tests that may be affected."""
+    root = Path(project_root).expanduser().resolve()
+    relative = str(target_relative_path).replace("\\", "/").strip()
+    pure = PurePosixPath(relative)
+    if (
+        not relative
+        or pure.is_absolute()
+        or any(part in {"", ".", ".."} or ":" in part for part in pure.parts)
+        or pure.suffix.casefold() != ".py"
+    ):
+        raise ValueError("Для анализа связей укажи относительный путь к Python-модулю.")
+    target = root.joinpath(*pure.parts)
+    if target.is_symlink() or not target.is_file() or root not in target.resolve().parents:
+        raise ValueError("Выбранный модуль отсутствует или находится вне проекта.")
+    target_resolved = target.resolve()
+    relative = target_resolved.relative_to(root).as_posix()
+    graph = build_import_graph(root)
+    path_to_module, edges, reverse = graph.modules, graph.edges, graph.reverse
+    imported_names_by_path, warnings = graph.names, graph.warnings
+    parsed_paths = list(edges)
+    if relative not in path_to_module:
+        raise ValueError("Выбранный модуль не удалось включить в карту Python-импортов.")
+    target_module = path_to_module[relative]
 
     def walk(start: str, graph: dict[str, set[str]]) -> list[str]:
         found: set[str] = set()

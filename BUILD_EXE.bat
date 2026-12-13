@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-echo Building ISH 4.3.7 onedir Windows application...
+echo Building ISH 4.3.8 onedir Windows application...
 
 if defined MOYA_BUILD_PYTHON (
   set "PY=%MOYA_BUILD_PYTHON%"
@@ -45,6 +45,8 @@ if exist "build\ISH" rmdir /s /q "build\ISH"
 if exist "dist\ISH.zip" del /q "dist\ISH.zip"
 if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
 
+%PY% -c "from project_review import write_build_inventory; write_build_inventory('build_runtime/build_dependencies.json')"
+if errorlevel 1 goto failed
 %PY% -m PyInstaller --noconfirm --clean --onedir --contents-directory _internal --windowed --noupx --name "ISH" --icon app_icon.ico --version-file version_info.txt --additional-hooks-dir hooks ^
   --add-data "app_icon.ico;." ^
   --add-data "version_info.txt;source_project" ^
@@ -105,6 +107,11 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "windows_sandbox.py;source_project" ^
   --add-data "background_developer.py;source_project" ^
   --add-data "module_dependency_analyzer.py;source_project" ^
+  --add-data "project_review.py;source_project" ^
+  --add-data "project_review_ui.py;source_project" ^
+  --add-data "change_history.py;source_project" ^
+  --add-data "regression_tests.py;source_project" ^
+  --add-data "build_runtime\build_dependencies.json;." ^
   --add-data "architecture_knowledge.py;source_project" ^
   --add-data "github_pr.py;source_project" ^
   --add-data "updater.py;source_project" ^
@@ -138,6 +145,7 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "PLAN_4.3.5_RU.md;source_project" ^
   --add-data "PLAN_4.3.6_RU.md;source_project" ^
   --add-data "PLAN_4.3.7_RU.md;source_project" ^
+  --add-data "PLAN_4.3.8_RU.md;source_project" ^
   --add-data "licenses\APACHE-2.0.txt;source_project\licenses" ^
   --add-data "LICENSE.txt;source_project" ^
   --add-data "THIRD_PARTY_NOTICES.md;source_project" ^
@@ -177,9 +185,9 @@ if errorlevel 1 goto dependency_failed
 if errorlevel 1 goto crypto_bundle_failed
 %PY% -c "import shutil; shutil.copy2('TEST_WINDOWS10.ps1', 'dist/ISH/TEST_WINDOWS10.ps1')"
 if errorlevel 1 goto failed
-%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.3.7
+%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.3.8
 if errorlevel 1 goto failed
-%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.3.7')"
+%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.3.8')"
 if errorlevel 1 goto failed
 
 echo.

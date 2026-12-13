@@ -23,6 +23,7 @@ from architecture_knowledge import (
     record_architecture_lesson,
     refresh_architecture_knowledge,
 )
+from regression_tests import add_regression_tests
 from self_improvement import (
     MAX_SELF_IMPROVEMENT_CONTEXT_CHARS,
     apply_multi_file_unified_diff,
@@ -137,6 +138,7 @@ def run_background_development(
     *,
     version: str = "",
     timeout_seconds: int = 600,
+    compare_performance: bool = True,
     sandbox_executor: Callable[[Path, Path, int], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Generate a bounded multi-file change, save it separately, and test the bundle.
@@ -366,6 +368,7 @@ def run_background_development(
     patch = generate_validated_multi_file_unified_diff(
         sources, change_messages, model_call, max_attempts=3, allow_subset=True,
     )
+    patch = add_regression_tests(sources, patch, relative)
     updated_files = apply_multi_file_unified_diff(sources, patch, allow_subset=True)
     if relative not in updated_files or updated_files[relative] == original:
         raise ValueError("Модель не предложила фактического изменения выбранного программного модуля.")
@@ -389,6 +392,7 @@ def run_background_development(
     # Role 3: tester executes the isolated proposal test pipeline.
     report = test_change_bundle(
         bundle, root, timeout_seconds=timeout_seconds, sandbox_executor=sandbox_executor,
+        compare_performance=compare_performance,
     )
     # Role 4: independent reviewer checks the actual patch and test evidence.
     review_payload = {
@@ -398,6 +402,7 @@ def run_background_development(
         "target": relative,
         "changed_files": list(updated_files),
         "test_passed": bool(report.get("passed")),
+        "performance": report.get("performance", {}).get("summary", ""),
         "tests_run": int(report.get("tests_run", 0) or 0),
         "failures": int(report.get("failures", 0) or 0),
         "errors": int(report.get("errors", 0) or 0),
@@ -446,6 +451,7 @@ def run_background_development(
         "report_path": str(report.get("report_path") or (bundle / "test_report.json")),
         "passed": bool(report.get("passed")) and review_approved,
         "tests_passed": bool(report.get("passed")),
+        "performance": report.get("performance", {}).get("summary", ""),
         "tests_run": int(report.get("tests_run", 0) or 0),
         "failures": int(report.get("failures", 0) or 0),
         "errors": int(report.get("errors", 0) or 0),
