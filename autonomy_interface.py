@@ -153,9 +153,10 @@ class AutonomyController:
         if self.selected.get() not in keys:
             self.selected.set(keys[-1] if keys else "")
         stamp = max(time.time(), self.state["next_run"])
-        label = f"Следующий цикл {datetime.fromtimestamp(stamp):%d.%m в %H:%M}"
-        if not self.options.get("enabled"):
-            label = "Автоматическое развитие выключено"
+        label = "Автоматическое развитие выключено"
+        if self.options.get("enabled"):
+            due = datetime.fromtimestamp(stamp)
+            label = f"Следующий цикл {due.day:02}.{due.month:02} в {due.hour:02}:{due.minute:02}"
         self.status.set(self.stage or label)
         self.journal()
 

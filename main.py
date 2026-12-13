@@ -410,7 +410,8 @@ def _packaged_startup_smoke_test() -> int:
             except Exception:
                 pass
         workspace = prepare_source_workspace()
-        for module in ("main.py", "ai_router.py", "architecture_knowledge.py", "workspace_store.py", "chat_tools.py"):
+        for module in ("main.py", "ai_router.py", "architecture_knowledge.py", "workspace_store.py", "chat_tools.py",
+                       "autonomous_skills.py", "autonomous_build.py", "autonomous_development.py", "autonomy_interface.py"):
             if not (workspace / module).is_file():
                 raise RuntimeError(f"Missing packaged source file: {module}")
 
@@ -427,7 +428,12 @@ def _packaged_startup_smoke_test() -> int:
         root.mainloop()
         return 0
     except Exception:
-        traceback.print_exc()
+        # PyInstaller --windowed has no stderr. The release job reads this file.
+        if _NATIVE_CRASH_LOG_HANDLE is not None:
+            traceback.print_exc(file=_NATIVE_CRASH_LOG_HANDLE)
+            _NATIVE_CRASH_LOG_HANDLE.flush()
+        if sys.stderr is not None:
+            traceback.print_exc()
         return 75
     finally:
         if app is not None:
