@@ -59,6 +59,28 @@ class StoreTests(unittest.TestCase):
         second_id = self.store.create_conversation("Второй")
         self.assertEqual(self.store.conversation_ids(), {first_id, second_id})
 
+    def test_message_pages_are_bounded_and_do_not_overlap(self):
+        chat_id = self.store.create_conversation()
+        for index in range(7):
+            self.store.add_message(chat_id, "user", f"message {index}")
+        latest = self.store.get_message_page(chat_id, limit=3)
+        self.assertEqual([x["content"] for x in latest], ["message 4", "message 5", "message 6"])
+        older = self.store.get_message_page(chat_id, before_id=latest[0]["id"], limit=3)
+        self.assertEqual([x["content"] for x in older], ["message 1", "message 2", "message 3"])
+        self.assertEqual(
+            [x["content"] for x in self.store.get_message_page(chat_id, before_id=older[0]["id"])],
+            ["message 0"],
+        )
+
+    def test_search_messages_treats_sql_wildcards_as_literals(self):
+        one = self.store.create_conversation()
+        two = self.store.create_conversation()
+        self.store.add_message(one, "user", "100% done _ok")
+        self.store.add_message(two, "user", "100 percent done")
+        self.assertEqual(len(self.store.search_messages("100%")), 1)
+        self.assertEqual(len(self.store.search_messages("_ok", conversation_id=one)), 1)
+        self.assertEqual(self.store.search_messages("%_", conversation_id=one), [])
+
     def test_import_legacy_history(self):
         history_path = Path(self.temp.name) / "history.json"
         history_path.write_text(json.dumps([
