@@ -2,11 +2,19 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
-import offline
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog
 
+import offline
 from ai_router import STRATEGIES
+from app_configuration import CONFIG_PATH, DATA_DIR, DEFAULT_CONFIG
+from app_helpers import atomic_json_save
 from chat_tools import export_pdf
+from conversation_store import now_iso
 from resource_governor import PROFILES, ResourceGovernor
+from secure_storage import protect_api_key
+from ui_dialogs import messagebox
 
 
 class SettingsInterfaceMixin:
@@ -42,8 +50,7 @@ class SettingsInterfaceMixin:
             self._set_status("Выделенный текст скопирован")
 
     def copy_last_answer(self) -> None:
-        rows = self.store.get_messages(self.current_chat_id)
-        answer = next((row["content"] for row in reversed(rows) if row["role"] == "assistant"), "")
+        answer = self.store.last_answer(self.current_chat_id)
         if not answer:
             self._set_status("В этом диалоге пока нет ответа ИИ")
             return
@@ -147,7 +154,6 @@ class SettingsInterfaceMixin:
         self.chat_view.configure(font=(self.font_family, int(self.config["font_size"])))
         self.input_box.configure(font=(self.font_family, int(self.config["font_size"])))
         self.instructions_box.configure(font=(self.font_family, 11))
-        self._refresh_chat_list()
         if show_message:
             messagebox.showinfo("Настройки сохранены", f"Изменения применены.\n\nПапка данных:\n{DATA_DIR}")
         self._set_status("Настройки сохранены")
@@ -171,7 +177,22 @@ class SettingsInterfaceMixin:
         messagebox.showinfo("Готово", "Настройки сброшены. История и память сохранены.")
 
     def _reload_settings_controls(self) -> None:
+        offline.configure(bool(self.config.get("offline_mode")))
         self._refresh_route_controls()
+        self.chat_mode_var.set(self.config["mode"])
+        governor = self.resource_governor
+        governor.configure(self.config["background_ram_limit_mb"],
+                           self.config["background_min_available_ram_mb"],
+                           self.config["background_cpu_limit_percent"])
+        governor.auto_game_mode = bool(self.config.get("auto_game_mode"))
+        self.game_var.set(governor.auto_game_mode)
+        self.background_ram_var.set(str(governor.max_ram_mb))
+        self.background_cpu_var.set(str(governor.cpu_pause_percent))
+        self.reserve_var.set(str(governor.min_available_ram_mb))
+        self.idle_var.set(str(self.config["model_idle_minutes"]))
+        self.resource_profile_var.set(next(
+            (k for k, v in PROFILES.items() if v == self.config.get("resource_profile")), "Пользовательский"))
+        self.resource_status_var.set("")
         self.name_var.set(self.config["assistant_name"])
         self.role_var.set(self.config["role"])
         self.personality_var.set(self.config["personality"])
@@ -179,7 +200,7 @@ class SettingsInterfaceMixin:
         self.mode_var.set(self.config["mode"])
         self.online_url_var.set(self.config["online_url"])
         self.online_model_var.set(self.config["online_model"])
-        self.api_key_var.set("")
+        self.api_key_var.set(self.api_key)
         self.ollama_url_var.set(self.config["ollama_url"])
         self.ollama_model_var.set(self.config["ollama_model"])
         self.temperature_var.set(self.config["temperature"])

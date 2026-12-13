@@ -160,7 +160,6 @@ class ImportOrganizationTests(unittest.TestCase):
             "windows_control.py": {"ctypes", "ctypes.wintypes"},
             "windows_sandbox.py": {"winreg"},
             "updater_helper.py": set(),
-            "app_initialization_interface.py": {"tkinter.font"},
             "plugin_interface.py": {"webbrowser"},
         }
         for path, allowed in expected_local.items():

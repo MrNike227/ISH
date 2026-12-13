@@ -173,3 +173,44 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "developer_coder_model": "",
     "developer_reviewer_model": "",
 }
+
+
+_INTEGER_LIMITS = {
+    "font_size": (10, 16), "model_idle_minutes": (0, 120),
+    "backup_retention_count": (3, 30), "backup_cloud_retention_count": (3, 30),
+    "backup_supabase_retention_count": (3, 30),
+    "research_interval_hours": (1, 48), "research_results_limit": (1, 10),
+    "research_fetch_pages": (0, 5), "cloud_sync_interval_minutes": (1, 1440),
+    "background_ram_limit_mb": (1024, 131072), "background_min_available_ram_mb": (1024, 131072),
+    "background_cpu_limit_percent": (60, 98),
+}
+
+
+def normalize_config(config: dict[str, Any]) -> None:
+    """Check persisted values before constructing widgets, workers or timers."""
+    for key, default in DEFAULT_CONFIG.items():
+        value = config.get(key, default)
+        if isinstance(default, bool):
+            if isinstance(value, str) and value.lower() in ("true", "false", "0", "1"):
+                value = value.lower() in ("true", "1")
+            config[key] = bool(value) if value in (True, False) else default
+        elif isinstance(default, int):
+            try:
+                number = int(value)
+            except (TypeError, ValueError, OverflowError):
+                number = default
+            if key in _INTEGER_LIMITS:
+                low, high = _INTEGER_LIMITS[key]
+                number = max(low, min(high, number))
+            config[key] = number
+        elif isinstance(default, str) and not isinstance(value, str):
+            config[key] = default
+        elif isinstance(default, list) and not isinstance(value, list):
+            config[key] = []
+    try:
+        temperature = float(config.get("temperature", DEFAULT_CONFIG["temperature"]))
+    except (TypeError, ValueError, OverflowError):
+        temperature = DEFAULT_CONFIG["temperature"]
+    config["temperature"] = temperature if 0 <= temperature <= 2 else DEFAULT_CONFIG["temperature"]
+    if config.get("mode") not in ("Авто", "Только локально", "Только онлайн"):
+        config["mode"] = DEFAULT_CONFIG["mode"]

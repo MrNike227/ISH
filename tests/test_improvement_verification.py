@@ -62,9 +62,9 @@ class ImprovementVerificationTests(unittest.TestCase):
         candidate = dict(self.suggestion)
         candidate.pop("proposed")
         candidate.pop("benefit")
-        accepted, rejected = verify_suggestion_against_source(
+        accepted = verify_suggestion_against_source(
             candidate, self.source, "sample.py", require_proposal=False,
-        ), []
+        )
         self.assertTrue(accepted["verified"], accepted)
         response = (
             '{"verdicts":[{"index":1,"confirmed":true,'

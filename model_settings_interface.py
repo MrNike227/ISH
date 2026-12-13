@@ -2,6 +2,15 @@
 """Online and local model connection checks and controls."""
 from __future__ import annotations
 
+import json
+import threading
+import urllib.request
+
+from app_configuration import APP_VERSION
+from app_helpers import normalize_url
+from ui_dialogs import messagebox
+
+
 class ModelSettingsMixin:
     def test_online(self) -> None:
         if not self.api_key_var.get().strip():

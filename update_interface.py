@@ -2,6 +2,34 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import tkinter as tk
+import uuid
+from pathlib import Path
+from tkinter import filedialog, ttk
+from typing import Any
+
+from app_configuration import APP_VERSION, CONFIG_PATH, DATA_DIR
+from app_helpers import atomic_json_save
+from improvement_delivery import default_install_root, ensure_install_layout, resolve_install_layout
+from self_improvement import apply_patch_with_backup, split_multi_file_unified_diff
+from temporary_storage import configure_temporary_storage, get_temp_directory
+from ui_dialogs import messagebox
+from updater import check_latest_release, download_verified_update
+from updater_helper import (
+    delete_application_copy,
+    ensure_install_dir_writable,
+    launch_windows_directory_replacement,
+    resolve_install_dir,
+    scan_application_copies,
+    validate_app_directory,
+)
+
+
 class UpdateInterfaceMixin:
     def open_updates_folder(self) -> None:
         try:

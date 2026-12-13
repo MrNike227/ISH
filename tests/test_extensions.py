@@ -1,4 +1,3 @@
-import json
 import os
 import tempfile
 import unittest
@@ -48,6 +47,7 @@ class PatchTests(unittest.TestCase):
         padding = "".join(f"# padding {index} " + ("x" * 80) + "\n" for index in range(1400))
         source = "import os\n\n" + padding + "def update_profile():\n    return 'profile'\n"
         context = build_model_source_context(source, "profile")
+        self.assertIn("def update_profile", context)
         original_line = source.splitlines().index("    return 'profile'") + 1
         patch = (
             "--- a/main.py\n+++ b/main.py\n"

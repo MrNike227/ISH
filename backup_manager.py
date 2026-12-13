@@ -16,14 +16,14 @@ import tempfile
 import uuid
 import zipfile
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from temporary_storage import get_temp_directory
 
 BACKUP_FORMAT_VERSION = 1
 BACKUP_PREFIX = "ISH_backup_"
-ROOT_FILES = ("config.json", "assistant.db", "research_library.json")
+ROOT_FILES = ("config.json", "assistant.db", "research_library.json", "disabled_plugins.json")
 USER_DIRECTORIES = ("skills", "plugins")
 RESTORE_TARGETS = (*ROOT_FILES, *USER_DIRECTORIES)
 PRESERVED_BACKUP_CONFIG_KEYS = (
@@ -321,7 +321,7 @@ def create_backup(
             if name == "assistant.db":
                 _snapshot_database(source, work / name)
             elif source.is_file() and not source.is_symlink():
-                if name in {"config.json", "research_library.json"}:
+                if name in {"config.json", "research_library.json", "disabled_plugins.json"}:
                     try:
                         value = json.loads(source.read_text(encoding="utf-8"))
                     except (OSError, json.JSONDecodeError) as exc:
@@ -463,6 +463,12 @@ def restore_backup(
                         json.dumps(config, ensure_ascii=False, indent=2) + "\n",
                         encoding="utf-8",
                     )
+        # Legacy archives have no per-plugin switches. Retain the local list
+        # rather than silently re-enabling plugins disabled on this computer.
+        disabled = stage / "disabled_plugins.json"
+        current_disabled = root / disabled.name
+        if not disabled.exists() and current_disabled.is_file() and not current_disabled.is_symlink():
+            shutil.copy2(current_disabled, disabled)
         research_path = stage / "research_library.json"
         if research_path.exists():
             json.loads(research_path.read_text(encoding="utf-8"))

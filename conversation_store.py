@@ -105,6 +105,9 @@ class Store:
             "SELECT 1 FROM conversations WHERE id=?", (cid,)
         ).fetchone())
 
+    def has_temporary_chats(self) -> bool:
+        return bool(self._temporary and self._temporary.db.execute("SELECT 1 FROM conversations LIMIT 1").fetchone())
+
     def create_temporary(self) -> str:
         # A separate in-memory database never participates in file backups or sync.
         if self._temporary is None:
@@ -145,7 +148,10 @@ class Store:
 
     def conversation_ids(self) -> set[str]:
         """Return conversation IDs without treating sqlite3.Row as a dict."""
-        return {str(row["id"]) for row in self.list_conversations()}
+        ids = {row[0] for row in self.db.execute("SELECT id FROM conversations")}
+        if self._temporary:
+            ids.update(self._temporary.conversation_ids())
+        return ids
 
     def get_conversation(self, identifier: str) -> sqlite3.Row | None:
         db = self._connection(identifier)
@@ -173,6 +179,35 @@ class Store:
                 title = re.sub(r"\s+", " ", content.split("\n\n[Контекст файла", 1)[0]).strip()
                 if title:
                     self.rename_conversation(conversation_id, (title[:57] + "…") if len(title) > 58 else title)
+
+    def last_answer(self, cid: str) -> str:
+        row = self._connection(cid).execute(
+            "SELECT content FROM messages WHERE conversation_id=? AND role='assistant' "
+            "ORDER BY id DESC LIMIT 1", (cid,)
+        ).fetchone()
+        return row[0] if row else ""
+
+    def folders(self) -> list[str]:
+        names = {r[0] for r in self.db.execute("SELECT DISTINCT folder FROM chat_options WHERE folder<>''")}
+        if self._temporary:
+            names.update(self._temporary.folders())
+        return sorted(names)
+
+    def sync_conversations(self):
+        """One ordered query, omitting temporary and locally excluded chats in SQL."""
+        rows = self.db.execute("""
+            SELECT c.id, c.title, c.created_at, c.updated_at, m.id, m.sync_id, m.role, m.content, m.source, m.created_at
+            FROM conversations c LEFT JOIN chat_options o ON c.id=o.conversation_id
+            LEFT JOIN messages m ON m.conversation_id=c.id
+            WHERE coalesce(o.excluded,0)=0 ORDER BY c.id,m.id
+        """)
+        result = []
+        for r in rows:
+            if not result or r[0] != result[-1]["id"]:
+                result.append(dict(id=r[0], title=r[1], created_at=r[2], updated_at=r[3], messages=[]))
+            if r[4] is not None:
+                result[-1]["messages"].append(dict(sync_id=r[5], role=r[6], content=r[7], source=r[8], created_at=r[9]))
+        return result
 
     def get_messages(self, conversation_id: str, limit: int | None = None) -> list[sqlite3.Row]:
         db = self._connection(conversation_id)

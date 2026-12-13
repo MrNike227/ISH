@@ -8,7 +8,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("APPDATA", tempfile.mkdtemp(prefix="ish_png_test_"))
@@ -16,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import main  # Bind app_helpers globals exactly as the production app does.
 import app_helpers
 import ocr_support
 from PIL import Image, ImageDraw, ImageFont

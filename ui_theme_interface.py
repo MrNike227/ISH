@@ -2,6 +2,15 @@
 """Theme, palette, widget styling and Windows window integration."""
 from __future__ import annotations
 
+import ctypes
+import os
+import tkinter as tk
+from tkinter import ttk
+
+from app_helpers import resource_path
+from ui_components import PurpleCheckbox
+
+
 class UIThemeMixin:
     def _make_checkbox(self, master: tk.Misc, text: str, variable: tk.BooleanVar,
                        command=None, *, background_key: str = "panel", wraplength: int = 860) -> PurpleCheckbox:

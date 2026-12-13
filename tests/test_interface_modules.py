@@ -79,7 +79,8 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIs(app_initialization_interface.APP_NAME, main.APP_NAME)
         self.assertNotIn("APP_VERSION", app_initialization_interface.__dict__)
         init_report = main._FEATURE_MODULE_BINDING_REPORT["app_initialization_interface"]
-        self.assertIn("APP_NAME", init_report["required"])
+        self.assertEqual(init_report["required"], ())
+        self.assertIs(app_initialization_interface.APP_NAME, app_configuration.APP_NAME)
         self.assertNotIn("APP_VERSION", init_report["bound"])
         self.assertIs(ui_pages_interface.tk, main.tk)
         self.assertIs(model_settings_interface.normalize_url, main.normalize_url)
@@ -150,6 +151,11 @@ class InterfaceModuleTests(unittest.TestCase):
         for module in modules:
             with self.subTest(module=module.__name__):
                 entry = report[module.__name__]
+                audit = app_runtime.inspect_feature_module_dependencies(vars(main), module)
+                self.assertEqual(audit["missing"], ())
+                self.assertEqual(audit["required"], ())
+                expected = ("ISHApp", "_NATIVE_CRASH_LOG_HANDLE") if module is app_startup else ()
+                self.assertEqual(entry["bound"], expected)
                 self.assertEqual(entry["missing"], ())
                 self.assertEqual(entry["required"], entry["bound"])
                 self.assertTrue(set(entry["bound"]).issubset(vars(main)))

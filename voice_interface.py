@@ -2,6 +2,27 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import os
+import threading
+from typing import Any
+
+from app_configuration import CONFIG_PATH, DATA_DIR
+from app_helpers import atomic_json_save
+from avatar_widget import AvatarWindow
+from ui_dialogs import messagebox
+from voice_assistant import listen_once, speak_text, unload_piper_voice
+from voice_manager import (
+    delete_voice,
+    download_voice,
+    installed_voice_ids,
+    is_voice_installed,
+    VOICE_CATALOG,
+    voice_label,
+    voice_paths,
+)
+from windows_control import launch_app, open_known_folder
+
+
 class VoiceInterfaceMixin:
     # ---------- Windows controls, voice, plugins, self-improvement, updates ----------
     def _show_action_result(self, result: Any) -> None:
@@ -102,8 +123,7 @@ class VoiceInterfaceMixin:
                     pass
 
     def speak_last_answer(self) -> None:
-        rows = self.store.get_messages(self.current_chat_id)
-        answer = next((row["content"] for row in reversed(rows) if row["role"] == "assistant"), "")
+        answer = self.store.last_answer(self.current_chat_id)
         if not answer:
             self.voice_status_var.set("В этом диалоге пока нет ответа ИИ.")
             return
@@ -135,7 +155,7 @@ class VoiceInterfaceMixin:
             return
         installed = set(installed_voice_ids(DATA_DIR))
         display_to_id: dict[str, str] = {}
-        for voice_id, item in VOICE_CATALOG.items():
+        for voice_id in VOICE_CATALOG:
             label = voice_label(voice_id)
             if voice_id in installed:
                 label += "  ✓ скачан"

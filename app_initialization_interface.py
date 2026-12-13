@@ -2,7 +2,40 @@
 """Window and application initialization for ISHApp."""
 from __future__ import annotations
 
+import queue
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from typing import Any
+
 import offline
+from app_configuration import (
+    APP_NAME,
+    CLOUD_SESSION_PATH,
+    CONFIG_PATH,
+    DATA_DIR,
+    DB_PATH,
+    DEFAULT_CONFIG,
+    GOOGLE_DRIVE_SESSION_PATH,
+    LEGACY_DATA_DIR,
+    migrate_assistant_name,
+    migrate_update_repository,
+    normalize_config,
+)
+from app_helpers import atomic_json_save, resource_path
+from avatar_widget import AvatarWindow
+from cloud_sync import load_protected_session
+from conversation_store import load_json, Store
+from improvement_delivery import default_install_root, ensure_install_layout
+from intelligent_memory import normalize_memory_metadata
+from plugin_manager import PluginManager
+from resource_governor import ResourceGovernor
+from secure_storage import protect_api_key, unprotect_api_key
+from temporary_storage import configure_temporary_storage
+from ui_components import PurpleCheckbox
+from updater_helper import resolve_install_dir
+from web_research import ResearchLibrary
 
 
 class ApplicationInitializationMixin:
@@ -40,6 +73,7 @@ class ApplicationInitializationMixin:
         self.config: dict[str, Any] = dict(DEFAULT_CONFIG)
         if isinstance(legacy_config, dict):
             self.config.update(legacy_config)
+        normalize_config(self.config)
         offline.configure(bool(self.config.get("offline_mode")))
         original_memory = self.config.get("memory", [])
         original_memory_metadata = self.config.get("memory_metadata", [])
@@ -127,9 +161,6 @@ class ApplicationInitializationMixin:
             self.config["research_fetch_pages"] = 5
         if not self.config.get("cloud_auto_sync_user_configured", False):
             self.config["cloud_auto_sync"] = True
-        self.config["background_ram_limit_mb"] = ResourceGovernor._normalize_ram_budget(
-            self.config.get("background_ram_limit_mb", 5120)
-        )
         self.api_key = unprotect_api_key(self.config)
         self.resource_governor = ResourceGovernor(
             max_ram_mb=int(self.config.get("background_ram_limit_mb", 5120)),
@@ -211,7 +242,6 @@ class ApplicationInitializationMixin:
         self._build_styles()
         self._build_layout()
         self._apply_theme()
-        self._refresh_chat_list()
         self._render_current_chat()
         self.show_page("chat")
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)

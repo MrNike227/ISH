@@ -2,6 +2,18 @@
 """Memory controls and editing methods for ISHApp."""
 from __future__ import annotations
 
+import re
+
+from app_configuration import CONFIG_PATH
+from app_helpers import atomic_json_save
+from intelligent_memory import (
+    add_or_update_memory,
+    edit_memory_entry as edit_memory_record,
+    normalize_memory_metadata,
+)
+from ui_dialogs import messagebox, simpledialog
+
+
 class MemoryInterfaceMixin:
     def _toggle_auto_memory(self) -> None:
         self.config["auto_memory"] = bool(self.auto_memory_var.get())
@@ -37,7 +49,7 @@ class MemoryInterfaceMixin:
         self.config["memory"] = memories
         self.config["memory_metadata"] = metadata
         active_count = 0
-        for index, (item, record) in enumerate(zip(memories, metadata), 1):
+        for index, (item, record) in enumerate(zip(memories, metadata, strict=True), 1):
             state = str(record.get("status", "active"))
             if state == "active":
                 active_count += 1

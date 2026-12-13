@@ -26,7 +26,10 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from secure_storage import DATA_BLOB as _DATA_BLOB, dpapi_transform as _dpapi_transform
+from secure_storage import DATA_BLOB, dpapi_transform as _dpapi_transform
+
+# Legacy public alias for callers that inspect the DPAPI structure.
+_DATA_BLOB = DATA_BLOB
 
 # Keep the remote table and AAD stable: existing encrypted ISH/MoyaIshka vault rows must remain decryptable.
 APP_UA = "ISH/4.2.9-cloud"

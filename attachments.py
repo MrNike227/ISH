@@ -41,7 +41,7 @@ def crop_box(start, end, size, display):
     x1, x2 = sorted((start[0], end[0]))
     y1, y2 = sorted((start[1], end[1]))
     box = tuple(round(max(0, min(value, bound)) * total / bound)
-                for value, bound, total in zip((x1, y1, x2, y2), display * 2, size * 2))
+                for value, bound, total in zip((x1, y1, x2, y2), display * 2, size * 2, strict=True))
     if box[2] - box[0] > 2 and box[3] - box[1] > 2:
         return box
     return None

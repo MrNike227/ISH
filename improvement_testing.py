@@ -601,6 +601,7 @@ def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) ->
     stream = __import__("io").StringIO()
     old_cwd = Path.cwd()
     original_meta_path = list(sys.meta_path)
+    original_path = list(sys.path)
     try:
         os.chdir(root)
         sys.path.insert(0, str(root))
@@ -616,7 +617,7 @@ def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) ->
         for module_name in project_modules:
             sys.modules.pop(module_name, None)
         loader = unittest.TestLoader()
-        suite = loader.discover(str(root / "tests"), pattern="test_*.py", top_level_dir=str(root))
+        suite = loader.discover(str(root / "tests"), pattern="test_*.py")
         test_result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
         result_data.update(
             passed=test_result.wasSuccessful() and test_result.testsRun > 0,
@@ -632,12 +633,11 @@ def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) ->
             os.chdir(old_cwd)
         except OSError:
             pass
-        try:
-            sys.meta_path = original_meta_path
-            if str(root) in sys.path:
-                sys.path.remove(str(root))
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(json.dumps(result_data, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            return 2
+        sys.meta_path = original_meta_path
+        sys.path[:] = original_path
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(result_data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except (OSError, ValueError, TypeError):
+        return 2
     return 0 if result_data.get("passed") else 1

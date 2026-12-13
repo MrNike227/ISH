@@ -2,8 +2,18 @@
 """Page builders and reusable form helpers for the ISH interface."""
 from __future__ import annotations
 
+import sys
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk
+from typing import Any
+
 from ai_router import STRATEGIES
+from app_configuration import APP_VERSION
+from improvement_delivery import default_install_root
 from resource_governor import PROFILES
+from secure_storage import unprotect_github_pr_token
+from self_improvement import editable_project_files, project_dir
 from ui_components import ModernSection, RoundedCard
 from workspace_ui import WorkspaceView
 
@@ -248,7 +258,7 @@ class UIPageMixin:
         }
         navigation = ttk.Frame(self.topbar, style="Sidebar.TFrame")
         navigation.grid(row=0, column=2, sticky="w", padx=6)
-        for key, (title, short) in self.nav_labels.items():
+        for key, (title, _short) in self.nav_labels.items():
             button = ttk.Button(navigation, text=title, style=f"Nav.{key}.TButton",
                                 command=lambda page=key: self.show_page(page), width=0)
             button.pack(side="left")

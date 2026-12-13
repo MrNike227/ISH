@@ -357,10 +357,11 @@ def build_dependency_context(
         names = imported_names.get(relative, []) if isinstance(imported_names, dict) else []
         if names:
             excerpts.append("Имена, импортируемые этим модулем: " + ", ".join(names[:20]))
-        import_lines = []
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Import, ast.ImportFrom)) and 1 <= node.lineno <= len(lines):
-                import_lines.append((node.lineno, lines[node.lineno - 1].strip()))
+        import_lines = [
+            (node.lineno, lines[node.lineno - 1].strip())
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and 1 <= node.lineno <= len(lines)
+        ]
         if import_lines:
             excerpts.append("Импорты: " + " | ".join(text for _, text in sorted(set(import_lines))[:10]))
         signatures = []
@@ -590,7 +591,8 @@ def build_function_call_graph(
                         if alias.name == "*":
                             continue
                         # A from-import may import a submodule rather than a symbol.
-                        submodule_path = module_to_path.get(f"{_module_name(imported_path) and _module_name(imported_path) + '.' or ''}{alias.name}")
+                        parent = _module_name(imported_path)
+                        submodule_path = module_to_path.get(f"{parent}.{alias.name}" if parent else alias.name)
                         if submodule_path:
                             aliases_by_path[relative][alias.asname or alias.name] = ("module", submodule_path)
 

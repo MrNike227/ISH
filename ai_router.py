@@ -36,6 +36,16 @@ def requires_local(settings):
                 settings.get("smart_routing_preference") == "privacy" or settings.get("images"))
 
 
+def sensitive_text(text: str) -> bool:
+    return bool(_PRIVATE.search(text))
+
+
+def sensitive_request(mode, messages, settings):
+    return mode == "Авто" and settings.get("smart_routing_enabled") and (
+        settings.get("sensitive_input") or any(sensitive_text(str(m.get("content", ""))) for m in messages)
+    )
+
+
 def route(mode, messages, settings):
     if requires_local(settings):
         return ("local",), "автономный или приватный запрос"
@@ -48,7 +58,7 @@ def route(mode, messages, settings):
     cloud, local = ("online", "local"), ("local", "online")
     if not settings.get("smart_routing_enabled"):
         return cloud, "обычный порядок"
-    if any(_PRIVATE.search(str(m.get("content", ""))) for m in messages):
+    if sensitive_request(mode, messages, settings):
         order = local if settings.get("allow_sensitive_cloud_fallback") else ("local",)
         return order, "возможны личные данные"
     pref = settings.get("smart_routing_preference", "balanced")

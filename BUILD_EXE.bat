@@ -161,6 +161,7 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --hidden-import=cryptography.hazmat.primitives.kdf.scrypt ^
   --hidden-import=cryptography.hazmat.bindings._rust ^
   --copy-metadata cryptography ^
+  --copy-metadata reportlab --copy-metadata pygments --copy-metadata pypdfium2 --copy-metadata tkinterdnd2 ^
   --hidden-import=pyaudio --hidden-import=pythoncom --hidden-import=pywintypes ^
   --hidden-import=win32com.client --hidden-import=pyttsx3.drivers.sapi5 ^
   --hidden-import=piper --hidden-import=onnxruntime.capi.onnxruntime_pybind11_state main.py

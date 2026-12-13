@@ -12,14 +12,18 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from app_configuration import APP_VERSION, CONFIG_PATH, DATA_DIR, MAX_ATTACHMENT_CHARS
+from conversation_store import load_json
 from ocr_support import (
-    OCR_MODEL_FILENAME,
-    OCR_DET_MODEL_FILENAME,
     ensure_ocr_model,
-    is_valid_ocr_model,
     is_valid_ocr_detector_model,
+    is_valid_ocr_model,
+    OCR_DET_MODEL_FILENAME,
+    OCR_MODEL_FILENAME,
     recognize_text,
 )
+from temporary_storage import resolve_container_root
+
 
 MAX_PNG_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_PNG_IMAGE_PIXELS = 25_000_000
@@ -52,25 +56,27 @@ def prepare_source_workspace() -> Path:
         if (source_root / "main.py").is_file():
             shutil.rmtree(legacy_workspace, ignore_errors=True)
     source_root.parent.mkdir(parents=True, exist_ok=True)
-    if not (source_root / "main.py").exists():
-        bundled_files = [
-            "ai_router.py", "attachments.py", "chat_stream.py", "chat_tools.py", "offline.py", "workspace_store.py", "workspace_ui.py", "architecture_knowledge.py",
-            "tests/test_ai_router.py", "tests/test_architecture_knowledge.py", "tests/test_chat_features.py", "tests/test_research_settings_shutdown.py",
-            "main.py", "shared_knowledge.py", "ocr_support.py", "prepare_ocr_models.py", "conversation_store.py", "secure_storage.py", "app_runtime.py", "backup_interface.py", "chat_interface.py", "cloud_interface.py", "memory_interface.py", "plugin_interface.py", "research_interface.py", "self_improvement_interface.py", "settings_interface.py", "ui_components.py", "ui_dialogs.py", "update_interface.py", "voice_interface.py", "app_configuration.py", "app_helpers.py", "app_startup.py", "app_initialization_interface.py", "app_lifecycle_interface.py", "model_settings_interface.py", "ui_pages_interface.py", "ui_theme_interface.py", "temporary_storage.py", "windows_control.py", "voice_assistant.py", "voice_manager.py", "auto_memory.py", "intelligent_memory.py", "backup_manager.py", "backup_cloud.py", "context_engine.py", "improvement_delivery.py", "github_pr.py",
-            "avatar_widget.py", "plugin_manager.py", "self_improvement.py", "improvement_verification.py", "improvement_testing.py", "windows_sandbox.py", "background_developer.py", "module_dependency_analyzer.py", "updater.py",
-            "updater_helper.py", "web_research.py", "cloud_sync.py", "google_drive_sync.py", "resource_governor.py", "supabase_backup.py", "requirements.txt", "requirements_voice.txt", "START.bat",
-            "BUILD_EXE.bat", "prepare_python_runtime.py", "verify_pe_dependencies.py", "package_onedir.py", "TEST_WINDOWS10.ps1", "INSTALL_OPTIONAL_DOCS.bat", "INSTALL_VOICE.bat",
-            "INSTALLER.iss", "README_RU.md", "SUPABASE_SETUP_RU.md", "SHARED_KNOWLEDGE_SETUP_RU.md", "GOOGLE_DRIVE_SETUP_RU.md", "CHANGELOG_RU.md", "PLAN_4.3.4_RU.md", "PLAN_4.3.5_RU.md", "PLAN_4.3.6_RU.md", "licenses/APACHE-2.0.txt", "sql/shared_knowledge.sql", "LICENSE.txt", "THIRD_PARTY_NOTICES.md", "licenses/GPL-3.0.txt",
-            "app_icon.ico", "app_icon.png", "app_icon_256.png", "app_icon_128.png", "app_icon_64.png", "app_icon_32.png", "app_icon_16.png",
-            "tests/test_shared_knowledge.py", "tests/test_core.py", "tests/test_secure_storage.py", "tests/test_improvement_verification.py", "tests/test_interface_modules.py", "tests/test_extensions.py", "tests/test_backup_manager.py", "tests/test_backup_cloud.py", "tests/test_context_engine.py", "tests/test_onedir_update.py", "tests/test_web_research.py", "tests/test_voice_manager.py", "tests/test_cloud_sync.py", "tests/test_resource_governor.py", "tests/test_google_drive_sync.py", "tests/test_build_release.py", "tests/test_improvement_delivery.py", "tests/test_improvement_testing.py", "tests/test_windows_sandbox.py", "tests/test_intelligent_memory.py", "tests/test_supabase_backup.py", "tests/test_background_developer.py", "tests/test_module_dependency_analyzer.py", "tests/test_github_pr.py", "tests/test_multi_file_diff_recovery.py", "tests/test_import_organization.py", "tests/test_temporary_storage.py", "tests/test_png_ocr.py",
-            "hooks/hook-cryptography.py", ".github/workflows/release.yml", "sql/supabase_setup.sql",
-        ]
-        for relative in bundled_files:
-            src = resource_path(f"source_project/{relative}")
-            if src.is_file():
-                dest = source_root / relative
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest)
+    bundled_files = [
+        "ai_router.py", "attachments.py", "chat_stream.py", "chat_tools.py", "offline.py", "workspace_store.py", "workspace_ui.py", "architecture_knowledge.py",
+        "tests/test_ai_router.py", "tests/test_architecture_knowledge.py", "tests/test_chat_features.py", "tests/test_research_settings_shutdown.py",
+        "main.py", "version_info.txt", "shared_knowledge.py", "ocr_support.py", "prepare_ocr_models.py", "conversation_store.py", "secure_storage.py", "app_runtime.py", "backup_interface.py", "chat_interface.py", "cloud_interface.py", "memory_interface.py", "plugin_interface.py", "research_interface.py", "self_improvement_interface.py", "settings_interface.py", "ui_components.py", "ui_dialogs.py", "update_interface.py", "voice_interface.py", "app_configuration.py", "app_helpers.py", "app_startup.py", "app_initialization_interface.py", "app_lifecycle_interface.py", "model_settings_interface.py", "ui_pages_interface.py", "ui_theme_interface.py", "temporary_storage.py", "windows_control.py", "voice_assistant.py", "voice_manager.py", "auto_memory.py", "intelligent_memory.py", "backup_manager.py", "backup_cloud.py", "context_engine.py", "improvement_delivery.py", "github_pr.py",
+        "avatar_widget.py", "plugin_manager.py", "self_improvement.py", "improvement_verification.py", "improvement_testing.py", "windows_sandbox.py", "background_developer.py", "module_dependency_analyzer.py", "updater.py",
+        "updater_helper.py", "web_research.py", "cloud_sync.py", "google_drive_sync.py", "resource_governor.py", "supabase_backup.py", "requirements.txt", "requirements_voice.txt", "START.bat",
+        "BUILD_EXE.bat", "prepare_python_runtime.py", "verify_pe_dependencies.py", "package_onedir.py", "TEST_WINDOWS10.ps1", "INSTALL_OPTIONAL_DOCS.bat", "INSTALL_VOICE.bat",
+        "INSTALLER.iss", "README_RU.md", "SUPABASE_SETUP_RU.md", "SHARED_KNOWLEDGE_SETUP_RU.md", "GOOGLE_DRIVE_SETUP_RU.md", "CHANGELOG_RU.md", "PLAN_4.3.4_RU.md", "PLAN_4.3.5_RU.md", "PLAN_4.3.6_RU.md", "licenses/APACHE-2.0.txt", "sql/shared_knowledge.sql", "LICENSE.txt", "THIRD_PARTY_NOTICES.md", "licenses/GPL-3.0.txt",
+        "app_icon.ico", "app_icon.png", "app_icon_256.png", "app_icon_128.png", "app_icon_64.png", "app_icon_32.png", "app_icon_16.png",
+        "tests/test_shared_knowledge.py", "tests/test_core.py", "tests/test_secure_storage.py", "tests/test_improvement_verification.py", "tests/test_interface_modules.py", "tests/test_extensions.py", "tests/test_backup_manager.py", "tests/test_backup_cloud.py", "tests/test_context_engine.py", "tests/test_onedir_update.py", "tests/test_web_research.py", "tests/test_voice_manager.py", "tests/test_cloud_sync.py", "tests/test_resource_governor.py", "tests/test_google_drive_sync.py", "tests/test_build_release.py", "tests/test_improvement_delivery.py", "tests/test_improvement_testing.py", "tests/test_windows_sandbox.py", "tests/test_intelligent_memory.py", "tests/test_supabase_backup.py", "tests/test_background_developer.py", "tests/test_module_dependency_analyzer.py", "tests/test_github_pr.py", "tests/test_multi_file_diff_recovery.py", "tests/test_import_organization.py", "tests/test_temporary_storage.py", "tests/test_png_ocr.py",
+        "hooks/hook-cryptography.py", ".github/workflows/release.yml", "sql/supabase_setup.sql",
+    ]
+    # Repair incomplete workspaces without overwriting local edits.
+    for relative in bundled_files:
+        dest = source_root / relative
+        if dest.exists() or dest.is_symlink() or dest.parent.is_symlink():
+            continue
+        src = resource_path(f"source_project/{relative}")
+        if src.is_file():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
     os.environ["ISH_PROJECT_DIR"] = str(source_root)
     os.environ["MOYA_PROJECT_DIR"] = str(source_root)  # legacy plugin compatibility
     return source_root
@@ -195,15 +201,17 @@ def _scan_page(path, index):
         raise RuntimeError("Для сканов PDF установите pypdfium2.") from exc
     with _PDF_LOCK, pdfium.PdfDocument(str(path)) as pdf:
         page = pdf[index]
-        width, height = page.get_size()
-        if min(width, height) <= 0:
-            raise RuntimeError("Некорректный размер страницы PDF.")
-        scale = min(2.5, 4000 / max(width, height))
-        bitmap = page.render(scale=scale)
         try:
-            image = bitmap.to_pil().convert("RGB")
+            width, height = page.get_size()
+            if min(width, height) <= 0:
+                raise RuntimeError("Некорректный размер страницы PDF.")
+            scale = min(2.5, 4000 / max(width, height))
+            bitmap = page.render(scale=scale)
+            try:
+                image = bitmap.to_pil().convert("RGB")
+            finally:
+                bitmap.close()
         finally:
-            bitmap.close()
             page.close()
     return image_text(image)
 
@@ -211,7 +219,9 @@ def _scan_page(path, index):
 def read_attachment(path: Path, *, cancel=None, progress=None) -> str:
     suffix = path.suffix.lower()
     if suffix in {".txt", ".md", ".csv", ".json", ".py", ".log", ".xml", ".html", ".htm", ".yaml", ".yml", ".ini", ".sql"}:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        # One extra character distinguishes a full file from a truncated one.
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            text = stream.read(MAX_ATTACHMENT_CHARS + 1)
     elif suffix == ".pdf":
         try:
             from pypdf import PdfReader  # type: ignore

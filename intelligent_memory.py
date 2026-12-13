@@ -194,14 +194,21 @@ def normalize_memory_metadata(
         if not text:
             continue
         old = raw_metadata[index] if index < len(raw_metadata) and isinstance(raw_metadata[index], dict) else {}
-        inferred = _new_metadata(text, source="legacy", now=now)
+        # Avoid generating UUIDs, timestamps and inferred values on every
+        # lookup for records that have already been classified and saved.
+        complete = (all(isinstance(old.get(k), str) and old[k]
+                        for k in ("id", "category", "created_at", "updated_at", "source"))
+                    and all(isinstance(old.get(k), str) for k in ("slot_key", "expires_at", "superseded_by"))
+                    and isinstance(old.get("importance"), int))
+        inferred = ({"importance": 3, "expires_at": "", "slot_key": "", "superseded_by": ""}
+                    if complete else _new_metadata(text, source="legacy", now=now))
         record = dict(inferred)
         for key in ("id", "category", "created_at", "updated_at", "expires_at", "source", "slot_key", "superseded_by"):
             if isinstance(old.get(key), str) and old.get(key):
                 record[key] = old[key][:100] if key in {"id", "source", "slot_key", "superseded_by"} else old[key][:64] if key in {"created_at", "updated_at", "expires_at"} else old[key][:60]
         try:
             record["importance"] = max(1, min(5, int(old.get("importance", inferred["importance"]))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             record["importance"] = inferred["importance"]
         status = str(old.get("status", "active"))
         record["status"] = status if status in {"active", "superseded", "expired"} else "active"
@@ -292,7 +299,7 @@ def merge_memory_data(
     remote_texts, remote_details = normalize_memory_metadata(remote_memories, remote_metadata)
     merged: dict[str, tuple[str, dict[str, Any]]] = {}
     for texts, details in ((local_texts, local_details), (remote_texts, remote_details)):
-        for text, record in zip(texts, details):
+        for text, record in zip(texts, details, strict=True):
             key = text.casefold()
             previous = merged.get(key)
             if previous is None:
@@ -319,8 +326,7 @@ def merge_memory_data(
     return [item[0] for item in ordered], [item[1] for item in ordered]
 
 
-def _lexical_score(text: str, query: str) -> float:
-    query_tokens = _expanded_tokens(query)
+def _lexical_score(text: str, query_tokens: set[str], normalized_query: str) -> float:
     if not query_tokens:
         return 0.0
     memory_tokens = _expanded_tokens(text)
@@ -330,7 +336,6 @@ def _lexical_score(text: str, query: str) -> float:
     else:
         score = 0.55 * len(overlap) / max(1, len(query_tokens))
         score += 0.45 * len(overlap) / max(1, len(memory_tokens))
-    normalized_query = re.sub(r"\s+", " ", query.casefold()).strip()
     if len(normalized_query) >= 5 and normalized_query in text.casefold():
         score = max(score, 1.0)
     return min(1.0, score)
@@ -412,7 +417,7 @@ def _embed_texts(ollama_url: str, model: str, texts: list[str], timeout: float =
 def _cosine(left: list[float], right: list[float]) -> float:
     if not left or len(left) != len(right):
         return 0.0
-    dot = sum(a * b for a, b in zip(left, right))
+    dot = sum(a * b for a, b in zip(left, right, strict=True))
     left_norm = math.sqrt(sum(a * a for a in left))
     right_norm = math.sqrt(sum(b * b for b in right))
     if left_norm <= 1e-12 or right_norm <= 1e-12:
@@ -439,13 +444,15 @@ def select_memory_records(
     texts, details = normalize_memory_metadata(memories, metadata)
     now = _now()
     active: list[tuple[str, dict[str, Any], float]] = []
-    for text, record in zip(texts, details):
+    query_tokens = _expanded_tokens(query)
+    normalized_query = " ".join(query.casefold().split())
+    for text, record in zip(texts, details, strict=True):
         if record.get("status") != "active" or contains_sensitive_data(text):
             continue
         expiry = _parse_time(record.get("expires_at"))
         if expiry and expiry <= now:
             continue
-        lexical = _lexical_score(text, query)
+        lexical = _lexical_score(text, query_tokens, normalized_query)
         active.append((text, record, lexical))
     if not active:
         return []
@@ -469,9 +476,10 @@ def select_memory_records(
         generated = _embed_texts(str(ollama_url), model, pending)
         if generated and len(generated) == len(pending):
             query_vector = generated[0]
-            for key, vector in zip(pending_keys[1:], generated[1:]):
+            for key, vector in zip(pending_keys[1:], generated[1:], strict=True):
                 vectors[key] = vector
-            _save_cache(cache_file, model, vectors)
+            if len(generated) > 1:
+                _save_cache(cache_file, model, vectors)
         else:
             query_vector = None
         if query_vector is None and query_vector_hash in vectors:

@@ -9,7 +9,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from ai_router import requires_local, route, routing_settings
+from ai_router import requires_local, route, routing_settings, sensitive_request, sensitive_text
 from attachments import AttachmentMixin, Draft, text_dialog
 from chat_stream import Generation, Stopped
 from offline import local_url
@@ -87,6 +87,7 @@ class ChatToolsMixin(AttachmentMixin):
             self.prompt_drafts[old] = self.input_box.get("1.0", "end-1c")
             self.input_box.delete("1.0", "end")
             self.input_box.insert("1.0", self.prompt_drafts.pop(cid, ""))
+            self.input_box.edit_reset()
             self.current_chat_id = cid
         self._sync_draft()
         self._render_current_chat()
@@ -184,24 +185,30 @@ class ChatToolsMixin(AttachmentMixin):
     def _update_route_hint(self, event=None):
         if not hasattr(self, "chat_subtitle_label"):
             return
+        if getattr(self, "_route_delay", None):
+            self.root.after_cancel(self._route_delay)
+            self._route_delay = None
+        if event is not None:
+            self._route_delay = self.root.after(180, self._update_route_hint)
+            return
         opts = self.store.options(self.current_chat_id)
         temporary = self.store.is_temporary(self.current_chat_id)
         params = dict(routing_settings(self.config), api_key=self.api_key, temporary=temporary,
                       latencies=self.latencies)
         draft = self.drafts.get(self.current_chat_id)
         params["images"] = draft.images() if draft else []
-        history = self.store.get_messages(self.current_chat_id, limit=31)
-        messages = [{"role": row["role"], "content": row["content"]} for row in history]
+        params["resource_pressure"] = self.resource_governor.last_snapshot.system_pressure
+        params["sensitive_input"] = getattr(self, "_history_sensitive", False)
         text = self.input_box.get("1.0", "end").strip()
         if self.pending_attachment:
             text += "\n" + self.pending_attachment[1]
-        messages.append({"role": "user", "content": text})
+        messages = [{"role": "user", "content": text}]
         order, reason = route(self.chat_mode_var.get(), messages, params)
         title = "Локально" if order[0] == "local" else "Облако"
         privacy = "Временный · " if temporary else "Без синхронизации · " if opts["excluded"] else ""
         self.chat_subtitle_label.configure(text=f"{privacy}{title} · {reason}")
 
-    def _begin_reply(self, prompt, *, web="", through=None, images=None):
+    def _begin_reply(self, prompt, *, web="", through=None, images=None, sensitive_input=False):
         cid = self.current_chat_id
         mode = self.chat_mode_var.get()
         self.config["mode"] = mode
@@ -225,7 +232,9 @@ class ChatToolsMixin(AttachmentMixin):
             if not local_url(settings.get("ollama_url", "")):
                 self._set_status("Для локального режима укажи адрес Ollama на этом компьютере.")
                 return
-        if web and route(mode, messages, settings)[0] == ("local",) and settings.get("api_key"):
+        settings["sensitive_input"] = sensitive_input or sensitive_text(prompt)
+        if mode == "Только локально" or sensitive_request(mode, messages, settings):
+            settings.update(memory_semantic_enabled=False, memory_cache_path=None)
             web = ""
         if web and settings["confirm_online"] and text_dialog(
                 self.root, "Запрос поисковой системе", web, "Искать", False) is None:

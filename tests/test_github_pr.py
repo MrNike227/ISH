@@ -3,7 +3,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from github_pr import (GitHubProposalError, create_draft_pull_request, create_draft_pull_request_from_bundle, load_tested_proposal_bundle)
 from improvement_delivery import save_multi_change_bundle

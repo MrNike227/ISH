@@ -256,3 +256,151 @@ class ChatFlowTests(unittest.TestCase):
         for module in root.glob("*.py"):
             self.assertIn(module.name, bundled)
             self.assertIn(f'"{module.name}"', workspace)
+
+
+class RegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_partial_workspace_repaired_without_replacing_changes(self):
+        import app_helpers
+        bundle = self.root / "source_project"
+        bundle.mkdir()
+        (bundle / "main.py").write_text("original")
+        (bundle / "ai_router.py").write_text("module")
+        with (
+            patch.dict(os.environ, {}),
+            patch("app_helpers.sys.frozen", True, create=True),
+            patch("app_helpers.DATA_DIR", self.root),
+            patch("app_helpers.resource_path", side_effect=lambda name: self.root / name),
+            patch("app_helpers.resolve_container_root", return_value=self.root),
+        ):
+            workspace = app_helpers.prepare_source_workspace()
+            (workspace / "main.py").write_text("modified")
+            (workspace / "ai_router.py").unlink()
+            self.assertEqual(app_helpers.prepare_source_workspace(), workspace)
+            self.assertEqual((workspace / "main.py").read_text(), "modified")
+            self.assertEqual((workspace / "ai_router.py").read_text(), "module")
+
+    def test_last_answer_and_snapshot_use_bounded_queries(self):
+        store = Store(self.root / "chats.db")
+        self.addCleanup(store.close)
+        empty = store.create_conversation()
+        cid = store.create_conversation()
+        store.set_options(cid, folder="Тест")
+        store.set_options(empty, folder="Тест")
+        store.add_message(cid, "assistant", "1")
+        store.add_message(cid, "assistant", "2")
+        store.add_message(cid, "user", "3")
+        self.assertEqual(store.last_answer(empty), "")
+        self.assertEqual(store.last_answer(cid), "2")
+        self.assertEqual(store.folders(), ["Тест"])
+        statements = []
+        store.db.set_trace_callback(statements.append)
+        snapshot = {c["id"]: c["messages"] for c in store.sync_conversations()}
+        self.assertEqual(len(statements), 1)
+        self.assertEqual(snapshot[empty], [])
+        self.assertEqual([m["content"] for m in snapshot[cid]], ["1", "2", "3"])
+        self.assertFalse(store.has_temporary_chats())
+        temp = store.create_temporary()
+        self.assertTrue(store.has_temporary_chats())
+        store.add_message(temp, "assistant", "4")
+        self.assertEqual(store.last_answer(temp), "4")
+        self.assertNotIn(temp, {c["id"] for c in store.sync_conversations()})
+
+    def test_invalid_persisted_numbers_are_recovered(self):
+        from app_configuration import normalize_config
+        config = dict(background_cpu_limit_percent="abc", background_ram_limit_mb=None, model_idle_minutes=-1,
+                      temperature=float("nan"), font_size="14", research_interval_hours=float("inf"),
+                      plugins_enabled="false", background_min_available_ram_mb="8192", memory=["мысль"])
+        normalize_config(config)
+        self.assertEqual(config["background_cpu_limit_percent"], 85)
+        self.assertEqual(config["background_ram_limit_mb"], 5120)
+        self.assertEqual(config["temperature"], 0.7)
+        self.assertEqual(config["model_idle_minutes"], 0)
+        self.assertEqual(config["font_size"], 14)
+        self.assertEqual(config["research_interval_hours"], 3)
+        self.assertFalse(config["plugins_enabled"])
+        self.assertEqual(config["memory"], ["мысль"])
+
+    def test_large_text_attachment_reads_only_the_requested_prefix(self):
+        from app_configuration import MAX_ATTACHMENT_CHARS
+        stream = Mock()
+        stream.read.return_value = "ы" * (MAX_ATTACHMENT_CHARS + 1)
+        with patch("pathlib.Path.open") as opener:
+            opener.return_value.__enter__.return_value = stream
+            content = read_attachment(self.root / "big.log")
+        stream.read.assert_called_once_with(MAX_ATTACHMENT_CHARS + 1)
+        self.assertIn("сокращён", content)
+        self.assertEqual(content.count("ы"), MAX_ATTACHMENT_CHARS)
+
+    def test_memory_query_processed_once_and_metadata_preserved(self):
+        import intelligent_memory as memory
+        query = "любимый язык?"
+        facts, metadata = memory.normalize_memory_metadata(["Мой любимый язык Python", "Название проекта ISH"])
+        with (
+            patch.object(memory, "_expanded_tokens", wraps=memory._expanded_tokens) as tokenize,
+            patch.object(memory, "_new_metadata", side_effect=AssertionError("unexpected migration")),
+        ):
+            self.assertEqual(memory.normalize_memory_metadata(facts, metadata), (facts, metadata))
+            matches = memory.select_memory_records(facts, metadata, query, semantic_enabled=False)
+        self.assertEqual(matches[0]["text"], facts[0])
+        self.assertEqual(sum(call.args == (query,) for call in tokenize.call_args_list), 1)
+
+    def test_chat_hint_does_not_read_history_on_keypress(self):
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.chat_subtitle_label = Mock()
+        app.root = Mock()
+        app.store = Mock()
+        app.store.options.return_value = dict(excluded=False)
+        app.store.is_temporary.return_value = False
+        app.root.after.return_value = "timer"
+        app.resource_governor = ResourceGovernor()
+        app.config = {}
+        app.api_key = "dummy"
+        app.current_chat_id = "1"
+        app.latencies, app.drafts = {}, {}
+        app.pending_attachment = None
+        app.input_box = Mock()
+        app.input_box.get.return_value = "анализ"
+        app.chat_mode_var = Mock()
+        app.chat_mode_var.get.return_value = "Авто"
+        app._history_sensitive = True
+        app._update_route_hint(object())
+        app._update_route_hint(object())
+        app.store.options.assert_not_called()
+        app._update_route_hint()
+        app.store.get_messages.assert_not_called()
+        self.assertIn("Локально", app.chat_subtitle_label.configure.call_args.kwargs["text"])
+
+    def test_sensitive_web_search_blocked_even_without_cloud_key(self):
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.chat_mode_var = Mock()
+        app.chat_mode_var.get.return_value = "Авто"
+        app.config, app.latencies = {}, {}
+        app.store = Mock()
+        app.store.options.return_value = {"excluded": False}
+        app.store.is_temporary.return_value = False
+        app.events = queue.Queue()
+        app.current_chat_id = "1"
+        app.resource_governor = ResourceGovernor()
+        app.api_key = ""
+        app.avatar = None
+        app.send_button, app.status_var = Mock(), Mock()
+        app._build_api_messages = Mock(return_value=[dict(role="user", content="вопрос")])
+        with patch("chat_tools.threading.Thread") as thread, patch("chat_tools.text_dialog") as dialog:
+            app._begin_reply("мой пароль", web="поиск")
+            dialog.assert_not_called()
+            self.assertEqual(thread.call_args.kwargs["target"], app._reply_worker)
+            self.assertFalse(thread.call_args.kwargs["args"][1]["memory_semantic_enabled"])
+
+    def test_failed_event_reschedules_queue(self):
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.root, app.events = Mock(), queue.Queue()
+        app._database_restore_in_progress = False
+        app.events.put(("test_result", ()))
+        with self.assertRaises(ValueError):
+            app._process_events()
+        app.root.after.assert_called_once_with(100, app._process_events)

@@ -2,10 +2,44 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
-from ai_router import requires_local
-from chat_stream import Stopped, request_chat
-from chat_tools import ChatToolsMixin, add_code
+import os
+import queue
+import re
+import sys
+import threading
+import tkinter as tk
+from datetime import datetime
+from pathlib import Path
+from tkinter import filedialog, ttk
+from typing import Any
+
+from ai_router import requires_local, sensitive_text
+from app_configuration import APP_VERSION, CONFIG_PATH, MAX_CONTEXT_MESSAGES
+from app_helpers import atomic_json_save, extract_openai_content, normalize_url, post_json
+from auto_memory import extract_memory_candidate
+from chat_stream import request_chat, Stopped
+from chat_tools import add_code, ChatToolsMixin
+from cloud_sync import snapshot_digest
+from context_engine import trim_conversation_context
+from conversation_store import now_iso, pretty_time
+from improvement_delivery import (
+    build_improvement_chat_context,
+    default_install_root,
+    ensure_install_layout,
+    save_chat_improvement_idea,
+    save_improvement_suggestions,
+)
+from intelligent_memory import (
+    add_or_update_memory,
+    MEMORY_CONTEXT_END,
+    MEMORY_CONTEXT_START,
+    select_memory_records,
+)
 from ui_components import RoundedCard
+from ui_dialogs import messagebox, simpledialog
+from updater_helper import ensure_install_dir_writable
+from voice_manager import VOICE_CATALOG
+from windows_control import handle_voice_command
 
 
 class ChatInterfaceMixin(ChatToolsMixin):
@@ -99,7 +133,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
         try:
             left = tuple(int(start[index:index + 2], 16) for index in (1, 3, 5))
             right = tuple(int(end[index:index + 2], 16) for index in (1, 3, 5))
-            values = tuple(round(a + (b - a) * ratio) for a, b in zip(left, right))
+            values = tuple(round(a + (b - a) * ratio) for a, b in zip(left, right, strict=True))
             return "#" + "".join(f"{value:02x}" for value in values)
         except (TypeError, ValueError):
             return end
@@ -200,14 +234,14 @@ class ChatInterfaceMixin(ChatToolsMixin):
         widget.bind("<Button-3>", self._chat_context_menu)
         widget.bind("<Enter>", lambda _event, chat_id=identifier: self._set_chat_card_visual(chat_id, True))
         widget.bind("<Leave>", lambda _event, chat_id=identifier: self._set_chat_card_visual(chat_id, False))
-        setattr(widget, "_moya_chat_id", identifier)
+        widget._moya_chat_id = identifier
 
     def _refresh_chat_list(self) -> None:
         if not hasattr(self, "chat_list_canvas"):
             return
         rows = self.store.list_conversations(self.search_var.get())
         if hasattr(self, "folder_combo"):
-            folders = sorted({row["folder"] for row in self.store.list_conversations() if row["folder"]})
+            folders = self.store.folders()
             self.folder_combo.configure(values=["Все папки", *folders])
             if self.folder_var.get() not in folders:
                 self.folder_var.set("Все папки")
@@ -394,6 +428,10 @@ class ChatInterfaceMixin(ChatToolsMixin):
             self.current_chat_id, before_id=messages[0]["id"], limit=1) else "disabled")
         self.newer_button.configure(state="normal" if self.page_stack else "disabled")
         self.page_first = messages[0]["id"] if messages else None
+        if before is None:
+            self._history_sensitive = any(
+                sensitive_text(row["content"]) for row in messages[-(MAX_CONTEXT_MESSAGES - 1):]
+            )
         self._update_route_hint()
         if not messages:
             assistant_name = self.config.get("assistant_name", "ISH")
@@ -621,7 +659,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
                 threading.Thread(target=self._speak_safely, args=(plugin_response,), daemon=True).start()
             return
         self._render_current_chat()
-        self._begin_reply(prompt, images=images)
+        self._begin_reply(prompt, images=images, sensitive_input=had_attachment and sensitive_text(content))
         if idea_saved:
             self._set_status("Готовлю ответ · идея сохранена для самоанализа")
 
@@ -686,10 +724,13 @@ class ChatInterfaceMixin(ChatToolsMixin):
         return prepared
 
     def _build_api_messages(self, conversation_id: str, *, through=None) -> list[dict[str, str]]:
-        history: list[dict[str, str]] = []
-        for row in self.store.get_message_page(conversation_id, before_id=through + 1 if through else None, limit=MAX_CONTEXT_MESSAGES):
-            if row["role"] in ("user", "assistant"):
-                history.append({"role": row["role"], "content": row["content"]})
+        history = [
+            {"role": row["role"], "content": row["content"]}
+            for row in self.store.get_message_page(
+                conversation_id, before_id=through + 1 if through else None, limit=MAX_CONTEXT_MESSAGES
+            )
+            if row["role"] in ("user", "assistant")
+        ]
         current_query = next(
             (item["content"] for item in reversed(history) if item["role"] == "user"), ""
         )
@@ -1527,7 +1568,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self._set_status("Проверка завершена")
         except queue.Empty:
             pass
-        if self.root.winfo_exists():
-            self.root.after(100, self._process_events)
+        finally:
+            # One failed UI handler must not stop all future background replies.
+            if self.root.winfo_exists():
+                self.root.after(100, self._process_events)
 
 

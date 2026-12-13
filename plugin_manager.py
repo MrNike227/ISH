@@ -19,7 +19,10 @@ class PluginManager:
         self.enabled_python = enabled_python
         self.disabled_file = self.base_dir / "disabled_plugins.json"
         try:
-            self.disabled = set(json.loads(self.disabled_file.read_text(encoding="utf-8")))
+            names = json.loads(self.disabled_file.read_text(encoding="utf-8"))
+            if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+                raise ValueError("Повреждён список отключённых плагинов")
+            self.disabled = set(names)
         except FileNotFoundError:
             self.disabled = set()
         except (OSError, ValueError, TypeError):

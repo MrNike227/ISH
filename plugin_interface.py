@@ -2,6 +2,17 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from app_configuration import CONFIG_PATH, DATA_DIR
+from app_helpers import atomic_json_save
+from improvement_delivery import resolve_updates_directory
+from ui_dialogs import messagebox, simpledialog
+
+
 class PluginInterfaceMixin:
     def _updates_directory(self) -> Path:
         return resolve_updates_directory(

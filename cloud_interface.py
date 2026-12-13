@@ -2,6 +2,29 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import json
+import threading
+import uuid
+from typing import Any
+
+from app_configuration import CLOUD_SESSION_PATH, CONFIG_PATH, GOOGLE_DRIVE_SESSION_PATH, normalize_config
+from app_helpers import atomic_json_save
+from cloud_sync import (
+    CloudSyncError,
+    decrypt_vault,
+    delete_protected_session,
+    encrypt_vault,
+    save_protected_session,
+    snapshot_digest,
+    SupabaseCloudClient,
+)
+from conversation_store import now_iso
+from google_drive_sync import GoogleDriveVaultClient
+from intelligent_memory import merge_memory_data
+from resource_governor import ResourceGovernor
+from ui_dialogs import messagebox
+
+
 class CloudInterfaceMixin:
     # ---------- cloud vault and resource-aware background work ----------
     @staticmethod
@@ -241,24 +264,8 @@ class CloudInterfaceMixin:
             self._schedule_cloud_sync_periodic()
 
     def _build_cloud_snapshot(self) -> dict[str, Any]:
-        conversations: list[dict[str, Any]] = []
-        for conversation in self.store.list_conversations():
-            if conversation["excluded"] or self.store.is_temporary(conversation["id"]):
-                continue
-            item = {key: conversation[key] for key in ("id", "title", "created_at", "updated_at")}
-            item["messages"] = [
-                {key: row[key] for key in ("sync_id", "role", "content", "source", "created_at")}
-                for row in self.store.get_messages(str(conversation["id"]))
-            ]
-            conversations.append(item)
-        safe_preference_keys = (
-            "assistant_name", "role", "personality", "style", "instructions", "mode",
-            "online_url", "online_model", "ollama_url", "ollama_model", "temperature",
-            "theme", "font_family", "font_size", "auto_memory", "memory_semantic_enabled", "memory_embedding_model", "voice_tts", "voice_engine",
-            "tts_voice_id", "plugins_enabled", "web_search_enabled", "auto_search_current",
-            "use_research_library", "research_auto_enabled", "research_topics",
-            "research_interval_hours", "research_results_limit", "research_fetch_pages",
-        )
+        conversations = self.store.sync_conversations()
+        safe_preference_keys = self._cloud_preference_keys()
         preferences = {key: self.config.get(key) for key in safe_preference_keys if key in self.config}
         return {
             "schema_version": 1,
@@ -338,6 +345,7 @@ class CloudInterfaceMixin:
             for key, value in preferences.items():
                 if key in allowed:
                     self.config[key] = value
+            normalize_config(self.config)
             self.config["cloud_modified_at"] = remote_config_time
             try:
                 self._reload_settings_controls()

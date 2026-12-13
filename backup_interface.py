@@ -2,7 +2,54 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import shutil
+import sys
 import tempfile
+import threading
+import tkinter as tk
+from datetime import datetime
+from pathlib import Path
+from tkinter import filedialog, ttk
+from typing import Any
+
+from app_configuration import (
+    APP_VERSION,
+    BACKUP_SUPABASE_UPLOAD_QUEUE_PATH,
+    BACKUP_UPLOAD_QUEUE_PATH,
+    CLOUD_SESSION_PATH,
+    CONFIG_PATH,
+    DATA_DIR,
+    DB_PATH,
+    default_backup_directory,
+    DEFAULT_CONFIG,
+    GOOGLE_DRIVE_SESSION_PATH,
+    normalize_config,
+)
+from app_helpers import atomic_json_save
+from backup_cloud import (
+    BackupEncryptionError,
+    decrypt_backup_file,
+    encrypt_backup_file,
+    sha256_file as backup_sha256_file,
+)
+from backup_manager import (
+    copy_verified_backups,
+    create_backup,
+    inspect_backup,
+    maybe_create_daily_backup,
+    restore_backup,
+)
+from cloud_sync import load_protected_session, save_protected_session, SupabaseCloudClient
+from conversation_store import load_json, Store
+from google_drive_sync import backup_file_md5, GoogleDriveError, GoogleDriveVaultClient
+from plugin_manager import PluginManager
+from resource_governor import ResourceGovernor
+from secure_storage import unprotect_api_key
+from supabase_backup import MAX_SUPABASE_FILE_BYTES, SupabaseBackupClient, SupabaseBackupError
+from temporary_storage import configure_temporary_storage, get_temp_directory
+from ui_dialogs import messagebox
+from web_research import ResearchLibrary
+
 
 class BackupInterfaceMixin:
     def _backup_directory(self) -> Path:
@@ -1016,6 +1063,24 @@ class BackupInterfaceMixin:
         """Close SQLite safely and pause UI/background work during data replacement."""
         if self._database_restore_in_progress:
             return False
+        if (self.busy or self.research_busy or self.cloud_sync_busy or self.voice_busy
+                or self.voice_download_busy or any(draft.busy for draft in self.drafts.values())):
+            self.backup_working = False
+            self.backup_status_var.set("Восстановление отложено. Дождись завершения текущей операции.")
+            return False
+        has_drafts = (any(self.prompt_drafts.values()) or self.input_box.get("1.0", "end-1c")
+                      or any(draft.files for draft in self.drafts.values()) or self.store.has_temporary_chats())
+        if has_drafts and not messagebox.askyesno(
+            "Восстановление", "При замене базы временные чаты и неотправленные черновики будут потеряны. Продолжить?"
+        ):
+            self.backup_working = False
+            self.backup_status_var.set("Восстановление отменено.")
+            return False
+        for timer in ("_filter_delay", "_route_delay"):
+            pending = getattr(self, timer, None)
+            if pending:
+                self.root.after_cancel(pending)
+                setattr(self, timer, None)
         self._database_restore_in_progress = True
         self._deferred_restore_events.clear()
         try:
@@ -1068,6 +1133,7 @@ class BackupInterfaceMixin:
         self.config = dict(DEFAULT_CONFIG)
         if isinstance(saved, dict):
             self.config.update(saved)
+        normalize_config(self.config)
         configure_temporary_storage(
             config=self.config,
             config_path=CONFIG_PATH,
@@ -1079,6 +1145,10 @@ class BackupInterfaceMixin:
         self.research_library = ResearchLibrary(DATA_DIR / "research_library.json", max_items=1000)
         self.plugin_manager = PluginManager(DATA_DIR, enabled_python=bool(self.config.get("plugins_enabled", False)))
         self.current_chat_id = self.store.ensure_conversation()
+        self.drafts.clear()
+        self.prompt_drafts.clear()
+        self.input_box.delete("1.0", "end")
+        self.input_box.edit_reset()
         self.cloud_session = load_protected_session(CLOUD_SESSION_PATH)
         self.google_drive_session = load_protected_session(GOOGLE_DRIVE_SESSION_PATH)
         self.cloud_session_ready = bool(
@@ -1090,7 +1160,8 @@ class BackupInterfaceMixin:
         if hasattr(self, "auto_backup_var"):
             self.auto_backup_var.set(bool(self.config.get("auto_backup_enabled", True)))
             self.backup_retention_var.set(str(self.config.get("backup_retention_count", 7)))
-        self._refresh_chat_list()
+        self._sync_draft()
+        self.workspace.refresh()
         self._render_current_chat()
         self._refresh_memory_list()
         self._refresh_research_list()
