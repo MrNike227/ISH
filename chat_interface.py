@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ui_components import RoundedCard
+from ai_router import route_providers
 
 
 class ChatInterfaceMixin:
@@ -919,19 +920,23 @@ class ChatInterfaceMixin:
             except Exception as exc:
                 self.events.put(("failure", (conversation_id, str(exc))))
             return
-        if str(settings.get("api_key", "")).strip():
+        # Auto mode: stable routing, with optional local-first privacy policy.
+        # Each provider is attempted at most once; explicit modes above never
+        # switch providers implicitly.
+        for provider in route_providers(messages, settings):
             try:
-                self.events.put(("reply", (conversation_id, self._call_online(settings, messages), "онлайн")))
+                if provider == "online":
+                    answer = self._call_online(settings, messages)
+                    source = "онлайн"
+                else:
+                    answer = self._call_ollama(settings, messages)
+                    source = "локально · Ollama"
+                if errors:
+                    source += " · резервный режим"
+                self.events.put(("reply", (conversation_id, answer, source)))
                 return
             except Exception as exc:
-                errors.append(f"Онлайн: {exc}")
-        try:
-            answer = self._call_ollama(settings, messages)
-            source = "локально · Ollama" + (" · резервный режим" if errors else "")
-            self.events.put(("reply", (conversation_id, answer, source)))
-            return
-        except Exception as exc:
-            errors.append(f"Локально: {exc}")
+                errors.append(f"{'Онлайн' if provider == 'online' else 'Локально'}: {exc}")
         self.events.put(("failure", (conversation_id, "Не удалось получить ответ ни от одной модели.\n\n" + "\n\n".join(errors))))
 
     def _process_events(self) -> None:
