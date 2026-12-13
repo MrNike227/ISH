@@ -204,7 +204,8 @@ class ApplicationInitializationMixin:
         self._auto_improvement_after_id: str | None = None
         self.staged_update_path: Path | None = None
         self.staged_update_version = ""
-        self._last_update_check_day = ""
+        self._update_window = None
+        self._update_check_pending = False
         self.backup_working = False
         self.backup_upload_working = False
         self._database_restore_in_progress = False

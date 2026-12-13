@@ -10,6 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from app_configuration import APP_VERSION
+
 OCR_MODEL_FILENAME = "cyrillic_PP-OCRv5_rec_mobile.onnx"
 OCR_MODEL_URL = (
     "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/"
@@ -72,7 +74,7 @@ def _ensure_model(
     temporary = destination_dir / f".{filename}.{os.getpid()}.{uuid.uuid4().hex}.part"
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "ISH-OCR/4.3.6", "Accept": "application/octet-stream"},
+        headers={"User-Agent": f"ISH-OCR/{APP_VERSION}", "Accept": "application/octet-stream"},
     )
     digest = hashlib.sha256()
     total = 0
@@ -142,7 +144,7 @@ def recognize_text(
                 from rapidocr import EngineType, ModelType, OCRVersion, RapidOCR
             except ImportError as exc:
                 raise RuntimeError(
-                    "Компонент OCR не установлен. Обнови ISH до версии 4.3.6."
+                    "Компонент OCR не установлен. Установи полную сборку ISH с поддержкой OCR."
                 ) from exc
             _ENGINE = RapidOCR(
                 params={

@@ -11,8 +11,12 @@ import time
 import urllib.request
 import uuid
 import zipfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+# Phase, completed bytes, total bytes (zero when the size is unknown).
+UpdateProgress = Callable[[str, int, int], None]
 
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_PACKAGE_FILES = 20000
@@ -71,7 +75,10 @@ def _get(url: str) -> bytes:
         return response.read()
 
 
-def _download_to(url: str, destination: Path, max_bytes: int = MAX_PACKAGE_BYTES) -> tuple[str, int]:
+def _download_to(
+    url: str, destination: Path, max_bytes: int = MAX_PACKAGE_BYTES, *,
+    progress: UpdateProgress | None = None,
+) -> tuple[str, int]:
     """Stream package bytes to disk and hash incrementally instead of holding a ZIP in RAM."""
     request = urllib.request.Request(
         url,
@@ -84,6 +91,7 @@ def _download_to(url: str, destination: Path, max_bytes: int = MAX_PACKAGE_BYTES
         # Exclusive creation makes accidental path reuse/concurrent downloads fail safely.
         with urllib.request.urlopen(request, timeout=90) as response, destination.open("xb") as output:
             content_length = response.headers.get("Content-Length")
+            announced = 0
             if content_length:
                 try:
                     announced = int(content_length)
@@ -91,8 +99,12 @@ def _download_to(url: str, destination: Path, max_bytes: int = MAX_PACKAGE_BYTES
                     announced = 0
                 if announced > max_bytes:
                     raise RuntimeError("Размер пакета обновления превышает допустимый лимит.")
+            if progress:
+                progress("download", 0, announced)
+            next_report = 0.0
             while True:
-                chunk = response.read(DOWNLOAD_CHUNK_BYTES)
+                # Small reads keep progress moving on slow connections.
+                chunk = response.read(256 * 1024 if progress else DOWNLOAD_CHUNK_BYTES)
                 if not chunk:
                     break
                 total += len(chunk)
@@ -100,6 +112,13 @@ def _download_to(url: str, destination: Path, max_bytes: int = MAX_PACKAGE_BYTES
                     raise RuntimeError("Размер пакета обновления превышает допустимый лимит.")
                 digest.update(chunk)
                 output.write(chunk)
+                if progress and time.monotonic() >= next_report:
+                    progress("download", total, announced)
+                    next_report = time.monotonic() + 0.1
+            if announced > 0 and total != announced:
+                raise RuntimeError("Загрузка прервалась. Размер файла не совпадает с заявленным.")
+            if progress:
+                progress("download", total, announced)
             output.flush()
             os.fsync(output.fileno())
         if total <= 0:
@@ -119,7 +138,8 @@ def version_tuple(value: str) -> tuple[int, ...]:
 
 
 def check_latest_release(repository: str, current_version: str) -> dict[str, Any]:
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository.strip()):
+    repository = repository.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Укажите репозиторий в формате владелец/название, например myname/moya-ishka")
     data = json.loads(_get(f"https://api.github.com/repos/{repository}/releases/latest").decode("utf-8"))
     tag = str(data.get("tag_name", ""))
@@ -237,7 +257,10 @@ def validate_app_folder(
     return manifest
 
 
-def _extract_package(archive: Path, destination: Path, expected_version: str) -> Path:
+def _extract_package(
+    archive: Path, destination: Path, expected_version: str, *,
+    progress: UpdateProgress | None = None,
+) -> Path:
     extracting = destination / "ISH.extracting"
     app_dir = extracting / "ISH"
     final_dir = destination / "ISH"
@@ -250,8 +273,13 @@ def _extract_package(archive: Path, destination: Path, expected_version: str) ->
             members = bundle.infolist()
             if not members or len(members) > MAX_PACKAGE_FILES:
                 raise RuntimeError("Архив обновления пуст или содержит слишком много файлов.")
-            if sum(item.file_size for item in members) > MAX_PACKAGE_BYTES:
+            total = sum(item.file_size for item in members)
+            if total > MAX_PACKAGE_BYTES:
                 raise RuntimeError("Размер распакованного обновления превышает 2 ГБ.")
+            if progress:
+                progress("extract", 0, total)
+            extracted = 0
+            next_report = 0.0
             for item in members:
                 parts = _safe_member_path(item.filename)
                 key = "/".join(parts).casefold()
@@ -269,6 +297,12 @@ def _extract_package(archive: Path, destination: Path, expected_version: str) ->
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(item) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output, length=EXTRACT_CHUNK_BYTES)
+                extracted += item.file_size
+                if progress and (extracted == total or time.monotonic() >= next_report):
+                    progress("extract", extracted, total)
+                    next_report = time.monotonic() + 0.1
+        if progress:
+            progress("manifest", 0, 0)
         validate_app_folder(app_dir, expected_version, verify_hashes=False)
         if final_dir.exists():
             shutil.rmtree(final_dir)
@@ -279,7 +313,9 @@ def _extract_package(archive: Path, destination: Path, expected_version: str) ->
             shutil.rmtree(extracting, ignore_errors=True)
 
 
-def download_verified_update(info: dict[str, Any], target_dir: Path) -> Path:
+def download_verified_update(
+    info: dict[str, Any], target_dir: Path, *, progress: UpdateProgress | None = None,
+) -> Path:
     """Download each update into a private staging directory.
 
     Unique per-attempt paths prevent two update clicks from opening/replacing the
@@ -288,6 +324,8 @@ def download_verified_update(info: dict[str, Any], target_dir: Path) -> Path:
     """
     if not info.get("package_url") or not info.get("checksum_url"):
         raise RuntimeError("В релизе не найдены ISH.zip и ISH.zip.sha256.")
+    if progress:
+        progress("checksum", 0, 0)
     checksum_text = _get(str(info["checksum_url"])).decode("utf-8", errors="replace").strip()
     match = re.search(r"\b([a-fA-F0-9]{64})\b", checksum_text)
     if not match:
@@ -299,12 +337,14 @@ def download_verified_update(info: dict[str, Any], target_dir: Path) -> Path:
     archive = attempt_dir / "ISH_update.zip"
     temporary = attempt_dir / "ISH_update.part"
     try:
-        actual, _ = _download_to(str(info["package_url"]), temporary, MAX_PACKAGE_BYTES)
+        actual, _ = _download_to(str(info["package_url"]), temporary, MAX_PACKAGE_BYTES, progress=progress)
+        if progress:
+            progress("verify", 0, 0)
         if actual.lower() != match.group(1).lower():
             raise RuntimeError("Контрольная сумма пакета не совпадает. Обновление отклонено.")
         # Both handles in _download_to have exited before this atomic rename.
         _replace_with_retry(temporary, archive)
-        staged_exe = _extract_package(archive, attempt_dir, str(info.get("version", "")))
+        staged_exe = _extract_package(archive, attempt_dir, str(info.get("version", "")), progress=progress)
         _unlink_best_effort(archive)
         return staged_exe
     except Exception:

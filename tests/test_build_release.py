@@ -6,12 +6,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseBuildTests(unittest.TestCase):
-    def test_application_release_version_is_436(self):
+    def test_application_release_version_is_437(self):
         config = (ROOT / "app_configuration.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "4.3.6"', config)
+        self.assertIn('APP_VERSION = "4.3.7"', config)
         version = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 6, 0)", version)
-        self.assertIn("prodvers=(4, 3, 6, 0)", version)
+        self.assertIn("filevers=(4, 3, 7, 0)", version)
+        self.assertIn("prodvers=(4, 3, 7, 0)", version)
 
     def test_build_uses_onedir_and_manifested_zip(self):
         build = (ROOT / "BUILD_EXE.bat").read_text(encoding="utf-8-sig")
@@ -19,8 +19,8 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertNotIn("--onefile", build)
         self.assertIn("dist\\ISH\\ISH.exe", build)
         self.assertIn("package_onedir.py", build)
-        self.assertIn('package_onedir.py --dist-dir "dist\\ISH" --output "dist\\ISH.zip" --version 4.3.6', build)
-        self.assertIn("validate_app_directory('dist/ISH', '4.3.6')", build)
+        self.assertIn('package_onedir.py --dist-dir "dist\\ISH" --output "dist\\ISH.zip" --version 4.3.7', build)
+        self.assertIn("validate_app_directory('dist/ISH', '4.3.7')", build)
         self.assertNotIn("--version 4.3.2", build)
         self.assertNotIn("validate_app_directory('dist/ISH', '4.3.2')", build)
         self.assertIn('--add-data "backup_manager.py;source_project"', build)
@@ -39,7 +39,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('--add-data "PLAN_4.3.4_RU.md;source_project"', build)
         self.assertIn('--add-data "PLAN_4.3.5_RU.md;source_project"', build)
         self.assertIn('--add-data "PLAN_4.3.6_RU.md;source_project"', build)
+        self.assertIn('--add-data "PLAN_4.3.7_RU.md;source_project"', build)
         self.assertTrue((ROOT / "PLAN_4.3.6_RU.md").is_file())
+        self.assertTrue((ROOT / "PLAN_4.3.7_RU.md").is_file())
         self.assertTrue((ROOT / "PLAN_4.3.4_RU.md").is_file())
         self.assertTrue((ROOT / "PLAN_4.3.5_RU.md").is_file())
         self.assertIn('--add-data "app_configuration.py;source_project"', build)
@@ -134,6 +136,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn('"PLAN_4.3.4_RU.md"', workspace_source)
         self.assertIn('"PLAN_4.3.5_RU.md"', workspace_source)
         self.assertIn('"PLAN_4.3.6_RU.md"', workspace_source)
+        self.assertIn('"PLAN_4.3.7_RU.md"', workspace_source)
         self.assertIn('"ocr_support.py"', workspace_source)
         self.assertIn('"prepare_ocr_models.py"', workspace_source)
         self.assertIn('"tests/test_png_ocr.py"', workspace_source)
@@ -200,7 +203,7 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_application_version_is_435(self):
         source = (ROOT / "app_configuration.py").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "4.3.6"', source)
+        self.assertIn('APP_VERSION = "4.3.7"', source)
 
     def test_retired_assistant_name_is_migrated_to_ish(self):
         from main import migrate_assistant_name
@@ -506,16 +509,29 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("target_dir=destination", method)
 
     def test_update_download_dialog_selects_container_root_and_targets_app(self):
-        source = (ROOT / "chat_interface.py").read_text(encoding="utf-8")
-        start = source.index('                elif event == "update_downloaded":')
-        end = source.index('                elif event == "old_versions_scan_complete":', start)
-        handler = source[start:end]
-        self.assertIn("корневую папку контейнера", handler)
-        self.assertIn("layout = ensure_install_layout(container_root)", handler)
-        self.assertIn('self.config["updates_dir"] = str(layout["updates"])', handler)
-        self.assertIn("destination_dir = ensure_install_dir_writable(layout[\"app\"])", handler)
-        self.assertIn("self._apply_staged_update(destination_dir)", handler)
-        self.assertIn('target = destination_dir / "ISH.exe"', handler)
+        import sys
+        from unittest.mock import Mock, patch
+        from update_interface import UpdateInterfaceMixin
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "Selected"
+            app = UpdateInterfaceMixin()
+            app.config = {}
+            app.update_status_var = Mock()
+            app._update_window = Mock(busy=False)
+            app._apply_staged_update = Mock()
+            with patch.object(sys, "frozen", True, create=True), patch(
+                "update_interface.filedialog.askdirectory", return_value=str(root)
+            ) as select:
+                app._on_update_downloaded({"path": str(Path(temp) / "ISH.exe"), "version": "v4.3.7"})
+                self.assertIn("корневую папку контейнера", select.call_args.kwargs["title"])
+                self.assertFalse(root.exists())
+                self.assertEqual(app.config, {})
+                app._apply_staged_update.assert_not_called()
+                prompt = app._update_window.display.call_args
+                self.assertIn(str(root / "App"), prompt.args[1])
+                prompt.kwargs["command"]()
+                app._apply_staged_update.assert_called_once_with(root / "App")
 
     def test_container_update_target_uses_app_and_keeps_updates_sibling(self):
         from improvement_delivery import resolve_install_layout
@@ -706,10 +722,10 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_windows_version_resource_matches_release_version(self):
         source = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 6, 0)", source)
-        self.assertIn("prodvers=(4, 3, 6, 0)", source)
-        self.assertIn("FileVersion', '4.3.6'", source)
-        self.assertIn("ProductVersion', '4.3.6'", source)
+        self.assertIn("filevers=(4, 3, 7, 0)", source)
+        self.assertIn("prodvers=(4, 3, 7, 0)", source)
+        self.assertIn("FileVersion', '4.3.7'", source)
+        self.assertIn("ProductVersion', '4.3.7'", source)
 
 
 
@@ -721,7 +737,7 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_workflow_uses_distinct_verified_name_and_node24_actions(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("Build Windows release — verified 4.3.6 onedir", workflow)
+        self.assertIn("Build Windows release — verified 4.3.7 onedir", workflow)
         self.assertIn("Audit python311.dll PE dependency tree on Windows", workflow)
         self.assertIn("runs-on: windows-2022", workflow)
         self.assertNotIn("build_patched_pyinstaller.py", workflow)
@@ -771,20 +787,20 @@ class ReleaseBuildTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         release_step = workflow[workflow.index("- name: Create release or replace assets"): ]
         self.assertIn("startsWith(github.ref, 'refs/tags/')", release_step)
-        self.assertIn("contains(github.event.head_commit.message, '[refresh-v4.3.6]')", release_step)
+        self.assertIn("contains(github.event.head_commit.message, '[refresh-v4.3.7]')", release_step)
         self.assertIn("elseif ($env:GITHUB_REF -eq 'refs/heads/main')", release_step)
         self.assertIn("Refusing to create a new release from main", release_step)
 
-    def test_refresh_marker_updates_existing_v436_release_and_tag_only(self):
+    def test_refresh_marker_updates_existing_v437_release_and_tag_only(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        self.assertIn("RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.6' }}", workflow)
-        self.assertIn("- name: Update v4.3.6 tag to validated root source", workflow)
-        self.assertIn("git push --force origin refs/tags/v4.3.6", workflow)
-        self.assertIn('ISH 4.3.6 — onedir Windows 10 package" v4.3.6 $env:GITHUB_SHA', workflow)
+        self.assertIn("RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.3.7' }}", workflow)
+        self.assertIn("- name: Update v4.3.7 tag to validated root source", workflow)
+        self.assertIn("git push --force origin refs/tags/v4.3.7", workflow)
+        self.assertIn('ISH 4.3.7 — onedir Windows 10 package" v4.3.7 $env:GITHUB_SHA', workflow)
         self.assertIn("git tag --force --annotate --message", workflow)
         self.assertIn('git config user.name "github-actions[bot]"', workflow)
         self.assertIn('git config user.email "41898282+github-actions[bot]@users.noreply.github.com"', workflow)
-        self.assertLess(workflow.index("Create release or replace assets"), workflow.index("Update v4.3.6 tag to validated root source"))
+        self.assertLess(workflow.index("Create release or replace assets"), workflow.index("Update v4.3.7 tag to validated root source"))
     def test_windows10_script_checks_exact_target_os_without_python(self):
         script = (ROOT / "TEST_WINDOWS10.ps1").read_text(encoding="utf-8")
         self.assertIn("19045", script)
@@ -884,9 +900,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("if multi_file and bundle_dir is not None:", pr_method)
         self.assertIn("create_draft_pull_request(", pr_method)
 
-    def test_inno_setup_installer_version_is_436(self):
+    def test_inno_setup_installer_version_is_437(self):
         installer = (ROOT / "INSTALLER.iss").read_text(encoding="utf-8")
-        self.assertIn("AppVersion=4.3.6", installer)
+        self.assertIn("AppVersion=4.3.7", installer)
 
 
 if __name__ == "__main__":

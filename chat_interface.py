@@ -5,16 +5,14 @@ from __future__ import annotations
 import os
 import queue
 import re
-import sys
 import threading
 import tkinter as tk
 from datetime import datetime
-from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import ttk
 from typing import Any
 
 from ai_router import requires_local, sensitive_text
-from app_configuration import APP_VERSION, CONFIG_PATH, MAX_CONTEXT_MESSAGES
+from app_configuration import CONFIG_PATH, MAX_CONTEXT_MESSAGES
 from app_helpers import atomic_json_save, extract_openai_content, normalize_url, post_json
 from auto_memory import extract_memory_candidate
 from chat_stream import request_chat, Stopped
@@ -24,8 +22,6 @@ from context_engine import trim_conversation_context
 from conversation_store import now_iso, pretty_time
 from improvement_delivery import (
     build_improvement_chat_context,
-    default_install_root,
-    ensure_install_layout,
     save_chat_improvement_idea,
     save_improvement_suggestions,
 )
@@ -37,7 +33,6 @@ from intelligent_memory import (
 )
 from ui_components import RoundedCard, wheel_steps
 from ui_dialogs import messagebox, simpledialog
-from updater_helper import ensure_install_dir_writable
 from voice_manager import VOICE_CATALOG
 from windows_control import handle_voice_command
 
@@ -1170,96 +1165,12 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self.improve_status_var.set(str(payload))
                     messagebox.showerror("Саморазвитие / GitHub", str(payload))
                 elif event == "update_check":
-                    info = payload
-                    if info.get("available"):
-                        if not info.get("package_url") or not info.get("checksum_url"):
-                            self.update_status_var.set(f"Найдена версия {info['version']}, но ZIP/SHA256 не приложены к релизу.")
-                            if info.get("url"):
-                                self._open_url(str(info["url"]))
-                        elif messagebox.askyesno("Доступно обновление", f"Найдена версия {info['version']}.\n\nСкачать и проверить обновление?"):
-                            self.update_status_var.set("Скачиваю пакет приложения и проверяю SHA-256…")
-                            threading.Thread(target=self._download_update_worker, args=(info,), daemon=True).start()
-                        else:
-                            self.update_status_var.set(f"Доступна версия {info['version']}.")
-                    else:
-                        self.update_status_var.set(f"Установлена актуальная версия {APP_VERSION}.")
+                    self._on_update_check(payload)
+                elif event == "update_progress":
+                    if self._update_window:
+                        self._update_window.progress(*payload)
                 elif event == "update_downloaded":
-                    if isinstance(payload, dict):
-                        self.staged_update_path = Path(str(payload.get("path", "")))
-                        self.staged_update_version = str(payload.get("version", "")).lstrip("v")
-                    else:  # compatibility with earlier updater worker payloads
-                        self.staged_update_path = Path(str(payload))
-                        self.staged_update_version = ""
-                    if not self.staged_update_version:
-                        self.update_status_var.set("Файл загружен, но версия релиза неизвестна. Установка отменена.")
-                        messagebox.showerror("Обновление", "GitHub не передал номер версии релиза. Для безопасной установки нужна точная версия.")
-                        continue
-                    self.update_status_var.set(f"Обновление {self.staged_update_version} загружено и проверено: {self.staged_update_path.name}")
-                    # The saved container is authoritative: updates always install to
-                    # Container/App and create Container/Updates next to it.
-                    root_value = str(self.config.get("install_root_dir", "")).strip()
-                    initial_root = (
-                        Path(root_value).expanduser().resolve()
-                        if root_value
-                        else default_install_root(
-                            legacy_install_dir=self.config.get("install_dir"),
-                            running_exe=Path(sys.executable) if getattr(sys, "frozen", False) else None,
-                        )
-                    )
-                    if bool(self.config.get("install_dir_user_selected", False)) or root_value:
-                        container_root = initial_root
-                    else:
-                        selected = filedialog.askdirectory(
-                            parent=self.root,
-                            title="Выбери корневую папку контейнера (в ней будут App и Updates)",
-                            initialdir=str(initial_root),
-                            mustexist=False,
-                        )
-                        if not selected:
-                            messagebox.showinfo(
-                                "Обновление загружено",
-                                f"Установка отменена. Проверенный пакет остаётся во временной папке:\n{self.staged_update_path}\n\nПапку контейнера можно выбрать позже в Настройках → Автоматические обновления.",
-                            )
-                            continue
-                        container_root = Path(selected).expanduser().resolve()
-
-                    try:
-                        layout = ensure_install_layout(container_root)
-                        destination_dir = ensure_install_dir_writable(layout["app"])
-                        ensure_install_dir_writable(layout["updates"])
-                        self.config["install_root_dir"] = str(layout["root"])
-                        self.config["updates_dir"] = str(layout["updates"])
-                        self.config["install_dir"] = str(destination_dir)
-                        self.config["install_dir_user_selected"] = True
-                        atomic_json_save(CONFIG_PATH, self.config)
-                    except Exception as exc:
-                        messagebox.showerror("Папка контейнера", str(exc))
-                        continue
-                    target = destination_dir / "ISH.exe"
-                    if getattr(sys, "frozen", False):
-                        current_exe = Path(sys.executable).resolve()
-                        if target.resolve() != current_exe:
-                            prompt = (
-                                "Контрольная сумма проверена.\n\nСтарая программа закроется, новая версия будет установлена в выбранную папку и запустится.\n\n"
-                                f"Папка App:\n{destination_dir}\n\n"
-                                "Старая копия в прежней папке останется. Её можно удалить после проверки новой версии.\n\nПродолжить?"
-                            )
-                        else:
-                            prompt = (
-                                "Контрольная сумма проверена.\n\nТекущая программа закроется, папка App будет безопасно заменена и приложение запустится снова.\n\n"
-                                f"Папка App:\n{destination_dir}\n\nПродолжить?"
-                            )
-                        if messagebox.askyesno("Установить обновление", prompt):
-                            self._apply_staged_update(destination_dir)
-                    else:
-                        if messagebox.askyesno(
-                            "Установить автономную версию",
-                            "Сейчас ISH запущена через Python/START.bat. Будет установлена самостоятельная версия EXE.\n\n"
-                            f"Папка App:\n{destination_dir}\n\n"
-                            "В дальнейшем обновления будут устанавливаться в эту же папку.\n"
-                            "Текущая программа закроется, а новая версия запустится автоматически.\n\nПродолжить?",
-                        ):
-                            self._install_staged_update_from_source(destination_dir)
+                    self._on_update_downloaded(payload)
                 elif event == "old_versions_scan_complete":
                     self._show_old_versions_window(payload)
                 elif event == "old_versions_scan_error":
@@ -1282,8 +1193,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     except tk.TclError:
                         pass
                 elif event == "update_error":
-                    self.update_status_var.set(str(payload))
-                    messagebox.showerror("Обновление", str(payload))
+                    self._on_update_error(str(payload))
                 elif event == "research_store":
                     added = self.research_library.add_documents(payload)
                     self._refresh_research_list()
