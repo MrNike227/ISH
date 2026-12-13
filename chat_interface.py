@@ -2,8 +2,8 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
-from ui_components import RoundedCard
 from ai_router import route_providers
+from ui_components import RoundedCard
 
 
 class ChatInterfaceMixin:
