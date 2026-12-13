@@ -302,10 +302,10 @@ class InterfaceModuleTests(unittest.TestCase):
     def test_redesigned_workspace_uses_product_brand_and_fixed_composer_row(self):
         source = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
         self.assertIn('text="ISH"', source)
-        self.assertIn('text="ВАШЕ ПРОСТРАНСТВО"', source)
+        self.assertIn('text="ISH / ДИАЛОГИ"', source)
         self.assertIn('brand_text, text="ISH"', source)
         self.assertIn('page.rowconfigure(2, weight=0)', source)
-        self.assertIn('text="СООБЩЕНИЕ"', source)
+        self.assertIn('text="НОВЫЙ ЗАПРОС"', source)
 
     def test_chat_messages_receive_separate_bubble_backgrounds(self):
         source = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
@@ -602,7 +602,7 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("self._content_padding = max(6, min(10, int(padding)))", components)
         self.assertIn("self.main_area = ttk.Frame(self.shell, padding=(12, 10)", pages)
         self.assertIn("padding=(2, 2, 6, 8)", pages)
-        self.assertIn("radius=18, inset=9", pages)
+        self.assertIn("radius=14, inset=9", pages)
         self.assertIn("self.page_host = ttk.Frame(self.main_area", pages)
 
     def test_modern_workspace_features_are_part_of_existing_mixins(self):
