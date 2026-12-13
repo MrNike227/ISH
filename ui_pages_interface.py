@@ -1289,7 +1289,10 @@ class UIPageMixin:
         ttk.Button(update_buttons, text="Открыть Updates", command=self.open_updates_folder)
         ttk.Button(update_buttons, text="Поиск устаревших версий", command=self.search_old_versions)
         ttk.Button(update_buttons, text="Открыть журнал обновлений", command=self.open_update_log)
-        self.update_status_var = tk.StringVar(value="Репозиторий не задан. Выбери папку установки и сохрани настройки.")
+        self.update_status_var = tk.StringVar(value=(
+            f"Установлена версия {APP_VERSION}." if self.update_repo_var.get().strip()
+            else "Укажи GitHub-репозиторий и сохрани настройки."
+        ))
         ttk.Label(updates, textvariable=self.update_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
         self._refresh_skill_list()
 

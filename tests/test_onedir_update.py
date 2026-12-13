@@ -195,6 +195,7 @@ class Stub {
                     ], cwd=attempt, timeout=90)
                     messages = log.read_text(encoding="utf-8-sig") if log.exists() else ""
                     self.assertEqual(completed.returncode, 0 if confirm else 1, messages)
+                    self.assertIn("Окно установки отображено.", messages)
                     self.assertNotIn("Ошибка окна установки", messages)
                     self.assertNotIn("Не удалось показать окно установки", messages)
                     if confirm:

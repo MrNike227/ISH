@@ -577,10 +577,13 @@ class InterfaceModuleTests(unittest.TestCase):
         for width in (960, 320, 960):
             with self.subTest(width=width):
                 root.geometry(f"{width}x700")
-                root.update_idletasks()
+                # Windows sends Map/Configure through the native message loop.
+                root.update()
                 for section, first in ((outer, inner), (inner, description)):
                     title = section.title_label
-                    self.assertLess(title.winfo_y() + title.winfo_height(), first.winfo_y())
+                    geometry = (section.winfo_geometry(), title.winfo_geometry(), first.winfo_geometry())
+                    self.assertTrue(title.winfo_ismapped() and first.winfo_ismapped(), geometry)
+                    self.assertLess(title.winfo_rooty() + title.winfo_height(), first.winfo_rooty(), geometry)
                     self.assertGreaterEqual(title.winfo_height(), title.winfo_reqheight())
                 self.assertGreaterEqual(description.winfo_width(), description.winfo_reqwidth())
                 for button in buttons:
