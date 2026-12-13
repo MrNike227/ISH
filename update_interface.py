@@ -415,7 +415,7 @@ class UpdateInterfaceMixin:
         threading.Thread(target=worker, daemon=True).start()
 
     def _maybe_check_updates(self) -> None:
-        if bool(self.config.get("auto_update_check", True)) and str(self.config.get("update_repo", "")).strip():
+        if not self.config.get("offline_mode") and bool(self.config.get("auto_update_check", True)) and str(self.config.get("update_repo", "")).strip():
             self.check_for_updates(silent=True)
 
     def check_for_updates(self, silent: bool = False) -> None:

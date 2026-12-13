@@ -121,6 +121,14 @@ def trim_conversation_context(
             kept.append(dict(message))
             budget -= len(content)
             continue
+        if not kept and message.get("role") == "user" and "\n\n[Контекст файла: " in content:
+            # Preserve the question and shorten the attachment, never the reverse.
+            question, _, _ = content.partition("\n\n[Контекст файла: ")
+            suffix = "\n[Часть вложения не поместилась в контекст.]"
+            if len(question) + len(suffix) > budget:
+                raise ValueError("Вопрос слишком длинный для контекста модели. Сократи вопрос.")
+            kept.append({**message, "content": content[:budget - len(suffix)] + suffix})
+            break
         if not kept and message.get("role") == "user" and budget >= 800:
             prefix = "[Начало сообщения сокращено для экономии контекста]\n"
             kept.append({"role": "user", "content": prefix + content[-max(0, budget - len(prefix)):]})

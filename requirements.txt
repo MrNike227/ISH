@@ -1,5 +1,9 @@
 # Dependencies bundled into the onedir Windows package by BUILD_EXE.bat
 pypdf>=4.0
+pypdfium2>=4.30,<6
+reportlab>=4.2,<5
+Pygments>=2.18,<3
+tkinterdnd2==0.4.3
 rapidocr==3.10.1
 onnxruntime>=1.20,<2
 Pillow>=10.0,<13

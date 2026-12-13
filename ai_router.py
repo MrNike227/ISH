@@ -16,26 +16,58 @@ _PRIVATE = re.compile(
 )
 
 
-def route_providers(
-    messages: list[dict[str, str]], settings: Mapping[str, Any]
-) -> tuple[str, ...]:
-    """Return a stable preferred/fallback order for auto mode.
+STRATEGIES = {
+    "По задаче": "balanced", "Экономичный": "local",
+    "Максимальное качество": "quality", "Конфиденциальный": "privacy",
+    "Быстрый": "fast", "Обычный порядок": "legacy",
+}
 
-    The legacy online-first behavior is preserved unless the user opts in
-    to smart routing. Sensitive-looking content uses local-first routing.
-    """
-    online = bool(str(settings.get("api_key", "")).strip())
-    if not online:
-        return ("local",)
-    if not bool(settings.get("smart_routing_enabled", False)):
-        return ("online", "local")
-    user_text = "\n".join(
-        str(msg.get("content", "")) for msg in messages
-        if msg.get("role") == "user"
-    )
-    if _PRIVATE.search(user_text):
-        return ("local", "online") if bool(settings.get("allow_sensitive_cloud_fallback", False)) else ("local",)
-    preference = str(settings.get("smart_routing_preference", "balanced")).casefold()
-    if preference in {"local", "privacy", "economy"}:
-        return ("local", "online")
-    return ("online", "local")
+
+def routing_settings(config):
+    return {key: config.get(key, default) for key, default in {
+        "smart_routing_enabled": True, "smart_routing_preference": "balanced",
+        "allow_sensitive_cloud_fallback": False, "confirm_online": True,
+        "offline_mode": False, "stream_replies": True, "model_idle_minutes": 2,
+    }.items()}
+
+
+def requires_local(settings):
+    return bool(settings.get("offline_mode") or settings.get("temporary") or
+                settings.get("smart_routing_preference") == "privacy" or settings.get("images"))
+
+
+def route(mode, messages, settings):
+    if requires_local(settings):
+        return ("local",), "автономный или приватный запрос"
+    if mode == "Только локально":
+        return ("local",), "выбрано вручную"
+    if mode == "Только онлайн":
+        return ("online",), "выбрано вручную"
+    if not str(settings.get("api_key", "")).strip():
+        return ("local",), "облако не настроено"
+    cloud, local = ("online", "local"), ("local", "online")
+    if not settings.get("smart_routing_enabled"):
+        return cloud, "обычный порядок"
+    if any(_PRIVATE.search(str(m.get("content", ""))) for m in messages):
+        order = local if settings.get("allow_sensitive_cloud_fallback") else ("local",)
+        return order, "возможны личные данные"
+    pref = settings.get("smart_routing_preference", "balanced")
+    if pref in {"local", "economy"}:
+        return local, "экономия запросов"
+    if pref == "fast":
+        latency = settings.get("latencies", {})
+        if all(key in latency for key in cloud):
+            order = local if latency["local"] < latency["online"] else cloud
+            return order, "по времени предыдущих ответов"
+        return (cloud if "local" in latency else local), "оценка скорости модели"
+    if pref == "quality":
+        return cloud, "приоритет выбранной облачной модели"
+    query = next((str(m["content"]) for m in reversed(messages) if m.get("role") == "user"), "")
+    if settings.get("resource_pressure") or len(query) > 1200 or re.search(
+            r"анализ|исследу|код|сравни|доказ|проект", query, re.I):
+        return cloud, "сложная задача или нагрузка на ПК"
+    return local, "короткий запрос"
+
+
+def route_providers(messages: list[dict[str, str]], settings: Mapping[str, Any]) -> tuple[str, ...]:
+    return route("Авто", messages, settings)[0]

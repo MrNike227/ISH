@@ -36,6 +36,8 @@ class PluginInterfaceMixin:
         for item in self._skill_items:
             state = "ВКЛ" if item.get("enabled", True) else "ВЫКЛ"
             self.skill_list.insert("end", f"[{state}] {item.get('name', 'Без названия')} — {item.get('trigger', '')}")
+        if hasattr(self, "workspace"):
+            self.workspace.refresh_plugins()
         files = sorted(p.name for p in self.plugin_manager.plugins_dir.glob("*.py"))
         self.plugin_list_var.set("Файлы плагинов: " + (", ".join(files) if files else "пока нет"))
 

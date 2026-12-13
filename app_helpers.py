@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -53,6 +54,8 @@ def prepare_source_workspace() -> Path:
     source_root.parent.mkdir(parents=True, exist_ok=True)
     if not (source_root / "main.py").exists():
         bundled_files = [
+            "ai_router.py", "attachments.py", "chat_stream.py", "chat_tools.py", "offline.py", "workspace_store.py", "workspace_ui.py", "architecture_knowledge.py",
+            "tests/test_ai_router.py", "tests/test_architecture_knowledge.py", "tests/test_chat_features.py", "tests/test_research_settings_shutdown.py",
             "main.py", "shared_knowledge.py", "ocr_support.py", "prepare_ocr_models.py", "conversation_store.py", "secure_storage.py", "app_runtime.py", "backup_interface.py", "chat_interface.py", "cloud_interface.py", "memory_interface.py", "plugin_interface.py", "research_interface.py", "self_improvement_interface.py", "settings_interface.py", "ui_components.py", "ui_dialogs.py", "update_interface.py", "voice_interface.py", "app_configuration.py", "app_helpers.py", "app_startup.py", "app_initialization_interface.py", "app_lifecycle_interface.py", "model_settings_interface.py", "ui_pages_interface.py", "ui_theme_interface.py", "temporary_storage.py", "windows_control.py", "voice_assistant.py", "voice_manager.py", "auto_memory.py", "intelligent_memory.py", "backup_manager.py", "backup_cloud.py", "context_engine.py", "improvement_delivery.py", "github_pr.py",
             "avatar_widget.py", "plugin_manager.py", "self_improvement.py", "improvement_verification.py", "improvement_testing.py", "windows_sandbox.py", "background_developer.py", "module_dependency_analyzer.py", "updater.py",
             "updater_helper.py", "web_research.py", "cloud_sync.py", "google_drive_sync.py", "resource_governor.py", "supabase_backup.py", "requirements.txt", "requirements_voice.txt", "START.bat",
@@ -136,44 +139,46 @@ def _get_png_ocr_model_path() -> Path:
     return ensure_ocr_model(appdata / "ISH" / "ocr_models")
 
 
-def _read_png_attachment(path: Path) -> str:
-    image_path = path.expanduser().resolve()
-    if not image_path.is_file():
-        raise RuntimeError("PNG-файл не найден.")
-    try:
-        image_size = image_path.stat().st_size
-    except OSError as exc:
-        raise RuntimeError(f"Не удалось прочитать PNG-файл: {exc}") from exc
-    if image_size <= 0:
-        raise RuntimeError("PNG-файл пуст.")
-    if image_size > MAX_PNG_IMAGE_BYTES:
-        raise RuntimeError("PNG-файл слишком большой. Максимальный размер — 25 МБ.")
+IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".bmp": "BMP", ".webp": "WEBP"}
+_PDF_LOCK = threading.Lock()  # PDFium is not thread-safe, even across documents.
 
-    try:
-        from PIL import Image, ImageOps
-    except ImportError as exc:
-        raise RuntimeError("Для чтения PNG требуется Pillow. Установи зависимости ISH 4.3.6.") from exc
 
+def open_image(path: Path):
+    from PIL import Image, ImageOps
+
+    expected = IMAGE_FORMATS[path.suffix.lower()]
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise RuntimeError("Изображение отсутствует или пусто.")
+    if path.stat().st_size > MAX_PNG_IMAGE_BYTES:
+        raise RuntimeError("Максимальный размер изображения — 25 МБ.")
     try:
-        with Image.open(image_path) as source:
-            if source.format != "PNG":
-                raise RuntimeError("Файл имеет расширение PNG, но не является настоящим PNG-изображением.")
-            width, height = source.size
-            if width <= 0 or height <= 0 or width * height > MAX_PNG_IMAGE_PIXELS:
-                raise RuntimeError("Размер изображения превышает безопасный лимит 25 мегапикселей.")
+        with Image.open(path) as source:
+            if source.format != expected:
+                raise RuntimeError(f"Формат файла не совпадает с расширением {expected}.")
+            if source.width * source.height > MAX_PNG_IMAGE_PIXELS:
+                raise RuntimeError("Размер изображения превышает лимит 25 мегапикселей.")
             source.load()
-            oriented = ImageOps.exif_transpose(source)
-            if "A" in oriented.getbands() or "transparency" in oriented.info:
-                rgba = oriented.convert("RGBA")
-                background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-                image = Image.alpha_composite(background, rgba).convert("RGB")
-            else:
-                image = oriented.convert("RGB")
+            return opaque_rgb(ImageOps.exif_transpose(source))
     except RuntimeError:
         raise
     except Exception as exc:
-        raise RuntimeError(f"PNG-файл повреждён или не может быть открыт: {exc}") from exc
+        raise RuntimeError(f"Файл повреждён или не может быть открыт: {exc}") from exc
 
+
+def opaque_rgb(image):
+    from PIL import Image
+
+    if image.width * image.height > MAX_PNG_IMAGE_PIXELS:
+        raise RuntimeError("Размер изображения превышает лимит 25 мегапикселей.")
+    if "A" in image.getbands() or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, "white")
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        return background
+    return image.convert("RGB")
+
+
+def image_text(image) -> str:
     model_path = _get_png_ocr_model_path()
     detector_model_path = model_path.parent / OCR_DET_MODEL_FILENAME
     lines = recognize_text(image, model_path, detector_model_path)
@@ -183,7 +188,27 @@ def _read_png_attachment(path: Path) -> str:
     return text
 
 
-def read_attachment(path: Path) -> str:
+def _scan_page(path, index):
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:
+        raise RuntimeError("Для сканов PDF установите pypdfium2.") from exc
+    with _PDF_LOCK, pdfium.PdfDocument(str(path)) as pdf:
+        page = pdf[index]
+        width, height = page.get_size()
+        if min(width, height) <= 0:
+            raise RuntimeError("Некорректный размер страницы PDF.")
+        scale = min(2.5, 4000 / max(width, height))
+        bitmap = page.render(scale=scale)
+        try:
+            image = bitmap.to_pil().convert("RGB")
+        finally:
+            bitmap.close()
+            page.close()
+    return image_text(image)
+
+
+def read_attachment(path: Path, *, cancel=None, progress=None) -> str:
     suffix = path.suffix.lower()
     if suffix in {".txt", ".md", ".csv", ".json", ".py", ".log", ".xml", ".html", ".htm", ".yaml", ".yml", ".ini", ".sql"}:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -193,7 +218,26 @@ def read_attachment(path: Path) -> str:
         except ImportError as exc:
             raise RuntimeError("Для чтения PDF установите пакет: py -m pip install pypdf") from exc
         reader = PdfReader(str(path))
-        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        pages = []
+        size = 0
+        for index, page in enumerate(reader.pages):
+            if cancel and cancel.is_set():
+                raise InterruptedError()
+            if progress:
+                progress(f"Страница {index + 1} из {len(reader.pages)}")
+            part = page.extract_text() or ""
+            if not part.strip():
+                try:
+                    part = _scan_page(path, index)
+                except RuntimeError as exc:
+                    if not str(exc).startswith("Текст на изображении не обнаружен"):
+                        raise
+            if part.strip():
+                pages.append(part)
+                size += len(part) + 1
+            if size > MAX_ATTACHMENT_CHARS:
+                break
+        text = "\n".join(pages)
     elif suffix == ".docx":
         try:
             from docx import Document  # type: ignore
@@ -201,10 +245,10 @@ def read_attachment(path: Path) -> str:
             raise RuntimeError("Для чтения DOCX установите пакет: py -m pip install python-docx") from exc
         document = Document(str(path))
         text = "\n".join(paragraph.text for paragraph in document.paragraphs)
-    elif suffix == ".png":
-        text = _read_png_attachment(path)
+    elif suffix in IMAGE_FORMATS:
+        text = image_text(open_image(path))
     else:
-        raise RuntimeError("Этот тип файла пока не поддерживается. Используйте PNG, TXT, MD, CSV, JSON, PDF или DOCX.")
+        raise RuntimeError("Этот тип файла пока не поддерживается. Используйте PNG, JPEG, WEBP, BMP, TXT, MD, CSV, JSON, PDF или DOCX.")
     if not text.strip():
         raise RuntimeError("В файле не найден текст. Возможно, PDF состоит из сканов.")
     if len(text) > MAX_ATTACHMENT_CHARS:

@@ -19,6 +19,10 @@ class AppLifecycleMixin:
 
     def on_close(self) -> None:
         try:
+            if getattr(self, "generation", None):
+                self.generation.stop()
+            for draft in getattr(self, "drafts", {}).values():
+                draft.stop.set()
             # Persist unsaved research-page edits before stopping timers and destroying Tk.
             # This path is local-only: it must not start a new cloud sync or background job.
             try:

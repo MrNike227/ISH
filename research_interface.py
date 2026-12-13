@@ -2,9 +2,14 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+from ai_router import routing_settings
+from chat_stream import Stopped
+
+
 class ResearchInterfaceMixin:
     def _current_model_settings(self) -> dict[str, Any]:
         return {
+            **routing_settings(self.config),
             "online_url": self.config.get("online_url", ""),
             "online_model": self.config.get("online_model", ""),
             "api_key": self.api_key,
@@ -43,6 +48,7 @@ class ResearchInterfaceMixin:
         return "\n\n".join(parts)[:14_000]
 
     def _web_chat_worker(self, query: str, mode: str, settings: dict[str, Any], messages: list[dict[str, str]], conversation_id: str) -> None:
+        job = settings.get("job")
         """Search first; a missing LLM/API must never block internet search results."""
         try:
             documents = search_and_fetch(
@@ -50,6 +56,8 @@ class ResearchInterfaceMixin:
                 max_results=int(self.config.get("research_results_limit", 10)),
                 fetch_pages=int(self.config.get("research_fetch_pages", 5)),
             )
+            if job:
+                job.check()
             self.events.put(("research_store", documents))
             settings = dict(settings)
             settings["memory_query"] = query[:4000]
@@ -65,22 +73,16 @@ class ResearchInterfaceMixin:
             model_errors: list[str] = []
             api_key = str(settings.get("api_key", "")).strip()
 
-            if mode != "Только локально" and api_key:
+            if api_key or mode != "Только онлайн":
                 try:
-                    answer = self._call_online(settings, messages)
-                    answer_source = "интернет + облачная модель"
+                    answer, provider = self._run_providers(mode, settings, messages)
+                    answer_source = "Интернет · " + provider
+                except Stopped:
+                    raise
                 except Exception as exc:
-                    model_errors.append(f"Облачная модель: {exc}")
-
-            if answer is None and mode != "Только онлайн":
-                try:
-                    answer = self._call_ollama(settings, messages)
-                    answer_source = "интернет + локальная Ollama"
-                except Exception as exc:
-                    model_errors.append(f"Локальная модель: {exc}")
-
+                    model_errors.append(str(exc))
             if answer:
-                self.events.put(("reply", (conversation_id, answer, answer_source)))
+                self._send_result(job, "reply", (conversation_id, answer, answer_source))
                 return
 
             if not api_key and mode == "Только онлайн":
@@ -91,9 +93,12 @@ class ResearchInterfaceMixin:
                 fallback_note = "Языковая модель не подключена."
             digest = format_research_digest(query, documents, note=fallback_note)
             fallback_source = "интернет · без API-ключа" if not api_key else "интернет · выдержки без модели"
-            self.events.put(("reply", (conversation_id, digest, fallback_source)))
+            self._send_result(job, "reply", (conversation_id, digest, fallback_source))
+        except Stopped:
+            if job and not job.cancel.is_set():
+                job.emit("cancel", None)
         except Exception as exc:
-            self.events.put(("failure", (conversation_id, f"Не удалось выполнить веб-поиск: {exc}")))
+            self._send_result(job, "failure", (conversation_id, f"Не удалось выполнить веб-поиск: {exc}"))
 
     def start_manual_research(self) -> None:
         if not bool(self.web_enabled_var.get()):
@@ -194,7 +199,7 @@ class ResearchInterfaceMixin:
         if self._database_restore_in_progress:
             self._auto_research_after_id = self.root.after(60000, self._run_auto_research)
             return
-        if self.research_busy or not bool(self.config.get("research_auto_enabled", False)) or not bool(self.config.get("web_search_enabled", True)):
+        if self.config.get("offline_mode") or self.research_busy or not bool(self.config.get("research_auto_enabled", False)) or not bool(self.config.get("web_search_enabled", True)):
             self._schedule_auto_research_next()
             return
         pressure = self.resource_governor.snapshot()

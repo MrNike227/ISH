@@ -426,7 +426,7 @@ class InterfaceModuleTests(unittest.TestCase):
         }
         self.assertEqual(
             owners,
-            {"avatar_widget.py", "backup_interface.py", "ui_dialogs.py", "update_interface.py"},
+            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "ui_dialogs.py", "update_interface.py"},
         )
         theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
         self.assertIn("def _apply_theme_to_open_windows(", theme)

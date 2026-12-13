@@ -243,6 +243,8 @@ class CloudInterfaceMixin:
     def _build_cloud_snapshot(self) -> dict[str, Any]:
         conversations: list[dict[str, Any]] = []
         for conversation in self.store.list_conversations():
+            if conversation["excluded"] or self.store.is_temporary(conversation["id"]):
+                continue
             item = {key: conversation[key] for key in ("id", "title", "created_at", "updated_at")}
             item["messages"] = [
                 {key: row[key] for key in ("sync_id", "role", "content", "source", "created_at")}
@@ -284,7 +286,7 @@ class CloudInterfaceMixin:
                 if not isinstance(conv, dict):
                     continue
                 cid = str(conv.get("id", ""))[:80]
-                if not cid:
+                if not cid or self.store.options(cid)["excluded"]:
                     continue
                 title = str(conv.get("title", "Новый диалог"))[:100]
                 created = str(conv.get("created_at", now_iso()))[:64]
@@ -366,6 +368,8 @@ class CloudInterfaceMixin:
         )
 
     def _schedule_cloud_sync(self) -> None:
+        if self.config.get("offline_mode"):
+            return
         if not bool(self.config.get("cloud_auto_sync", False)) or not self._any_cloud_session_ready():
             return
         if self.cloud_sync_busy:
@@ -431,6 +435,8 @@ class CloudInterfaceMixin:
         return projected, limit_bytes
 
     def _start_cloud_sync(self, force: bool = False) -> None:
+        if self.config.get("offline_mode"):
+            return
         self.cloud_sync_after_id = None
         if self._database_restore_in_progress:
             self.cloud_sync_dirty = True

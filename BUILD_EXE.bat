@@ -33,6 +33,8 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 %PY% -c "import cryptography, cffi, _cffi_backend; from cryptography.exceptions import InvalidTag; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; from cryptography.hazmat.primitives.kdf.scrypt import Scrypt; print('cryptography preflight OK:', cryptography.__version__)"
 if errorlevel 1 goto crypto_failed
+%PY% -c "import shutil, tkinterdnd2; from pathlib import Path; shutil.copytree(Path(tkinterdnd2.__file__).parent / 'tkdnd' / 'win-x64', 'build_runtime/tkdnd', dirs_exist_ok=True)"
+if errorlevel 1 goto failed
 %PY% prepare_python_runtime.py
 if errorlevel 1 goto runtime_failed
 %PY% prepare_ocr_models.py --output-dir "build_runtime\ocr_models"
@@ -57,6 +59,13 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "secure_storage.py;source_project" ^
   --add-data "app_runtime.py;source_project" ^
   --add-data "backup_interface.py;source_project" ^
+  --add-data "ai_router.py;source_project" ^
+  --add-data "attachments.py;source_project" ^
+  --add-data "chat_stream.py;source_project" ^
+  --add-data "chat_tools.py;source_project" ^
+  --add-data "offline.py;source_project" ^
+  --add-data "workspace_store.py;source_project" ^
+  --add-data "workspace_ui.py;source_project" ^
   --add-data "chat_interface.py;source_project" ^
   --add-data "cloud_interface.py;source_project" ^
   --add-data "memory_interface.py;source_project" ^
@@ -139,6 +148,9 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "skills;source_project/skills" ^
   --collect-all pypdf --collect-all docx --collect-all speech_recognition ^
   --collect-all rapidocr ^
+  --collect-all pypdfium2 --collect-all pypdfium2_raw ^
+  --collect-all reportlab --collect-all pygments ^
+  --add-data "build_runtime\tkdnd;tkinterdnd2\tkdnd\win-x64" ^
   --collect-all piper --collect-all onnxruntime ^
   --collect-all pyaudio --collect-all pyttsx3 --collect-all comtypes ^
   --collect-all cryptography --collect-submodules cryptography --collect-binaries cryptography --collect-data cryptography ^

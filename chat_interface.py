@@ -2,11 +2,13 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
-from ai_router import route_providers
+from ai_router import requires_local
+from chat_stream import Stopped, request_chat
+from chat_tools import ChatToolsMixin, add_code
 from ui_components import RoundedCard
 
 
-class ChatInterfaceMixin:
+class ChatInterfaceMixin(ChatToolsMixin):
     def _finish_page_transition(self) -> None:
         """Finish a pending page slide before another navigation request."""
         pending = getattr(self, "_page_transition_after_id", None)
@@ -37,6 +39,8 @@ class ChatInterfaceMixin:
         if page is None:
             return
 
+        if key == "workspace" and hasattr(self, "workspace"):
+            self.workspace.refresh()
         active_key = getattr(self, "active_page", None)
         if active_key == key:
             # A second click on the active tab must not restart animations.
@@ -202,6 +206,13 @@ class ChatInterfaceMixin:
         if not hasattr(self, "chat_list_canvas"):
             return
         rows = self.store.list_conversations(self.search_var.get())
+        if hasattr(self, "folder_combo"):
+            folders = sorted({row["folder"] for row in self.store.list_conversations() if row["folder"]})
+            self.folder_combo.configure(values=["Все папки", *folders])
+            if self.folder_var.get() not in folders:
+                self.folder_var.set("Все папки")
+            if self.folder_var.get() != "Все папки":
+                rows = [r for r in rows if r["folder"] == self.folder_var.get()]
         self.visible_chat_ids = [row["id"] for row in rows]
         for child in self.chat_list_inner.winfo_children():
             child.destroy()
@@ -222,8 +233,8 @@ class ChatInterfaceMixin:
             identifier = str(row["id"])
             title_text = str(row["title"] or "Новый диалог").strip()
             title_text = title_text if len(title_text) <= 48 else title_text[:45].rstrip() + "…"
-            latest = self.store.get_messages(identifier, limit=1)
-            snippet = "Начни новый разговор" if not latest else re.sub(r"\s+", " ", str(latest[0]["content"])).strip()
+            title_text = ("★ " if row["pinned"] else "") + (row["folder"] + " / " if row["folder"] else "") + title_text
+            snippet = re.sub(r"\s+", " ", row["snippet"] or "Начни новый разговор").strip()
             snippet = snippet if len(snippet) <= 96 else snippet[:93].rstrip() + "…"
             stamp = self._short_chat_time(str(row["updated_at"]))
 
@@ -268,9 +279,8 @@ class ChatInterfaceMixin:
     def _select_chat_card(self, identifier: str) -> None:
         if identifier not in self.visible_chat_ids or identifier == self.current_chat_id:
             return
-        self.current_chat_id = identifier
-        self._refresh_chat_list()
-        self._render_current_chat()
+        self._switch_chat(identifier)
+        self.show_page("chat")
 
     def _on_chat_select(self, _event: tk.Event | None = None) -> None:
         # Compatibility hook retained for older bindings.
@@ -280,9 +290,7 @@ class ChatInterfaceMixin:
         if self.busy:
             messagebox.showinfo("Подождите", "Дождитесь ответа текущего ИИ, затем создайте новый диалог.")
             return
-        self.current_chat_id = self.store.create_conversation()
-        self._refresh_chat_list()
-        self._render_current_chat()
+        self._switch_chat(self.store.create_conversation())
         self.show_page("chat")
         self.input_box.focus_set()
         self._schedule_cloud_sync()
@@ -304,17 +312,19 @@ class ChatInterfaceMixin:
             return
         if not messagebox.askyesno("Удалить диалог", "Удалить этот диалог и всю его переписку? Это действие нельзя отменить."):
             return
-        self.store.delete_conversation(self.current_chat_id)
-        self.current_chat_id = self.store.ensure_conversation()
-        self._refresh_chat_list()
-        self._render_current_chat()
+        old = self.current_chat_id
+        self.remove_files()
+        self.store.delete_conversation(old)
+        self._switch_chat(self.store.ensure_conversation())
+        self.prompt_drafts.pop(old, None)
         self._schedule_cloud_sync()
         self._set_status("Диалог удалён")
 
     def clear_chat(self) -> None:
-        if not self.store.get_messages(self.current_chat_id):
+        if self.busy or not self.store.get_messages(self.current_chat_id, limit=1):
             return
         if messagebox.askyesno("Очистить диалог", "Удалить сообщения в этом диалоге? Сам диалог останется."):
+            self.remove_files()
             self.store.clear_messages(self.current_chat_id)
             self._render_current_chat()
             self._refresh_chat_list()
@@ -330,6 +340,7 @@ class ChatInterfaceMixin:
             self._select_chat_card(str(identifier))
         menu = tk.Menu(self.root, tearoff=False)
         try:
+            self._chat_options_menu(menu)
             menu.add_command(label="Новый диалог", command=self.new_chat)
             menu.add_command(label="Переименовать", command=self.rename_chat)
             menu.add_command(label="Экспортировать", command=self.export_chat)
@@ -344,6 +355,12 @@ class ChatInterfaceMixin:
 
     def chat_more_menu(self) -> None:
         menu = tk.Menu(self.root, tearoff=False)
+        menu.add_command(label="Найти в чате…", command=self.search_chat)
+        menu.add_command(label="Изменить последний вопрос…", command=self._revise)
+        menu.add_command(label="Повторить ответ", command=lambda: self._revise(False))
+        menu.add_command(label="Vision · описать изображение…", command=lambda: self.attach_file(True))
+        menu.add_separator()
+        self._chat_options_menu(menu)
         menu.add_command(label="Переименовать диалог", command=self.rename_chat)
         menu.add_command(label="Очистить переписку", command=self.clear_chat)
         menu.add_command(label="Удалить диалог", command=self.delete_chat)
@@ -359,7 +376,7 @@ class ChatInterfaceMixin:
             return (prompt + "\n\n📎 Файл приложен: " + match.group(1) + " (текст файла добавлен к запросу)") if prompt else ("📎 Файл приложен: " + match.group(1))
         return content
 
-    def _render_current_chat(self) -> None:
+    def _render_current_chat(self, before=None, *, back=False) -> None:
         if not hasattr(self, "chat_view"):
             return
         row = self.store.get_conversation(self.current_chat_id)
@@ -367,7 +384,17 @@ class ChatInterfaceMixin:
         self.chat_title_var.set(full_title if len(full_title) <= 25 else full_title[:22].rstrip() + "…")
         self.chat_view.configure(state="normal")
         self.chat_view.delete("1.0", "end")
-        messages = self.store.get_messages(self.current_chat_id)
+        if before is None:
+            self.page_stack = []
+        elif not back:
+            self.page_stack.append(getattr(self, "page_before", None))
+        self.page_before = before
+        messages = self.store.get_message_page(self.current_chat_id, before_id=before, limit=50)
+        self.older_button.configure(state="normal" if messages and self.store.get_message_page(
+            self.current_chat_id, before_id=messages[0]["id"], limit=1) else "disabled")
+        self.newer_button.configure(state="normal" if self.page_stack else "disabled")
+        self.page_first = messages[0]["id"] if messages else None
+        self._update_route_hint()
         if not messages:
             assistant_name = self.config.get("assistant_name", "ISH")
             self.chat_view.insert("end", "✦  ДОБРО ПОЖАЛОВАТЬ\n", "meta")
@@ -380,7 +407,14 @@ class ChatInterfaceMixin:
             self.chat_view.insert("end", "\nПодключи модель в настройках: локальную через Ollama или облачную через API.\n", "meta")
         else:
             for message in messages:
+                start = self.chat_view.index("end-1c")
                 self._append_message_to_widget(message["role"], message["content"], message["source"], message["created_at"])
+                if message["role"] == "user":
+                    tag = "question_" + str(message["id"])
+                    self.chat_view.tag_add(tag, start, "end-1c")
+            job = getattr(self, "generation", None)
+            if job and job.cid == self.current_chat_id and job.partial and before is None:
+                self._append_message_to_widget("assistant", job.partial)
         self.chat_view.configure(state="disabled")
         self.chat_view.see("end")
         self._refresh_chat_list()
@@ -399,7 +433,7 @@ class ChatInterfaceMixin:
         if detail:
             self.chat_view.insert("end", "  ·  " + detail, "meta")
         self.chat_view.insert("end", "\n")
-        self.chat_view.insert("end", self._display_content(content) + "\n\n", body_tag)
+        add_code(self.chat_view, self._display_content(content), body_tag, self.colors)
 
     def _quick_prompt_click(self, event: tk.Event) -> str:
         index = self.chat_view.index(f"@{event.x},{event.y}")
@@ -504,54 +538,11 @@ class ChatInterfaceMixin:
         self.send_message()
         return "break"
 
-    def attach_file(self) -> None:
-        if getattr(self, "attachment_processing", False):
-            self._set_status("Подожди завершения распознавания текущего изображения.")
-            return
-        path = filedialog.askopenfilename(
-            title="Прикрепить документ или PNG",
-            filetypes=[
-                ("Поддерживаемые файлы", "*.png *.txt *.md *.csv *.json *.py *.log *.xml *.html *.htm *.yaml *.yml *.ini *.sql *.pdf *.docx"),
-                ("Изображения PNG", "*.png"),
-                ("Документы", "*.txt *.md *.csv *.json *.py *.log *.xml *.html *.htm *.yaml *.yml *.ini *.sql *.pdf *.docx"),
-                ("Все файлы", "*.*"),
-            ],
-        )
-        if not path:
-            return
-        attachment_path = Path(path)
-        if attachment_path.suffix.lower() == ".png":
-            self.attachment_processing = True
-            self.attachment_label_var.set(f"⏳ Распознаю текст на PNG: {attachment_path.name}…")
-            self._set_status("Распознаю текст на изображении локально. При первом запуске может загружаться OCR-модель.")
-            threading.Thread(
-                target=self._read_png_attachment_worker,
-                args=(attachment_path,),
-                daemon=True,
-            ).start()
-            return
-        try:
-            text = read_attachment(attachment_path)
-        except Exception as exc:
-            messagebox.showerror("Не удалось прочитать файл", str(exc))
-            return
-        self.pending_attachment = (attachment_path.name, text)
-        self.attachment_label_var.set(f"📎 {attachment_path.name} · текст будет добавлен к следующему запросу     ×")
-        self._set_status(f"Файл прикреплён: {attachment_path.name}")
-
-    def _read_png_attachment_worker(self, path: Path) -> None:
-        try:
-            text = read_attachment(path)
-        except Exception as exc:
-            self.events.put(("png_attachment_error", (path.name, str(exc))))
-        else:
-            self.events.put(("png_attachment_ready", (path.name, text)))
-
     def send_message(self) -> None:
         if self.busy:
             return
         if getattr(self, "attachment_processing", False):
-            self._set_status("Дождись завершения распознавания PNG, затем отправь сообщение.")
+            self._set_status("Дождись завершения обработки файлов, затем отправь сообщение.")
             return
         prompt = self.input_box.get("1.0", "end").strip()
         if not prompt and not self.pending_attachment:
@@ -562,19 +553,27 @@ class ChatInterfaceMixin:
         else:
             content = prompt
         had_attachment = self.pending_attachment is not None
-        windows_action = handle_voice_command(prompt) if not had_attachment else None
+        draft = self.drafts.get(self.current_chat_id)
+        images = draft.images() if draft else []
+        if images and not prompt:
+            content = content.replace("Проанализируй прикреплённый файл.", "Опиши изображение и объясни важные детали.", 1)
+        temporary = self.store.is_temporary(self.current_chat_id)
+        private = temporary or self.store.options(self.current_chat_id)["excluded"] or requires_local(self.config)
+        if had_attachment and len(prompt) > 16000:
+            self._set_status("Сократи вопрос до 16 000 символов. Вложение останется в черновике.")
+            return
+        windows_action = handle_voice_command(prompt) if not (had_attachment or private) else None
         plugin_response = None
         try:
-            plugin_response = self.plugin_manager.try_handle_command(prompt)
+            plugin_response = None if private or had_attachment else self.plugin_manager.try_handle_command(prompt)
         except Exception as exc:
             messagebox.showerror("Ошибка Python-плагина", f"Плагин завершился с ошибкой:\n{exc}")
             return
         self.input_box.delete("1.0", "end")
-        self.pending_attachment = None
-        self.attachment_label_var.set("")
-        self.store.add_message(self.current_chat_id, "user", content)
+        self.remove_files()
+        self.store.add_message(self.current_chat_id, "user", content, "Vision" if images else "")
         idea_saved = False
-        if not had_attachment:
+        if not had_attachment and not private:
             try:
                 idea_saved = save_chat_improvement_idea(
                     self._updates_directory(), prompt,
@@ -583,7 +582,7 @@ class ChatInterfaceMixin:
                 # Saving an optional idea must never block the regular chat.
                 idea_saved = False
         self._schedule_cloud_sync()
-        if bool(self.config.get("auto_memory", True)) and not had_attachment:
+        if bool(self.config.get("auto_memory", True)) and not had_attachment and not private:
             candidate = extract_memory_candidate(prompt)
             if candidate:
                 memories, metadata, action = add_or_update_memory(
@@ -600,22 +599,10 @@ class ChatInterfaceMixin:
                     if action == "superseded":
                         status = "Новое сведение обновило противоречащую запись памяти"
                     self._set_status(status)
-        web_query = self._extract_web_query(prompt) if not had_attachment else ""
+        web_query = self._extract_web_query(prompt) if not (had_attachment or private) else ""
         if web_query and bool(self.config.get("web_search_enabled", True)):
             self._render_current_chat()
-            self.busy = True
-            self.resource_governor.set_foreground_busy(True)
-            if self.avatar is not None:
-                self.avatar.set_talking(True)
-            self.send_button.configure(state="disabled", text="Ищу в интернете…")
-            self._set_status(
-                "Ищу источники в интернете…" +
-                (" · идея сохранена для самоанализа" if idea_saved else "")
-            )
-            settings = self._current_model_settings()
-            messages = self._build_api_messages(self.current_chat_id)
-            conversation_id = self.current_chat_id
-            threading.Thread(target=self._web_chat_worker, args=(web_query, self.chat_mode_var.get(), settings, messages, conversation_id), daemon=True).start()
+            self._begin_reply(prompt, web=web_query)
             return
         if windows_action is not None and windows_action.handled:
             self.store.add_message(self.current_chat_id, "assistant", windows_action.message, "Windows")
@@ -634,38 +621,9 @@ class ChatInterfaceMixin:
                 threading.Thread(target=self._speak_safely, args=(plugin_response,), daemon=True).start()
             return
         self._render_current_chat()
-        self.busy = True
-        self.resource_governor.set_foreground_busy(True)
-        if self.avatar is not None:
-            self.avatar.set_talking(True)
-        self.send_button.configure(state="disabled", text="Думаю…")
-        self._set_status(
-            "ИИ готовит ответ…" +
-            (" · идея сохранена для самоанализа" if idea_saved else "")
-        )
-
-        mode = self.chat_mode_var.get()
-        self.config["mode"] = mode
-        api_key = self.api_key
-        messages = self._build_api_messages(self.current_chat_id)
-        settings = {
-            "online_url": self.config.get("online_url", ""),
-            "online_model": self.config.get("online_model", ""),
-            "api_key": api_key,
-            "ollama_url": self.config.get("ollama_url", ""),
-            "ollama_model": self.config.get("ollama_model", ""),
-            "temperature": float(self.config.get("temperature", 0.7)),
-            "resource_pressure": self.resource_governor.snapshot().system_pressure,
-            "memory_query": prompt[:4000],
-            "memory": list(self.config.get("memory", [])),
-            "memory_metadata": [dict(item) for item in self.config.get("memory_metadata", []) if isinstance(item, dict)],
-            "memory_semantic_enabled": bool(self.config.get("memory_semantic_enabled", True)),
-            "memory_embedding_model": str(self.config.get("memory_embedding_model", "nomic-embed-text")),
-            "memory_cache_path": str(DATA_DIR / "memory_embeddings.json"),
-        }
-        conversation_id = self.current_chat_id
-        threading.Thread(target=self._reply_worker, args=(mode, settings, messages, conversation_id), daemon=True).start()
-
+        self._begin_reply(prompt, images=images)
+        if idea_saved:
+            self._set_status("Готовлю ответ · идея сохранена для самоанализа")
 
     def _build_system_prompt(self, current_query: str = "") -> str:
         # The worker fills this block with vetted, ranked memory. Keep the UI-thread
@@ -727,9 +685,9 @@ class ChatInterfaceMixin:
             return prepared
         return prepared
 
-    def _build_api_messages(self, conversation_id: str) -> list[dict[str, str]]:
+    def _build_api_messages(self, conversation_id: str, *, through=None) -> list[dict[str, str]]:
         history: list[dict[str, str]] = []
-        for row in self.store.get_messages(conversation_id, MAX_CONTEXT_MESSAGES):
+        for row in self.store.get_message_page(conversation_id, before_id=through + 1 if through else None, limit=MAX_CONTEXT_MESSAGES):
             if row["role"] in ("user", "assistant"):
                 history.append({"role": row["role"], "content": row["content"]})
         current_query = next(
@@ -784,7 +742,11 @@ class ChatInterfaceMixin:
                 "temperature": float(settings.get("temperature", 0.7)),
                 "max_tokens": max_tokens,
             }
-            data = post_json(url, payload, {"Authorization": f"Bearer {key}"})
+            headers = {"Authorization": f"Bearer {key}"}
+            if settings.get("job"):
+                data = request_chat(settings, url, payload, headers, online=True)
+            else:
+                data = post_json(url, payload, headers)
             piece = extract_openai_content(data)
             if not piece:
                 raise RuntimeError("Онлайн-модель вернула пустой ответ.")
@@ -824,6 +786,8 @@ class ChatInterfaceMixin:
             num_batch = 128 if pressure else 256
             request_timeout = 240
         conversation = [dict(message) for message in messages]
+        if settings.get("images"):
+            conversation[-1]["images"] = settings["images"]
         parts: list[str] = []
         for attempt in range(3):
             cpu_fallback = False
@@ -852,11 +816,14 @@ class ChatInterfaceMixin:
                     "model": model,
                     "messages": conversation,
                     "stream": False,
-                    "keep_alive": "2m",
+                    "keep_alive": f"{int(settings.get('model_idle_minutes', 2))}m",
                     "options": options,
                 }
                 try:
-                    data = post_json(base + "/api/chat", payload, timeout=request_timeout)
+                    if settings.get("job"):
+                        data = request_chat(settings, base + "/api/chat", payload, timeout=request_timeout)
+                    else:
+                        data = post_json(base + "/api/chat", payload, timeout=request_timeout)
                     break
                 except RuntimeError as exc:
                     error_body = str(exc)
@@ -906,38 +873,22 @@ class ChatInterfaceMixin:
         return "".join(parts).strip()
 
     def _reply_worker(self, mode: str, settings: dict[str, Any], messages: list[dict[str, str]], conversation_id: str) -> None:
-        messages = self._apply_intelligent_memory(messages, settings)
-        errors: list[str] = []
-        if mode == "Только онлайн":
-            try:
-                self.events.put(("reply", (conversation_id, self._call_online(settings, messages), "онлайн")))
-            except Exception as exc:
-                self.events.put(("failure", (conversation_id, str(exc))))
-            return
-        if mode == "Только локально":
-            try:
-                self.events.put(("reply", (conversation_id, self._call_ollama(settings, messages), "локально · Ollama")))
-            except Exception as exc:
-                self.events.put(("failure", (conversation_id, str(exc))))
-            return
-        # Auto mode: stable routing, with optional local-first privacy policy.
-        # Each provider is attempted at most once; explicit modes above never
-        # switch providers implicitly.
-        for provider in route_providers(messages, settings):
-            try:
-                if provider == "online":
-                    answer = self._call_online(settings, messages)
-                    source = "онлайн"
-                else:
-                    answer = self._call_ollama(settings, messages)
-                    source = "локально · Ollama"
-                if errors:
-                    source += " · резервный режим"
-                self.events.put(("reply", (conversation_id, answer, source)))
-                return
-            except Exception as exc:
-                errors.append(f"{'Онлайн' if provider == 'online' else 'Локально'}: {exc}")
-        self.events.put(("failure", (conversation_id, "Не удалось получить ответ ни от одной модели.\n\n" + "\n\n".join(errors))))
+        job = settings.get("job")
+        try:
+            messages = self._apply_intelligent_memory(messages, settings)
+            answer, source = self._run_providers(mode, settings, messages)
+            self._send_result(job, "reply", (conversation_id, answer, source))
+        except Stopped:
+            if job and not job.cancel.is_set():
+                job.emit("cancel", None)
+        except Exception as exc:
+            self._send_result(job, "failure", (conversation_id, str(exc)))
+
+    def _send_result(self, job, event, data):
+        if job is None:
+            self.events.put((event, data))
+        elif not job.cancel.is_set():
+            job.emit(event, data)
 
     def _process_events(self) -> None:
         try:
@@ -1038,29 +989,16 @@ class ChatInterfaceMixin:
                         else:
                             self.backup_status_var.set("Восстановление не выполнено. Текущие данные сохранены.")
                             messagebox.showerror("Восстановление не выполнено", str(detail))
-                elif event == "png_attachment_ready":
-                    self.attachment_processing = False
-                    filename, recognized_text = payload
-                    self.pending_attachment = (str(filename), str(recognized_text))
-                    self.attachment_label_var.set(
-                        f"📎 {filename} · текст с изображения распознан и готов к отправке     ×"
-                    )
-                    self._set_status(f"PNG обработан локально · извлечено символов: {len(recognized_text)}")
-                elif event == "png_attachment_error":
-                    self.attachment_processing = False
-                    filename, error_text = payload
-                    if self.pending_attachment:
-                        self.attachment_label_var.set(
-                            f"📎 {self.pending_attachment[0]} · текст будет добавлен к следующему запросу     ×"
-                        )
-                    else:
-                        self.attachment_label_var.set("")
-                    messagebox.showerror(
-                        "Не удалось прочитать PNG",
-                        f"{filename}\n\n{error_text}",
-                    )
-                    self._set_status("Не удалось распознать изображение.")
-                elif event == "reply":
+                elif event == "material":
+                    self.workspace.imported(payload)
+                elif event == "attachment":
+                    self._file_event(payload)
+                elif event == "generation":
+                    terminal = self._generation_event(payload)
+                    if terminal is None:
+                        continue
+                    event, payload = terminal
+                if event == "reply":
                     conversation_id, answer, source = payload
                     self.store.add_message(conversation_id, "assistant", answer, source)
                     if conversation_id == self.current_chat_id:
@@ -1073,7 +1011,7 @@ class ChatInterfaceMixin:
                     self.busy = False
                     self.resource_governor.set_foreground_busy(False)
                     self._schedule_cloud_sync()
-                    self.send_button.configure(state="normal", text="Отправить  ↗")
+                    self.send_button.configure(state="normal", text="Отправить  ↗", command=self.send_message)
                 elif event == "failure":
                     conversation_id, error_text = payload
                     if conversation_id == self.current_chat_id:
@@ -1084,7 +1022,7 @@ class ChatInterfaceMixin:
                     self.busy = False
                     self.resource_governor.set_foreground_busy(False)
                     self._schedule_cloud_sync()
-                    self.send_button.configure(state="normal", text="Отправить  ↗")
+                    self.send_button.configure(state="normal", text="Отправить  ↗", command=self.send_message)
                 elif event == "tts_voice_progress":
                     voice_id, downloaded, total = payload
                     percent = max(0, min(100, int(downloaded * 100 / max(1, total))))

@@ -17,6 +17,22 @@ class PluginManager:
         self.skills_dir.mkdir(parents=True, exist_ok=True)
         self.plugins_dir.mkdir(parents=True, exist_ok=True)
         self.enabled_python = enabled_python
+        self.disabled_file = self.base_dir / "disabled_plugins.json"
+        try:
+            self.disabled = set(json.loads(self.disabled_file.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            self.disabled = set()
+        except (OSError, ValueError, TypeError):
+            self.disabled = {p.name for p in self.plugins_dir.glob("*.py")}
+
+    def set_plugin_enabled(self, name, enabled):
+        if name not in {p.name for p in self.plugins_dir.glob("*.py") if not p.name.startswith("_")}:
+            raise ValueError("Плагин не найден.")
+        disabled = self.disabled - {name} if enabled else self.disabled | {name}
+        tmp = self.disabled_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sorted(disabled)), encoding="utf-8")
+        tmp.replace(self.disabled_file)
+        self.disabled = disabled
 
     def list_skills(self) -> list[dict[str, Any]]:
         result = []
@@ -76,7 +92,7 @@ class PluginManager:
         if not self.enabled_python or not text.lstrip().startswith("/"):
             return None
         for path in sorted(self.plugins_dir.glob("*.py")):
-            if path.name.startswith("_"):
+            if path.name.startswith("_") or path.name in self.disabled:
                 continue
             spec = importlib.util.spec_from_file_location(f"moya_plugin_{path.stem}", path)
             if not spec or not spec.loader:

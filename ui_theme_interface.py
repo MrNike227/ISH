@@ -65,7 +65,7 @@ class UIThemeMixin:
         self.style.configure("Accent.TButton", padding=(14, 9), font=(self.font_family, 10, "bold"), foreground="#ffffff", background="#8B76C5", borderwidth=0, relief="flat")
         self.style.map("Accent.TButton", background=[("active", "#4C73E8"), ("disabled", "#4B5872")])
         self.style.configure("Ghost.TButton", padding=(10, 7), font=(self.font_family, 9), borderwidth=0, relief="flat")
-        self.style.configure("Nav.TButton", padding=(11, 8), anchor="w", font=(self.font_family, 10), borderwidth=0, relief="flat")
+        self.style.configure("Nav.TButton", padding=(9, 8), anchor="center", font=(self.font_family, 10), borderwidth=0, relief="flat")
         self.style.configure("TNotebook", borderwidth=0)
         self.style.configure("TCombobox", padding=(7, 6), font=(self.font_family, 10))
         self.style.configure("TEntry", padding=(8, 7), font=(self.font_family, 10))
@@ -252,7 +252,7 @@ class UIThemeMixin:
             self.topbar_logo.itemconfigure("brand_icon", fill=colors["topbar_icon"])
             self.topbar_name.configure(bg=colors["topbar"], fg="#FFFFFF")
             self.topbar_subtitle.configure(bg=colors["topbar"], fg=colors["topbar_muted"])
-            self.topbar_status.configure(bg=colors["topbar_status"], fg=colors["topbar_status_text"])
+            self.topbar_status.configure(text="●  АВТОНОМНО" if self.config.get("offline_mode") else "●  НА СВЯЗИ", bg=colors["topbar_status"], fg=colors["topbar_status_text"])
             self.topbar_version.configure(bg=colors["topbar_version"], fg=colors["topbar_version_text"])
         self.root.after_idle(self._apply_windows_titlebar_theme)
         self.shell.configure(style="Main.TFrame")
@@ -324,7 +324,7 @@ class UIThemeMixin:
             self.style.configure(
                 nav_style, background=colors["sidebar"], foreground=colors["muted"],
                 borderwidth=0, focuscolor=colors["sidebar"], relief="flat",
-                padding=(11, 8), anchor="w", font=(self.font_family, 10),
+                padding=(9, 8), anchor="center", font=(self.font_family, 10),
             )
             self.style.map(
                 nav_style, background=[("pressed", colors["select"]), ("active", colors["panel2"])],

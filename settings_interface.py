@@ -2,13 +2,31 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import offline
+
+from ai_router import STRATEGIES
+from chat_tools import export_pdf
+from resource_governor import PROFILES, ResourceGovernor
+
+
 class SettingsInterfaceMixin:
+    def _refresh_route_controls(self):
+        key = self.config.get("smart_routing_preference") if self.config.get("smart_routing_enabled", True) else "legacy"
+        self.strategy_var.set(next((name for name, value in STRATEGIES.items() if value == key), "По задаче"))
+        self.confirm_online_var.set(self.config.get("confirm_online", True))
+        self.offline_var.set(self.config.get("offline_mode", False))
+        self.sensitive_fallback_var.set(self.config.get("allow_sensitive_cloud_fallback", False))
+        self.stream_var.set(self.config.get("stream_replies", True))
+        self.vision_model_var.set(self.config.get("vision_model", ""))
+
     def _set_status(self, text: str) -> None:
         self.status_var.set(text)
 
     # ---------- clipboard and export ----------
     def _show_text_context_menu(self, event: tk.Event) -> None:
         try:
+            tags = self.chat_view.tag_names(f"@{event.x},{event.y}")
+            self._selected_question = next((int(tag[9:]) for tag in tags if tag.startswith("question_")), None)
             self.chat_context.tk_popup(event.x_root, event.y_root)
         finally:
             self.chat_context.grab_release()
@@ -36,14 +54,18 @@ class SettingsInterfaceMixin:
     def export_chat(self) -> None:
         row = self.store.get_conversation(self.current_chat_id)
         title = (row["title"] if row else "Диалог").replace("/", "-").replace("\\", "-")
-        path = filedialog.asksaveasfilename(title="Экспортировать диалог", defaultextension=".md", initialfile=f"{title}.md", filetypes=[("Markdown", "*.md"), ("Текст", "*.txt")])
+        path = filedialog.asksaveasfilename(title="Экспортировать диалог", defaultextension=".md", initialfile=title, filetypes=[("Markdown", "*.md"), ("PDF", "*.pdf"), ("Текст", "*.txt")])
         if not path:
             return
         try:
-            Path(path).write_text(self.store.export_markdown(self.current_chat_id), encoding="utf-8")
+            content = self.store.export_markdown(self.current_chat_id)
+            if path.lower().endswith(".pdf"):
+                export_pdf(path, content)
+            else:
+                Path(path).write_text(content, encoding="utf-8")
             self._set_status(f"Диалог экспортирован: {Path(path).name}")
             messagebox.showinfo("Экспорт готов", f"Файл сохранён:\n{path}")
-        except OSError as exc:
+        except Exception as exc:
             messagebox.showerror("Ошибка экспорта", str(exc))
 
     # ---------- settings ----------
@@ -64,6 +86,13 @@ class SettingsInterfaceMixin:
             return False
         self.api_key = self.api_key_var.get().strip() if hasattr(self, "api_key_var") else self.api_key
         self.config.update({
+            "smart_routing_enabled": STRATEGIES[self.strategy_var.get()] != "legacy",
+            "smart_routing_preference": STRATEGIES[self.strategy_var.get()],
+            "confirm_online": self.confirm_online_var.get(),
+            "offline_mode": self.offline_var.get(),
+            "allow_sensitive_cloud_fallback": self.sensitive_fallback_var.get(),
+            "vision_model": self.vision_model_var.get().strip(),
+            "stream_replies": self.stream_var.get(),
             "assistant_name": self.name_var.get().strip() or "ISH",
             "role": self.role_var.get().strip(),
             "personality": self.personality_var.get().strip(),
@@ -103,6 +132,9 @@ class SettingsInterfaceMixin:
             "cloud_email": self.cloud_email_var.get().strip() if hasattr(self, "cloud_email_var") else str(self.config.get("cloud_email", "")),
             "cloud_auto_sync": bool(self.cloud_auto_sync_var.get()) if hasattr(self, "cloud_auto_sync_var") else bool(self.config.get("cloud_auto_sync", False)),
         })
+        if self.config.get("offline_mode") and getattr(self, "generation", None):
+            self.stop_reply()
+        offline.configure(self.config.get("offline_mode", False))
         self.font_family = str(self.config.get("font_family", "Segoe UI"))
         self.plugin_manager.enabled_python = bool(self.config.get("plugins_enabled", False))
         self.config["cloud_modified_at"] = now_iso()
@@ -139,6 +171,7 @@ class SettingsInterfaceMixin:
         messagebox.showinfo("Готово", "Настройки сброшены. История и память сохранены.")
 
     def _reload_settings_controls(self) -> None:
+        self._refresh_route_controls()
         self.name_var.set(self.config["assistant_name"])
         self.role_var.set(self.config["role"])
         self.personality_var.set(self.config["personality"])
@@ -196,23 +229,44 @@ class SettingsInterfaceMixin:
             self.research_results_var.set(str(self.config.get("research_results_limit", 5)))
             self.research_fetch_var.set(str(self.config.get("research_fetch_pages", 3)))
 
+    def _preview_resources(self, event=None):
+        profile = PROFILES[self.resource_profile_var.get()]
+        if profile != "custom":
+            preview = ResourceGovernor()
+            preview.apply_profile(profile)
+            self.background_ram_var.set(str(preview.max_ram_mb))
+            self.background_cpu_var.set(str(preview.cpu_pause_percent))
+            self.reserve_var.set(str(preview.min_available_ram_mb))
+
+    def _monitor_resources(self):
+        governor = self.resource_governor
+        snap = governor.last_snapshot
+        free = f"{snap.available_ram_mb / 1024:.1f} ГБ свободно" if snap.available_ram_mb is not None else "ОЗУ —"
+        cpu = f"CPU {snap.cpu_percent:.0f}%" if snap.cpu_percent is not None else "CPU —"
+        detail = snap.reason or "Фоновые задачи разрешены"
+        self.monitor_var.set(f"{governor.hardware}\n{cpu} · {free} · {governor.gpu}\n{detail}")
+        self.root.after(2000, self._monitor_resources)
+
     def save_resource_settings(self) -> None:
         try:
-            ram_mb = int(self.background_ram_var.get())
-            cpu_limit = int(self.background_cpu_var.get())
+            ram = ResourceGovernor._normalize_ram_budget(int(self.background_ram_var.get()))
+            cpu = max(60, min(int(self.background_cpu_var.get()), 98))
+            reserve = ResourceGovernor._normalize_ram_budget(int(self.reserve_var.get()))
+            idle = max(0, min(int(self.idle_var.get()), 120))
         except (ValueError, AttributeError):
-            messagebox.showerror("Нагрузка компьютера", "Выбери допустимый лимит памяти и порог CPU.")
+            messagebox.showerror("Ресурсы", "Введи целые числа для памяти, CPU и времени выгрузки.")
             return
-        self.config["background_ram_limit_mb"] = max(1024, min(ram_mb, 5120))
-        self.config["background_min_available_ram_mb"] = 8192
-        self.config["background_cpu_limit_percent"] = max(60, min(cpu_limit, 98))
-        self.resource_governor.configure(
-            max_ram_mb=self.config["background_ram_limit_mb"],
-            min_available_ram_mb=self.config["background_min_available_ram_mb"],
-            cpu_pause_percent=self.config["background_cpu_limit_percent"],
-        )
+        profile = PROFILES[self.resource_profile_var.get()]
+        self.config.update(background_ram_limit_mb=ram, background_min_available_ram_mb=reserve,
+            background_cpu_limit_percent=cpu, resource_profile=profile, model_idle_minutes=idle,
+            auto_game_mode=self.game_var.get())
+        self.resource_governor.configure(ram, reserve, cpu)
+        self.resource_governor.auto_game_mode = self.game_var.get()
+        for var, value in ((self.background_ram_var, ram), (self.reserve_var, reserve),
+                           (self.background_cpu_var, cpu), (self.idle_var, idle)):
+            var.set(str(value))
         atomic_json_save(CONFIG_PATH, self.config)
         self.resource_status_var.set(
-            f"Применено: бюджет ИИ {ram_mb} МБ; фон приостанавливается около {cpu_limit}% CPU или при свободной ОЗУ менее 8 ГБ."
+            f"Бюджет {ram} МБ · резерв {reserve} МБ · порог CPU {cpu}% · выгрузка через {idle} мин."
         )
         self._schedule_cloud_sync()

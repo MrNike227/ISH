@@ -14,6 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from workspace_store import Workspace
+
+
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -42,7 +45,10 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
+        self.db.create_function("fold", 1, lambda value: str(value or "").casefold())
         self._create_schema()
+        self.workspace = Workspace(self.db)
+        self._temporary: Store | None = None
 
     def _create_schema(self) -> None:
         self.db.executescript("""
@@ -60,6 +66,12 @@ class Store:
             source TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             sync_id TEXT
+        );
+        CREATE TABLE IF NOT EXISTS chat_options (
+            conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            folder TEXT NOT NULL DEFAULT '',
+            excluded INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
         """)
@@ -83,44 +95,91 @@ class Store:
         row = self.db.execute("SELECT id FROM conversations ORDER BY updated_at DESC LIMIT 1").fetchone()
         return str(row["id"]) if row else self.create_conversation()
 
+    def _connection(self, cid: str | None) -> sqlite3.Connection:
+        if self.is_temporary(cid):
+            return self._temporary.db
+        return self.db
+
+    def is_temporary(self, cid: str | None) -> bool:
+        return bool(self._temporary and cid and self._temporary.db.execute(
+            "SELECT 1 FROM conversations WHERE id=?", (cid,)
+        ).fetchone())
+
+    def create_temporary(self) -> str:
+        # A separate in-memory database never participates in file backups or sync.
+        if self._temporary is None:
+            self._temporary = Store(Path(":memory:"))
+        return self._temporary.create_conversation("Временный диалог")
+
+    def options(self, cid: str) -> dict:
+        row = self._connection(cid).execute(
+            "SELECT pinned, folder, excluded FROM chat_options WHERE conversation_id=?", (cid,)
+        ).fetchone()
+        result = dict(row) if row else dict(pinned=0, folder="", excluded=0)
+        if self.is_temporary(cid):
+            result["excluded"] = 1
+        return result
+
+    def set_options(self, cid: str, **changes) -> None:
+        options = self.options(cid)
+        options.update(changes)
+        with self._connection(cid) as db:
+            db.execute("INSERT OR REPLACE INTO chat_options VALUES(?,?,?,?)", (
+                cid, bool(options["pinned"]), str(options["folder"]).strip()[:50], bool(options["excluded"])
+            ))
+
     def list_conversations(self, search: str = "") -> list[sqlite3.Row]:
-        if search.strip():
-            pattern = f"%{search.strip()}%"
-            return list(self.db.execute("SELECT * FROM conversations WHERE title LIKE ? ORDER BY updated_at DESC", (pattern,)))
-        return list(self.db.execute("SELECT * FROM conversations ORDER BY updated_at DESC"))
+        sql = """SELECT c.*, COALESCE(o.pinned,0) pinned, COALESCE(o.folder,'') folder,
+                 COALESCE(o.excluded,0) excluded,
+                 (SELECT substr(content,1,160) FROM messages WHERE conversation_id=c.id
+                  ORDER BY id DESC LIMIT 1) snippet
+                 FROM conversations c LEFT JOIN chat_options o ON c.id=o.conversation_id"""
+        term = search.strip().casefold()
+        if term:
+            sql += """ WHERE instr(fold(c.title),?1) OR instr(fold(o.folder),?1) OR EXISTS
+                       (SELECT 1 FROM messages WHERE conversation_id=c.id AND instr(fold(content),?1))"""
+        rows = list(self.db.execute(sql, (term,) if term else ()))
+        if self._temporary:
+            rows.extend(self._temporary.list_conversations(search))
+        return sorted(rows, key=lambda row: (row["pinned"], row["updated_at"]), reverse=True)
 
     def conversation_ids(self) -> set[str]:
         """Return conversation IDs without treating sqlite3.Row as a dict."""
         return {str(row["id"]) for row in self.list_conversations()}
 
     def get_conversation(self, identifier: str) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM conversations WHERE id=?", (identifier,)).fetchone()
+        db = self._connection(identifier)
+        return db.execute("SELECT * FROM conversations WHERE id=?", (identifier,)).fetchone()
 
     def rename_conversation(self, identifier: str, title: str) -> None:
-        self.db.execute("UPDATE conversations SET title=?,updated_at=? WHERE id=?", (title.strip()[:100] or "Новый диалог", now_iso(), identifier))
-        self.db.commit()
+        db = self._connection(identifier)
+        db.execute("UPDATE conversations SET title=?,updated_at=? WHERE id=?", (title.strip()[:100] or "Новый диалог", now_iso(), identifier))
+        db.commit()
 
     def delete_conversation(self, identifier: str) -> None:
-        self.db.execute("DELETE FROM conversations WHERE id=?", (identifier,))
-        self.db.commit()
+        db = self._connection(identifier)
+        db.execute("DELETE FROM conversations WHERE id=?", (identifier,))
+        db.commit()
 
     def add_message(self, conversation_id: str, role: str, content: str, source: str = "", sync_id: str | None = None) -> None:
+        db = self._connection(conversation_id)
         stamp = now_iso()
-        self.db.execute("INSERT INTO messages(conversation_id,role,content,source,created_at,sync_id) VALUES(?,?,?,?,?,?)", (conversation_id, role, content, source, stamp, sync_id or uuid.uuid4().hex))
-        self.db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (stamp, conversation_id))
-        self.db.commit()
+        db.execute("INSERT INTO messages(conversation_id,role,content,source,created_at,sync_id) VALUES(?,?,?,?,?,?)", (conversation_id, role, content, source, stamp, sync_id or uuid.uuid4().hex))
+        db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (stamp, conversation_id))
+        db.commit()
         if role == "user":
-            row = self.db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+            row = db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()
             if row and row["title"] == "Новый диалог":
                 title = re.sub(r"\s+", " ", content.split("\n\n[Контекст файла", 1)[0]).strip()
                 if title:
                     self.rename_conversation(conversation_id, (title[:57] + "…") if len(title) > 58 else title)
 
     def get_messages(self, conversation_id: str, limit: int | None = None) -> list[sqlite3.Row]:
+        db = self._connection(conversation_id)
         if limit:
-            rows = self.db.execute("SELECT * FROM (SELECT * FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?) ORDER BY id", (conversation_id, limit))
+            rows = db.execute("SELECT * FROM (SELECT * FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT ?) ORDER BY id", (conversation_id, limit))
         else:
-            rows = self.db.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,))
+            rows = db.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,))
         return list(rows)
 
     def get_message_page(
@@ -131,14 +190,15 @@ class Store:
         Returned rows are oldest-first. Pass the smallest previously returned
         message ID as before_id to fetch the next (older) page.
         """
+        db = self._connection(conversation_id)
         limit = max(1, min(int(limit), 500))
         if before_id is None:
-            rows = self.db.execute(
+            rows = db.execute(
                 "SELECT * FROM messages WHERE conversation_id=? "
                 "ORDER BY id DESC LIMIT ?", (conversation_id, limit)
             ).fetchall()
         else:
-            rows = self.db.execute(
+            rows = db.execute(
                 "SELECT * FROM messages WHERE conversation_id=? AND id<? "
                 "ORDER BY id DESC LIMIT ?", (conversation_id, int(before_id), limit)
             ).fetchall()
@@ -152,23 +212,34 @@ class Store:
         if not term:
             return []
         limit = max(1, min(int(limit), 200))
-        # Escape SQL LIKE wildcards so searches treat user text as literal.
-        pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        sql = "SELECT * FROM messages WHERE instr(fold(content),?)"
+        args = [term.casefold()]
         if conversation_id is not None:
-            return list(self.db.execute(
-                "SELECT * FROM messages WHERE conversation_id=? "
-                "AND content LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?",
-                (conversation_id, pattern, limit),
-            ))
-        return list(self.db.execute(
-            "SELECT * FROM messages WHERE content LIKE ? ESCAPE '\\' "
-            "ORDER BY id DESC LIMIT ?", (pattern, limit),
+            sql += " AND conversation_id=?"
+            args.append(conversation_id)
+        return list(self._connection(conversation_id).execute(
+            sql + " ORDER BY id DESC LIMIT ?", (*args, limit)
         ))
 
+    def branch_before(self, cid: str, message_id: int) -> str:
+        """Editing keeps the original transcript and sync IDs intact."""
+        rows = self._connection(cid).execute(
+            "SELECT * FROM messages WHERE conversation_id=? AND id<? ORDER BY id",
+            (cid, message_id),
+        ).fetchall()
+        branch = self.create_temporary() if self.is_temporary(cid) else self.create_conversation(
+            "Ветка · " + self.get_conversation(cid)["title"][:80]
+        )
+        self.set_options(branch, **self.options(cid))
+        for row in rows:
+            self.add_message(branch, row["role"], row["content"], row["source"])
+        return branch
+
     def clear_messages(self, conversation_id: str) -> None:
-        self.db.execute("DELETE FROM messages WHERE conversation_id=?", (conversation_id,))
-        self.db.execute("UPDATE conversations SET title='Новый диалог',updated_at=? WHERE id=?", (now_iso(), conversation_id))
-        self.db.commit()
+        db = self._connection(conversation_id)
+        db.execute("DELETE FROM messages WHERE conversation_id=?", (conversation_id,))
+        db.execute("UPDATE conversations SET title='Новый диалог',updated_at=? WHERE id=?", (now_iso(), conversation_id))
+        db.commit()
 
     def export_markdown(self, conversation_id: str) -> str:
         conversation = self.get_conversation(conversation_id)
@@ -198,4 +269,6 @@ class Store:
                 self.add_message(cid, item["role"], item["content"])
 
     def close(self) -> None:
+        if self._temporary:
+            self._temporary.close()
         self.db.close()
