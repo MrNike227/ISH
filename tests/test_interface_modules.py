@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import tkinter as tk
+from tkinter import ttk
 import unittest
 import unittest.mock
 
@@ -419,7 +421,7 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn('message_text.count("\\n")', dialogs)
         self.assertIn("def _apply_theme_to_open_windows(", theme)
         self.assertIn("def _apply_classic_widget_theme(", theme)
-        self.assertIn('self.root.bind_all("<Map>"', theme)
+        self.assertIn('"Toplevel", "<Map>", self._schedule_theme_window_scan', theme)
         self.assertIn('"TProgressbar"', theme)
         self.assertIn('"TSpinbox"', theme)
         self.assertIn('"Treeview.Heading"', theme)
@@ -519,87 +521,73 @@ class InterfaceModuleTests(unittest.TestCase):
         source = Path(ui_components.__file__).read_text(encoding="utf-8")
         self.assertIn("self._radius = max(4, min(int(radius), self._inset))", source)
 
-    def test_page_navigation_skips_reloading_already_built_page_data(self):
-        class FakePage:
-            def __init__(self):
-                self.placed = False
-                self.raised = 0
-                self.forgotten = 0
-            def place(self, **kwargs):
-                self.placed = True
-                self.last_place = kwargs
-            def place_configure(self, **kwargs):
-                self.last_place_configure = kwargs
-            def place_forget(self):
-                self.placed = False
-                self.forgotten += 1
-            def tkraise(self):
-                self.raised += 1
-
-        class FakeRoot:
-            def after_cancel(self, _identifier):
-                pass
-
-        app = object.__new__(chat_interface.ChatInterfaceMixin)
-        app.pages = {name: FakePage() for name in ("chat", "memory", "workshop", "research")}
-        app.active_page = "chat"
-        app.root = FakeRoot()
-        app.page_host = types.SimpleNamespace(winfo_width=lambda: 1200)
-        app.config = {"ui_animations": False}
-        app.nav_buttons = {}
-        app._animate_nav_selection = lambda _key: None
+    def test_page_navigation_switches_immediately_without_reloading_data(self):
+        app = chat_interface.ChatInterfaceMixin()
+        keys = ("chat", "workspace", "memory", "workshop", "research")
+        app.pages = {key: unittest.mock.Mock() for key in keys}
+        app.nav_buttons = {key: unittest.mock.Mock() for key in keys}
+        app.root = unittest.mock.Mock()
+        app.style = unittest.mock.Mock()
+        app.config = {"ui_animations": True}
+        app.workspace = unittest.mock.Mock()
         app._refresh_memory_list = unittest.mock.Mock()
         app._refresh_skill_list = unittest.mock.Mock()
         app._refresh_research_list = unittest.mock.Mock()
-        app.show_page("memory")
-        app.show_page("workshop")
-        app.show_page("research")
+
+        for key in keys:
+            app.show_page(key)
+            app.show_page(key)
+            self.assertEqual(app.active_page, key)
+            app.pages[key].place.assert_called_once_with(x=0, y=0, relwidth=1, relheight=1)
+            app.pages[key].tkraise.assert_called_once_with()
+            app.nav_buttons[key].state.assert_called_once_with(["selected"])
+
+        app.show_page("unknown")
+        self.assertEqual(app.active_page, "research")
+        for key in keys[:-1]:
+            app.pages[key].place_forget.assert_called_once_with()
+            app.nav_buttons[key].state.assert_called_with(["!selected"])
+        app.pages["research"].place_forget.assert_not_called()
+        app.workspace.refresh.assert_not_called()
         app._refresh_memory_list.assert_not_called()
         app._refresh_skill_list.assert_not_called()
         app._refresh_research_list.assert_not_called()
-        self.assertEqual(app.active_page, "research")
-        self.assertTrue(app.pages["research"].placed)
+        app.root.after.assert_not_called()
+        app.style.configure.assert_not_called()
 
-    def test_page_navigation_uses_short_eased_transition_when_enabled(self):
-        class FakePage:
-            def __init__(self):
-                self.place_calls = []
-                self.raised = 0
-                self.hidden = False
-            def place(self, **kwargs):
-                self.place_calls.append(kwargs)
-            def place_configure(self, **kwargs):
-                self.place_calls.append(kwargs)
-            def place_forget(self):
-                self.hidden = True
-            def tkraise(self):
-                self.raised += 1
+    def test_section_titles_and_controls_fit_after_resizing(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        outer = ui_components.ModernSection(root, text="Голосовой помощник")
+        outer.pack(fill="x")
+        inner = ui_components.ModernSection(outer, text="Голоса озвучивания ответов")
+        inner.pack(fill="x")
+        inner.columnconfigure(0, weight=1)
+        inner.title_label.configure(font=("TkDefaultFont", 18, "bold"))
+        description = ttk.Label(inner, text="Выбери голос. " * 12, wraplength=720)
+        description.grid(row=0, column=0, sticky="w")
+        ui_components.fit_page_labels(inner)
+        actions = ui_components.WrappingRow(inner)
+        actions.grid(row=1, column=0, sticky="ew")
+        buttons = [ttk.Button(actions, text=f"Button {i}", width=12) for i in range(4)]
 
-        class FakeRoot:
-            def __init__(self):
-                self.scheduled = []
-            def after_cancel(self, _identifier):
-                pass
-            def after(self, delay, callback):
-                self.scheduled.append((delay, callback))
-                return "transition-1"
-            def winfo_exists(self):
-                return True
-
-        app = object.__new__(chat_interface.ChatInterfaceMixin)
-        app.pages = {name: FakePage() for name in ("chat", "research")}
-        app.active_page = "chat"
-        app.root = FakeRoot()
-        app.page_host = types.SimpleNamespace(winfo_width=lambda: 1200)
-        app.config = {"ui_animations": True}
-        app.nav_buttons = {}
-        app._animate_nav_selection = lambda _key: None
-        app.show_page("research")
-        self.assertEqual(app.active_page, "research")
-        self.assertEqual(app.pages["research"].place_calls[0]["x"], 28)
-        self.assertEqual(app.root.scheduled[0][0], 0)
-        app.root.scheduled[0][1]()
-        self.assertTrue(any(delay == 16 for delay, _callback in app.root.scheduled))
+        for width in (960, 320, 960):
+            with self.subTest(width=width):
+                root.geometry(f"{width}x700")
+                root.update_idletasks()
+                for section, first in ((outer, inner), (inner, description)):
+                    title = section.title_label
+                    self.assertLess(title.winfo_y() + title.winfo_height(), first.winfo_y())
+                    self.assertGreaterEqual(title.winfo_height(), title.winfo_reqheight())
+                self.assertGreaterEqual(description.winfo_width(), description.winfo_reqwidth())
+                for button in buttons:
+                    self.assertTrue(button.winfo_ismapped())
+                    self.assertLessEqual(button.winfo_x() + button.winfo_reqwidth(), actions.winfo_width())
+                wrapped = buttons[-1].winfo_y() > buttons[0].winfo_y()
+                self.assertEqual(wrapped, width == 320)
 
     def test_modern_section_and_workspace_use_compact_spacing(self):
         components = Path(ui_components.__file__).read_text(encoding="utf-8")
@@ -616,7 +604,7 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("RoundedCard", ui_pages_interface.__dict__)
         self.assertIn("ModernSection", ui_pages_interface.__dict__)
         self.assertIn("_apply_responsive_layout", ui_pages_interface.UIPageMixin.__dict__)
-        self.assertIn("_animate_nav_selection", chat_interface.ChatInterfaceMixin.__dict__)
+        self.assertIn("show_page", chat_interface.ChatInterfaceMixin.__dict__)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

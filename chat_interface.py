@@ -35,7 +35,7 @@ from intelligent_memory import (
     MEMORY_CONTEXT_START,
     select_memory_records,
 )
-from ui_components import RoundedCard
+from ui_components import RoundedCard, wheel_steps
 from ui_dialogs import messagebox, simpledialog
 from updater_helper import ensure_install_dir_writable
 from voice_manager import VOICE_CATALOG
@@ -43,150 +43,22 @@ from windows_control import handle_voice_command
 
 
 class ChatInterfaceMixin(ChatToolsMixin):
-    def _finish_page_transition(self) -> None:
-        """Finish a pending page slide before another navigation request."""
-        pending = getattr(self, "_page_transition_after_id", None)
-        if pending:
-            try:
-                self.root.after_cancel(pending)
-            except tk.TclError:
-                pass
-        old_page = getattr(self, "_page_transition_old", None)
-        target_page = getattr(self, "_page_transition_target", None)
-        if target_page is not None:
-            try:
-                target_page.place_configure(x=0, y=0, relwidth=1, relheight=1)
-                target_page.tkraise()
-            except tk.TclError:
-                pass
-        if old_page is not None and old_page is not target_page:
-            try:
-                old_page.place_forget()
-            except tk.TclError:
-                pass
-        self._page_transition_after_id = None
-        self._page_transition_old = None
-        self._page_transition_target = None
-
     def show_page(self, key: str) -> None:
+        """Switch the visible page without moving its widgets or rebuilding data."""
         page = self.pages.get(key)
-        if page is None:
+        previous = getattr(self, "active_page", None)
+        if page is None or previous == key:
             return
 
-        if key == "workspace" and hasattr(self, "workspace"):
-            self.workspace.refresh()
-        active_key = getattr(self, "active_page", None)
-        if active_key == key:
-            # A second click on the active tab must not restart animations.
-            self._finish_page_transition()
-            page.tkraise()
-            return
-
-        # A new request settles the previous transition first. This also keeps
-        # rapid repeated clicks from accumulating Tk after() callbacks.
-        self._finish_page_transition()
-        previous_page = self.pages.get(active_key) if active_key else None
-        self.active_page = key
-        self._animate_nav_selection(key)
-
-        animations_enabled = bool(self.config.get("ui_animations", True))
-        if previous_page is None or previous_page is page or not animations_enabled:
-            page.place(x=0, y=0, relwidth=1, relheight=1)
-            page.tkraise()
-            for other_page in self.pages.values():
-                if other_page is not page:
-                    other_page.place_forget()
-            return
-
-        host_width = max(1, int(self.page_host.winfo_width()))
-        distance = max(18, min(34, host_width // 42))
-        page.place(x=distance, y=0, relwidth=1, relheight=1)
+        # Pages are built once. Only the visible one participates in focus
+        # traversal, and only the two affected buttons need repainting.
+        page.place(x=0, y=0, relwidth=1, relheight=1)
         page.tkraise()
-        self._page_transition_old = previous_page
-        self._page_transition_target = page
-        frame_count = 8
-
-        def animate(frame: int = 0) -> None:
-            if not self.root.winfo_exists():
-                self._finish_page_transition()
-                return
-            progress = min(1.0, frame / frame_count)
-            eased = 1.0 - (1.0 - progress) ** 3
-            page.place_configure(x=round(distance * (1.0 - eased)))
-            if frame >= frame_count:
-                page.place_configure(x=0, y=0, relwidth=1, relheight=1)
-                previous_page.place_forget()
-                self._page_transition_after_id = None
-                self._page_transition_old = None
-                self._page_transition_target = None
-                return
-            self._page_transition_after_id = self.root.after(
-                16, lambda: animate(frame + 1),
-            )
-
-        self._page_transition_after_id = self.root.after(0, animate)
-
-    @staticmethod
-    def _blend_ui_color(start: str, end: str, ratio: float) -> str:
-        """Blend two #RRGGBB colors for a lightweight Tk navigation transition."""
-        ratio = max(0.0, min(1.0, float(ratio)))
-        try:
-            left = tuple(int(start[index:index + 2], 16) for index in (1, 3, 5))
-            right = tuple(int(end[index:index + 2], 16) for index in (1, 3, 5))
-            values = tuple(round(a + (b - a) * ratio) for a, b in zip(left, right, strict=True))
-            return "#" + "".join(f"{value:02x}" for value in values)
-        except (TypeError, ValueError):
-            return end
-
-    def _animate_nav_selection(self, key: str) -> None:
-        """Animate only the selected navigation item; chat work remains untouched."""
-        pending = getattr(self, "_nav_animation_after_id", None)
-        if pending:
-            try:
-                self.root.after_cancel(pending)
-            except tk.TclError:
-                pass
-        self._nav_animation_after_id = None
-        previous_key = getattr(self, "_nav_highlight_key", None)
-        if previous_key in self.nav_buttons and previous_key != key:
-            self.style.configure(
-                f"Nav.{previous_key}.TButton",
-                background=self.colors["sidebar"],
-                foreground=self.colors["muted"],
-            )
-        if previous_key in self.nav_buttons and previous_key != key:
-            self.nav_buttons[previous_key].state(["!pressed"])
-        selected_button = self.nav_buttons.get(key)
-        if selected_button is None:
-            return
-        selected_button.state(["pressed"])
-
-        style_name = f"Nav.{key}.TButton"
-        start_bg, end_bg = self.colors["sidebar"], self.colors["select"]
-        start_fg, end_fg = self.colors["muted"], self.colors["text"]
-        self._nav_highlight_key = key
-        if not bool(self.config.get("ui_animations", True)):
-            self.style.configure(style_name, background=end_bg, foreground=end_fg)
-            return
-        self.style.configure(style_name, background=start_bg, foreground=start_fg)
-
-        def animate(step: int = 0) -> None:
-            if not self.root.winfo_exists():
-                return
-            progress = min(1.0, step / 6.0)
-            self.style.configure(
-                style_name,
-                background=self._blend_ui_color(start_bg, end_bg, progress),
-                foreground=self._blend_ui_color(start_fg, end_fg, progress),
-            )
-            if step < 6:
-                self._nav_animation_after_id = self.root.after(
-                    18, lambda: animate(step + 1),
-                )
-            else:
-                self._nav_animation_after_id = None
-
-        self._nav_animation_after_id = self.root.after(0, animate)
+        if previous in self.pages:
+            self.pages[previous].place_forget()
+            self.nav_buttons[previous].state(["!selected"])
+        self.nav_buttons[key].state(["selected"])
+        self.active_page = key
 
     # ---------- chat navigation ----------
     def _short_chat_time(self, value: str) -> str:
@@ -263,6 +135,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
             )
             empty.pack(fill="x", padx=3, pady=5)
 
+        wrap = getattr(self, "_chat_card_wrap", 166)
         for row in rows:
             identifier = str(row["id"])
             title_text = str(row["title"] or "Новый диалог").strip()
@@ -287,17 +160,17 @@ class ChatInterfaceMixin(ChatToolsMixin):
             top = tk.Frame(body, bg=bg, bd=0)
             top.pack(fill="x")
             title = tk.Label(
-                top, text=title_text, anchor="w", justify="left", wraplength=232,
+                top, text=title_text, anchor="w", justify="left", wraplength=wrap,
                 font=(self.font_family, 12, "bold"), bg=bg, fg=self.colors["text"],
             )
             title.pack(fill="x", anchor="w")
             time_label = tk.Label(
-                body, text=f"◷  {stamp}" if stamp else "", anchor="w", justify="left",
+                body, text=f"◷  {stamp}" if stamp else "", anchor="w", justify="left", wraplength=wrap,
                 font=(self.font_family, 10), bg=bg, fg=self.colors["muted"],
             )
             time_label.pack(anchor="w", pady=(4, 0))
             preview = tk.Label(
-                body, text=snippet, anchor="w", justify="left", wraplength=232,
+                body, text=snippet, anchor="w", justify="left", wraplength=wrap,
                 font=(self.font_family, 9), bg=bg, fg=self.colors["muted"],
             )
             preview.pack(fill="x", anchor="w", pady=(6, 0))
@@ -504,18 +377,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
     @staticmethod
     def _scroll_canvas_from_mousewheel(event: tk.Event, canvas: tk.Canvas) -> str:
         """Route wheel input from a short embedded Text field to its page."""
-        button = int(getattr(event, "num", 0) or 0)
-        if button == 4:
-            steps = -1
-        elif button == 5:
-            steps = 1
-        else:
-            delta = int(getattr(event, "delta", 0))
-            if not delta:
-                return "break"
-            steps = int(-delta / 120)
-            if steps == 0:
-                steps = -1 if delta > 0 else 1
+        steps = wheel_steps(event)
+        if not steps:
+            return "break"
         try:
             canvas.yview_scroll(steps, "units")
         except tk.TclError:
@@ -528,15 +392,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
             widget = self.root.winfo_containing(event.x_root, event.y_root)
         except tk.TclError:
             return None
-        if linux_direction:
-            steps = linux_direction
-        else:
-            delta = int(getattr(event, "delta", 0))
-            if not delta:
-                return None
-            steps = int(-delta / 120)
-            if steps == 0:
-                steps = -1 if delta > 0 else 1
+        steps = linux_direction or wheel_steps(event)
+        if not steps:
+            return None
 
         # Text and list controls get the wheel before a containing Canvas.
         # chat_view and input_box live inside RoundedCard canvases: scrolling

@@ -49,6 +49,7 @@ from self_improvement import (
     related_test_path,
     split_multi_file_unified_diff,
 )
+from ui_components import wheel_steps
 from ui_dialogs import messagebox
 from windows_sandbox import (
     get_windows_sandbox_status,
@@ -238,19 +239,9 @@ class SelfImprovementInterfaceMixin:
     @staticmethod
     def _scroll_nested_text(event: tk.Event, text_widget: tk.Text, page_canvas: tk.Canvas) -> str:
         """Scroll text while it can move; hand the wheel to its page at either edge."""
-        button = int(getattr(event, "num", 0) or 0)
-        if button == 4:
-            steps = -1
-        elif button == 5:
-            steps = 1
-        else:
-            delta = int(getattr(event, "delta", 0))
-            if not delta:
-                return "break"
-            steps = int(-delta / 120)
-            if steps == 0:
-                steps = -1 if delta > 0 else 1
-
+        steps = wheel_steps(event)
+        if not steps:
+            return "break"
         try:
             first, last = (float(value) for value in text_widget.yview())
             inner_can_scroll = (steps < 0 and first > 0.001) or (steps > 0 and last < 0.999)
