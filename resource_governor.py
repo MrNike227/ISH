@@ -39,8 +39,8 @@ class ResourceGovernor:
         sample_interval: float = 0.35,
         sleep_interval: float = 2.0,
     ) -> None:
-        self.max_ram_mb = max(1024, min(int(max_ram_mb), 5120))
-        self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 16384))
+        self.max_ram_mb = self._normalize_ram_budget(max_ram_mb)
+        self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 131072))
         self.cpu_pause_percent = max(60, min(int(cpu_pause_percent), 98))
         self.sample_interval = max(0.1, float(sample_interval))
         self.sleep_interval = max(0.25, float(sleep_interval))
@@ -57,11 +57,47 @@ class ResourceGovernor:
             except Exception:
                 pass
 
+    @staticmethod
+    def _normalize_ram_budget(value: int) -> int:
+        """Bound user-selected *soft* budget without an arbitrary 5 GiB ceiling.
+
+        It is not a memory allocation request, and the OS remains authoritative.
+        """
+        return max(1024, min(int(value), 131072))
+
+    def apply_profile(self, profile: str) -> None:
+        """Apply an opt-in background-work profile for the current machine.
+
+        Conservative thresholds keep UI and interactive model calls unthrottled.
+        Explicit manual settings still take precedence unless this is called.
+        """
+        presets = {
+            "eco": (0.12, 0.30, 65),
+            "balanced": (0.20, 0.25, 85),
+            "performance": (0.35, 0.15, 95),
+            "background": (0.10, 0.35, 70),
+        }
+        if profile not in presets:
+            raise ValueError(f"Unknown resource profile: {profile}")
+        share, reserve, cpu_limit = presets[profile]
+        if psutil is None:
+            total_mb = 16384
+        else:
+            try:
+                total_mb = max(2048, int(psutil.virtual_memory().total / (1024 * 1024)))
+            except Exception:
+                total_mb = 16384
+        self.configure(
+            max_ram_mb=max(1024, int(total_mb * share)),
+            min_available_ram_mb=max(1024, int(total_mb * reserve)),
+            cpu_pause_percent=cpu_limit,
+        )
+
     def configure(self, max_ram_mb: int | None = None, min_available_ram_mb: int | None = None, cpu_pause_percent: int | None = None) -> None:
         if max_ram_mb is not None:
-            self.max_ram_mb = max(1024, min(int(max_ram_mb), 5120))
+            self.max_ram_mb = self._normalize_ram_budget(max_ram_mb)
         if min_available_ram_mb is not None:
-            self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 16384))
+            self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 131072))
         if cpu_pause_percent is not None:
             self.cpu_pause_percent = max(60, min(int(cpu_pause_percent), 98))
 
@@ -132,8 +168,8 @@ class ResourceGovernor:
                 import ctypes
                 THREAD_PRIORITY_LOWEST = -2
                 ctypes.windll.kernel32.SetThreadPriority(ctypes.windll.kernel32.GetCurrentThread(), THREAD_PRIORITY_LOWEST)
-            elif hasattr(os, "nice"):
-                os.nice(5)
+            # On POSIX os.nice() adjusts the *process*, not just this thread.
+            # Do not silently lower the interactive GUI priority.
         except Exception:
             pass
 
@@ -215,7 +251,7 @@ class ResourceGovernor:
             if time.monotonic() - started > max_wait_seconds:
                 return False
             # During a foreground request, poll less frequently to avoid fighting for CPU.
-            time.sleep(self.sleep_interval if not snap.throttled else min(5.0, self.sleep_interval * 2.0))
+            self._stop.wait(self.sleep_interval if not snap.throttled else min(5.0, self.sleep_interval * 2.0))
         return False
 
     def background_call(self, function, *args: Any, **kwargs: Any):
