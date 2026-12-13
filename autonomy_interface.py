@@ -19,6 +19,7 @@ from autonomous_development import (
     record, reschedule, retire_archives, rollback, use_skill, weekly_text,
 )
 from autonomous_skills import MAX_FILE
+from evolution_memory import memory_text
 from self_improvement import project_dir
 from ui_components import WrappingRow
 
@@ -123,6 +124,7 @@ class AutonomyController:
         ttk.Button(row, text="Запустить навык", command=self.invoke)
         ttk.Button(row, text="Откатить выбранное", command=self.undo)
         ttk.Button(row, text="План и журнал", command=self.journal)
+        ttk.Button(row, text="Память попыток", command=lambda: self.show(memory_text(self.state)))
         ttk.Button(row, text="Справка", command=self.knowledge)
         panel = ttk.Frame(self.section, style="Panel.TFrame")
         panel.pack(fill="x", pady=4)

@@ -27,6 +27,12 @@ TARGETS = ("context_engine.py", "chat_tools.py", "ui_components.py", "workspace_
 EDITABLE = frozenset(TARGETS) | {related_test_path(name) for name in TARGETS}
 
 
+class BuildRejected(ValueError):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 def local_model(settings: dict, messages: list, attempt: int = 0, *, structured=False) -> str:
     """Direct loopback connection without system proxies, redirects or cloud fallback."""
     url = urlsplit(settings["ollama_url"])
@@ -109,7 +115,7 @@ def develop(folder: Path, previous: str, updates: Path, target: str, goal: str, 
     if target not in TARGETS:
         raise ValueError("Цель не входит в список изменяемых модулей.")
     if not getattr(sys, "frozen", False) or not get_windows_sandbox_status().get("ready"):
-        raise RuntimeError("Нужны установленная версия ISH и готовая Windows Sandbox.")
+        raise BuildRejected("sandbox")
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         project = Path(temp) / "Project"
@@ -135,7 +141,11 @@ def develop(folder: Path, previous: str, updates: Path, target: str, goal: str, 
             raise InterruptedError()
         if result["status"] == "no_suggestions":
             return "", "Анализ завершён. Модель не нашла обоснованного улучшения."
-        if not result.get("passed") or not result.get("review_approved") or not candidate:
-            raise ValueError("Сборка отклонена. Проверь тесты, ревью и время в истории предложений.")
+        if result.get("tests_passed") is False:
+            raise BuildRejected("tests")
+        if not result.get("review_approved"):
+            raise BuildRejected("review")
+        if not result.get("passed") or not candidate:
+            raise BuildRejected("quality")
         digest = rebuild(project, folder, target, candidate)
         return digest, f"Сборка {digest[:10]} для Sandbox. Тестов {result['tests_run']}. {result['performance']}"
