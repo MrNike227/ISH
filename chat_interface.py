@@ -451,6 +451,15 @@ class ChatInterfaceMixin(ChatToolsMixin):
         if had_attachment and len(prompt) > 16000:
             self._set_status("Сократи вопрос до 16 000 символов. Вложение останется в черновике.")
             return
+        autonomy = getattr(self, "autonomy", None)
+        if autonomy and re.match(r"^/(?:иш|ish)(?:\s|$)", prompt, re.I):
+            if had_attachment or images:
+                self._set_status("Для локального навыка отправь команду без вложений. Файл можно выбрать отдельно.")
+                return
+            autonomy.command(prompt)
+            return
+        if autonomy and not (had_attachment or images or private or sensitive_text(prompt)):
+            autonomy.observe(prompt)
         windows_action = handle_voice_command(prompt) if not (had_attachment or private) else None
         plugin_response = None
         try:
@@ -1042,6 +1051,8 @@ class ChatInterfaceMixin(ChatToolsMixin):
                         self.improve_status_var.set(f"{message} {tests}. Пакет: {bundle}")
                         architecture = (f"Архитектура проекта: {int(result.get('architecture_module_count', 0) or 0)} модулей, {int(result.get('architecture_symbol_count', 0) or 0)} классов и функций.")
                         details = f"{message}\n\n{architecture}\n\nНезависимый ревизор: {review}\n\n{tests}\n\nПакет изменений: {bundle}"
+                        if result.get("performance"):
+                            details += "\n\n" + result["performance"]
                         findings = result.get("review_findings") or []
                         if findings:
                             details += "\n\nЗамечания:\n- " + "\n- ".join(str(item) for item in findings[:8])
@@ -1140,6 +1151,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
                             f"Тестов выполнено: {payload.get('tests_run', 0)}\n"
                             f"Ошибок: {payload.get('failures', 0) + payload.get('errors', 0)}\n"
                             "Сеть: отключена\nКопия проекта: только чтение\n\n"
+                            f"{payload.get('performance', {}).get('summary', '')}\n"
                             f"Отчёт: {payload.get('report_path', '')}\n\n"
                             "Изменения не применялись к установленной программе."
                         )

@@ -434,7 +434,7 @@ class InterfaceModuleTests(unittest.TestCase):
         }
         self.assertEqual(
             owners,
-            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "ui_dialogs.py", "update_interface.py"},
+            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "project_review_ui.py", "ui_dialogs.py", "update_interface.py"},
         )
         theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
         self.assertIn("def _apply_theme_to_open_windows(", theme)
@@ -473,9 +473,9 @@ class InterfaceModuleTests(unittest.TestCase):
                 self.assertNotIn("from tkinter import messagebox", source)
                 self.assertNotIn("from tkinter import simpledialog", source)
         version = (root / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 7, 0)", version)
-        self.assertIn("prodvers=(4, 3, 7, 0)", version)
-        self.assertIn("APP_VERSION = \"4.3.7\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
+        self.assertIn("filevers=(4, 3, 8, 0)", version)
+        self.assertIn("prodvers=(4, 3, 8, 0)", version)
+        self.assertIn("APP_VERSION = \"4.3.8\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")

@@ -36,6 +36,8 @@ from module_dependency_analyzer import (
     format_dependency_report,
     format_project_architecture_index,
 )
+from project_review_ui import ProjectReviewWindow
+from regression_tests import add_regression_tests
 from secure_storage import protect_api_key, unprotect_github_pr_token
 from self_improvement import (
     apply_multi_file_unified_diff,
@@ -61,6 +63,15 @@ from windows_sandbox import (
 
 class SelfImprovementInterfaceMixin:
     # Review-first self-improvement. The model only proposes a patch; user approves it.
+    def open_project_review(self, section: str = "Связи модулей") -> None:
+        review = getattr(self, "_project_review", None)
+        if review and review.window.winfo_exists():
+            review.window.lift()
+            review.section.set(section)
+            review.reload()
+        else:
+            self._project_review = ProjectReviewWindow(self, section)
+
     def _current_model_call(self, messages: list[dict[str, str]], generation_attempt: int = 0) -> str:
         settings = {
             "online_url": self.config.get("online_url", ""),
@@ -631,6 +642,7 @@ class SelfImprovementInterfaceMixin:
         if not relative:
             messagebox.showwarning("Фоновая разработка", "Сначала выбери Python-модуль проекта.")
             return
+        compare = self.compare_performance_var.get()
         self.background_development_busy = True
         if hasattr(self, "background_developer_button"):
             self.background_developer_button.configure(state="disabled")
@@ -647,6 +659,7 @@ class SelfImprovementInterfaceMixin:
                     ),
                     version=APP_VERSION,
                     timeout_seconds=600,
+                    compare_performance=compare,
                 )
                 self.events.put(("background_development_complete", result))
             except Exception as exc:
@@ -885,6 +898,7 @@ class SelfImprovementInterfaceMixin:
                     ),
                     max_attempts=3,
                 )
+                diff = add_regression_tests(sources, diff, relative)
                 self.events.put(("patch_generated", (diff, relative)))
             except Exception as exc:
                 self.events.put(("patch_error", (str(exc), relative)))
@@ -1033,12 +1047,13 @@ class SelfImprovementInterfaceMixin:
                 "Если Windows Sandbox не готова, тестирование будет заблокировано. Продолжить?",
             ):
                 return
+            compare = self.compare_performance_var.get()
             self.improvement_test_busy = True
             self.improve_status_var.set(f"Подготавливаю изолированную Windows Sandbox для предложения {bundle.name}…")
             source_root = project_dir()
             def worker() -> None:
                 try:
-                    report = test_change_bundle(bundle, source_root)
+                    report = test_change_bundle(bundle, source_root, compare_performance=compare)
                     self.events.put(("improvement_test_completed", report))
                 except Exception as exc:
                     self.events.put(("improvement_test_error", str(exc)))

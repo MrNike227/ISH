@@ -9,10 +9,11 @@ import shutil
 import subprocess
 import sys
 import textwrap
-from datetime import datetime
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import Callable
+
+from change_history import commit_change
 
 EDITABLE_SUFFIXES = {".py"}
 
@@ -1317,21 +1318,11 @@ def apply_patch_with_backup(relative_path: str, patch_text: str, run_tests: bool
     target = candidate.resolve()
     if root.resolve() not in target.parents or not target.is_file():
         raise ValueError("Выбранный файл отсутствует или находится вне папки проекта.")
-    original = target.read_text(encoding="utf-8")
-    updated = apply_unified_diff(original, patch_text, relative.as_posix())
-    compile(updated, str(target), "exec")  # Syntax check before writing.
+    original = target.read_bytes()
+    updated = apply_unified_diff(original.decode("utf-8"), patch_text, relative.as_posix())
+    compile(updated, str(target), "exec")
 
-    appdata = os.environ.get("APPDATA")
-    backup_root = (Path(appdata) / "ISH" if appdata else Path.home() / ".ish") / "self_improve_backups"
-    backup_root.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    backup = backup_root / f"{stamp}_{relative.name}.bak"
-    shutil.copy2(target, backup)
-    temporary = target.with_suffix(target.suffix + ".new")
-    temporary.write_text(updated, encoding="utf-8", newline="")
-    temporary.replace(target)
-
-    if run_tests:
+    def verify() -> None:
         tests_dir = root / "tests"
         if tests_dir.exists():
             if getattr(sys, "frozen", False):
@@ -1349,10 +1340,9 @@ def apply_patch_with_backup(relative_path: str, patch_text: str, run_tests: bool
                         test_command, cwd=str(root), capture_output=True, text=True, timeout=120,
                     )
                 except Exception as exc:
-                    shutil.copy2(backup, target)
-                    raise RuntimeError(f"Не удалось завершить автотесты; исходная версия восстановлена: {exc}") from exc
+                    raise RuntimeError(f"Не удалось завершить автотесты. {exc}") from exc
                 if completed.returncode != 0:
-                    shutil.copy2(backup, target)
                     detail = (completed.stdout + "\n" + completed.stderr)[-5000:]
-                    raise RuntimeError("Автотесты не прошли; исходная версия файла восстановлена.\n" + detail)
-    return backup
+                    raise RuntimeError("Автотесты не прошли.\n" + detail)
+    return commit_change(root, relative.as_posix(), original, updated.encode("utf-8"),
+                         verify=verify if run_tests else None)

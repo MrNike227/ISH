@@ -245,7 +245,7 @@ class ApplicationInitializationMixin:
         self._apply_theme()
         self._render_current_chat()
         self.show_page("chat")
-        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.root.protocol("WM_DELETE_WINDOW", self.close_from_window)
         self.root.bind("<Control-n>", lambda _e: self.new_chat())
         self.root.bind("<Control-f>", lambda _e: self.search_chat() if self.active_page == "chat" else self.search_entry.focus_set())
         self.root.bind_all("<MouseWheel>", self._on_global_mousewheel, add="+")

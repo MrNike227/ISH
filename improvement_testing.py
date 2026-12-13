@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -48,8 +50,8 @@ def _ignore_sandbox_copy(directory: str, names: list[str]) -> set[str]:
     """Omit secrets, user state, links and bulky local artifacts from the guest copy."""
     ignored_dirs = {
         ".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
-        ".ruff_cache", "build", "dist", "node_modules", "Updates",
-        "ISH_Backups", "backups",
+        ".ruff_cache", "build", "dist", "node_modules", "updates",
+        "ish_backups", "backups", "temp", "self_improve_backups",
     }
     ignored_files = {
         ".env", ".env.local", ".env.production", "config.json", "credentials.json",
@@ -134,7 +136,7 @@ try {{
     if (Test-Path -LiteralPath $runnerResult) {{
         $runnerInfo = Get-Item -LiteralPath $runnerResult -Force
         if (($runnerInfo.Length -le 1048576) -and -not ($runnerInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)) {{
-            $testData = Get-Content -LiteralPath $runnerResult -Raw | ConvertFrom-Json
+            $testData = Get-Content -LiteralPath $runnerResult -Raw -Encoding UTF8 | ConvertFrom-Json
         }} else {{
             $errorText = 'Отчёт тестового EXE слишком велик или является ссылкой.'
         }}
@@ -155,6 +157,7 @@ $report = [ordered]@{{
     tests_run = if ($null -ne $testData) {{ [int]$testData.tests_run }} else {{ 0 }}
     failures = if ($null -ne $testData) {{ [int]$testData.failures }} else {{ 0 }}
     errors = if ($null -ne $testData) {{ [int]$testData.errors }} else {{ 0 }}
+    timings = @($testData.timings)
     tests_exit_code = $exitCode
     stdout = if ($null -ne $testData) {{ [string]$testData.stdout }} else {{ '' }}
     stderr = if ($null -ne $testData) {{ [string]$testData.stderr }} else {{ '' }}
@@ -226,11 +229,62 @@ def _run_windows_sandbox(
     return report
 
 
+class TimedTestResult(unittest.TextTestResult):
+    """Time individual successful tests, excluding discovery and VM startup."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.timings = []
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.started_ns = time.perf_counter_ns()
+
+    def addSuccess(self, test):
+        elapsed = time.perf_counter_ns() - self.started_ns
+        super().addSuccess(test)
+        if len(self.timings) >= 1800:
+            return
+        try:
+            method = getattr(test, test._testMethodName)
+            fingerprint = _sha256(inspect.getsource(method).encode("utf-8"))
+            self.timings.append(dict(name=test.id()[:250], code=fingerprint, ns=elapsed))
+        except (AttributeError, OSError, TypeError, IndexError):
+            pass  # Dynamically generated tests may have no stable source.
+
+
+def compare_timings(before: dict, after: dict) -> dict:
+    """Match successful tests by both ID and source. Never count new tests as a slowdown."""
+    def samples(report: dict) -> dict:
+        entries = report.get("timings")
+        if not isinstance(entries, list):
+            return {}
+        return {(row["name"], row["code"]): row["ns"] for row in entries if isinstance(row, dict)
+                and isinstance(row.get("name"), str) and isinstance(row.get("code"), str)
+                and type(row.get("ns")) is int and 0 < row["ns"] <= 600_000_000_000}
+
+    old, new = samples(before), samples(after)
+    common = sorted(old.keys() & new.keys())
+    if not common:
+        return {"count": 0, "summary": "Нет сопоставимых успешных тестов для замера времени."}
+    a, b = sum(old[k] for k in common), sum(new[k] for k in common)
+    change = (b - a) * 100 / a
+    return {
+        "count": len(common), "before_ms": a / 1e6, "after_ms": b / 1e6, "percent": change,
+        "summary": (f"Одинаковых успешных тестов — {len(common)}. Время до изменений {a / 1e6:.2f} мс, "
+                    f"после {b / 1e6:.2f} мс ({change:+.1f}%). По одному прогону на версию."),
+        "tests": [dict(name=k[0], before_ms=old[k] / 1e6, after_ms=new[k] / 1e6)
+                  for k in sorted(common, key=lambda k: old[k] - new[k])],
+    }
+
+
 def test_change_bundle(
     bundle_dir: str | Path,
     source_root: str | Path,
     *,
     timeout_seconds: int = 600,
+    compare_performance: bool = True,
+    cancelled: Callable[[], bool] | None = None,
     sandbox_executor: Callable[[Path, Path, int], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Verify all files and their combined diff, then test the full proposal in Windows Sandbox.
@@ -403,23 +457,42 @@ def test_change_bundle(
     workspace = Path(tempfile.mkdtemp(prefix="moya_sandbox_test_", dir=str(get_temp_directory("self_development"))))
     keep_workspace = False
     try:
-        readonly_root = workspace / "readonly"
-        writable_root = workspace / "results"
-        project_copy = readonly_root / "Project"
-        readonly_root.mkdir(parents=True, exist_ok=False)
-        writable_root.mkdir(parents=True, exist_ok=False)
+        def run_copy(directory: Path) -> dict:
+            if cancelled and cancelled():
+                raise InterruptedError()
+            readonly = directory / "readonly"
+            results = directory / "results"
+            results.mkdir(parents=True)
+            if sandbox_executor is None:
+                result = _run_windows_sandbox(readonly, results, timeout_seconds=timeout_seconds)
+            else:
+                result = sandbox_executor(readonly / "Project", results, timeout_seconds)
+            if not isinstance(result, dict):
+                raise ProposalTestError("Тестовый исполнитель вернул неверный формат отчёта.")
+            return result
+
+        # Both invocations start from the same immutable snapshot, with disjoint
+        # writable result mappings. Never execute either version on the host.
+        project_copy = workspace / "readonly" / "Project"
         shutil.copytree(source, project_copy, ignore=_ignore_sandbox_copy)
+        if compare_performance:
+            baseline = workspace / "before"
+            shutil.copytree(project_copy, baseline / "readonly" / "Project")
+            before = run_copy(baseline)
+            if sandbox_executor is None:
+                if not before.get("sandboxed"):
+                    raise ProposalTestError("Исходный прогон не подтвердил запуск в Windows Sandbox.")
+                time.sleep(3)
+            report["baseline"] = {key: before.get(key) for key in
+                                  ("passed", "tests_run", "errors", "failures", "tests_exit_code", "error")}
         for relative, _old, updated, _old_text in checked:
             destination = project_copy / Path(*relative.parts)
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(updated)
 
-        if sandbox_executor is None:
-            sandbox_report = _run_windows_sandbox(readonly_root, writable_root, timeout_seconds=timeout_seconds)
-        else:
-            sandbox_report = sandbox_executor(project_copy, writable_root, timeout_seconds)
-        if not isinstance(sandbox_report, dict):
-            raise ProposalTestError("Тестовый исполнитель вернул неверный формат отчёта.")
+        sandbox_report = run_copy(workspace)
+        if compare_performance:
+            report["performance"] = compare_timings(before, sandbox_report)
         report.update(
             passed=bool(sandbox_report.get("passed")),
             tests_exit_code=sandbox_report.get("tests_exit_code"),
@@ -587,7 +660,6 @@ def _is_windows_sandbox_guest() -> bool:
 def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) -> int:
     """Entry point used by the frozen EXE guest runner to test source files from the mapped project."""
     import importlib.machinery
-    import unittest
 
     if not _is_windows_sandbox_guest():
         # This CLI is deliberately unusable as a host-side test runner.
@@ -618,10 +690,11 @@ def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) ->
             sys.modules.pop(module_name, None)
         loader = unittest.TestLoader()
         suite = loader.discover(str(root / "tests"), pattern="test_*.py")
-        test_result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
+        test_result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=TimedTestResult).run(suite)
         result_data.update(
             passed=test_result.wasSuccessful() and test_result.testsRun > 0,
             tests_run=test_result.testsRun,
+            timings=test_result.timings,
             failures=len(test_result.failures),
             errors=len(test_result.errors),
             stdout=stream.getvalue()[-12000:],
