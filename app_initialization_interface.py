@@ -2,6 +2,42 @@
 """Window and application initialization for ISHApp."""
 from __future__ import annotations
 
+import queue
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from typing import Any
+
+import offline
+from app_configuration import (
+    APP_NAME,
+    CLOUD_SESSION_PATH,
+    CONFIG_PATH,
+    DATA_DIR,
+    DB_PATH,
+    DEFAULT_CONFIG,
+    GOOGLE_DRIVE_SESSION_PATH,
+    LEGACY_DATA_DIR,
+    migrate_assistant_name,
+    migrate_update_repository,
+    normalize_config,
+)
+from app_helpers import atomic_json_save, resource_path
+from avatar_widget import AvatarWindow
+from cloud_sync import load_protected_session
+from conversation_store import load_json, Store
+from improvement_delivery import default_install_root, ensure_install_layout
+from intelligent_memory import normalize_memory_metadata
+from plugin_manager import PluginManager
+from resource_governor import ResourceGovernor
+from secure_storage import protect_api_key, unprotect_api_key
+from temporary_storage import configure_temporary_storage
+from ui_components import PurpleCheckbox
+from updater_helper import resolve_install_dir
+from web_research import ResearchLibrary
+
+
 class ApplicationInitializationMixin:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -37,6 +73,8 @@ class ApplicationInitializationMixin:
         self.config: dict[str, Any] = dict(DEFAULT_CONFIG)
         if isinstance(legacy_config, dict):
             self.config.update(legacy_config)
+        normalize_config(self.config)
+        offline.configure(bool(self.config.get("offline_mode")))
         original_memory = self.config.get("memory", [])
         original_memory_metadata = self.config.get("memory_metadata", [])
         migrated_memory, migrated_memory_metadata = normalize_memory_metadata(
@@ -123,17 +161,13 @@ class ApplicationInitializationMixin:
             self.config["research_fetch_pages"] = 5
         if not self.config.get("cloud_auto_sync_user_configured", False):
             self.config["cloud_auto_sync"] = True
-        # Preserve the user's 5-GiB AI soft budget and an 8-GiB reserve for other apps.
-        self.config["background_ram_limit_mb"] = max(1024, min(int(self.config.get("background_ram_limit_mb", 5120)), 5120))
-        if int(self.config.get("background_min_available_ram_mb", 4096) or 0) < 8192:
-            self.config["background_min_available_ram_mb"] = 8192
-
         self.api_key = unprotect_api_key(self.config)
         self.resource_governor = ResourceGovernor(
             max_ram_mb=int(self.config.get("background_ram_limit_mb", 5120)),
             min_available_ram_mb=int(self.config.get("background_min_available_ram_mb", 8192)),
             cpu_pause_percent=int(self.config.get("background_cpu_limit_percent", 85)),
         )
+        self.resource_governor.auto_game_mode = bool(self.config.get("auto_game_mode"))
         self.resource_governor.start_monitor(interval_seconds=1.5)
         self.cloud_session = load_protected_session(CLOUD_SESSION_PATH)
         self.google_drive_session = load_protected_session(GOOGLE_DRIVE_SESSION_PATH)
@@ -194,6 +228,12 @@ class ApplicationInitializationMixin:
         self.windows_sandbox_status_busy = False
         self._auto_research_after_id: str | None = None
         self.pending_attachment: tuple[str, str] | None = None
+        self.attachment_processing = False
+        self.drafts = {}
+        self.prompt_drafts = {}
+        self.latencies = {}
+        self.generation = None
+        self.page_stack = []
         self.search_var = tk.StringVar()
         self.chat_mode_var = tk.StringVar(value=self.config.get("mode", "Авто"))
         self.chat_title_var = tk.StringVar(value="Новый диалог")
@@ -202,12 +242,11 @@ class ApplicationInitializationMixin:
         self._build_styles()
         self._build_layout()
         self._apply_theme()
-        self._refresh_chat_list()
         self._render_current_chat()
         self.show_page("chat")
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.bind("<Control-n>", lambda _e: self.new_chat())
-        self.root.bind("<Control-f>", lambda _e: self.search_entry.focus_set())
+        self.root.bind("<Control-f>", lambda _e: self.search_chat() if self.active_page == "chat" else self.search_entry.focus_set())
         self.root.bind_all("<MouseWheel>", self._on_global_mousewheel, add="+")
         self.root.bind_all("<Button-4>", lambda e: self._on_global_mousewheel(e, -1), add="+")
         self.root.bind_all("<Button-5>", lambda e: self._on_global_mousewheel(e, 1), add="+")

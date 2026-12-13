@@ -321,7 +321,6 @@ class OnedirUpdateTests(unittest.TestCase):
 
     def test_extraction_validation_skips_redundant_payload_hash_pass(self):
         from unittest.mock import patch
-        from updater import _sha256_file
 
         with tempfile.TemporaryDirectory() as temp:
             app = write_fake_app(Path(temp))

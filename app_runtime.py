@@ -98,6 +98,7 @@ def inspect_feature_module_dependencies(
 def bind_main_globals(
     main_namespace: dict[str, Any],
     *feature_modules: ModuleType,
+    declared: dict[ModuleType, tuple[str, ...]] | None = None,
 ) -> dict[str, dict[str, tuple[str, ...]]]:
     """Bind only referenced names and return an auditable per-module report.
 
@@ -105,12 +106,19 @@ def bind_main_globals(
     namespace copy. Unresolved dependencies fail at startup with the owning
     module and symbol names, rather than surfacing later as NameError at runtime.
 
+    With an explicit declaration the hot startup path skips disassembly.
     Dynamic lookups via eval/exec/globals() are intentionally not inferred;
     those dependencies must be imported/declared locally by their module.
     """
     reports: dict[str, dict[str, tuple[str, ...]]] = {}
     for module in feature_modules:
-        report = inspect_feature_module_dependencies(main_namespace, module)
+        if declared is None:
+            report = inspect_feature_module_dependencies(main_namespace, module)
+        else:
+            required = declared.get(module, ())
+            report = {"required": required, "missing": tuple(
+                name for name in required if name not in main_namespace
+            )}
         if report["missing"]:
             raise FeatureModuleDependencyError(
                 module.__name__,

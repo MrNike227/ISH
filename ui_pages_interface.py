@@ -2,7 +2,20 @@
 """Page builders and reusable form helpers for the ISH interface."""
 from __future__ import annotations
 
+import sys
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk
+from typing import Any
+
+from ai_router import STRATEGIES
+from app_configuration import APP_VERSION
+from improvement_delivery import default_install_root
+from resource_governor import PROFILES
+from secure_storage import unprotect_github_pr_token
+from self_improvement import editable_project_files, project_dir
 from ui_components import ModernSection, RoundedCard
+from workspace_ui import WorkspaceView
 
 
 class UIPageMixin:
@@ -62,9 +75,9 @@ class UIPageMixin:
             bg=self.colors["topbar"], fg=self.colors["topbar_muted"],
             font=(self.font_family, 8, "bold"),
         )
-        self.topbar_subtitle.grid(row=0, column=2, sticky="w", padx=(12, 0), pady=7)
+        self.topbar_subtitle.grid(row=0, column=2, sticky="e", padx=12, pady=7)
         self.topbar_status = tk.Label(
-            self.topbar, text="●  ЛИЧНЫЕ ДАННЫЕ ЗАЩИЩЕНЫ",
+            self.topbar, text="●  ISH",
             bg=self.colors["topbar_status"], fg=self.colors["topbar_status_text"],
             padx=11, pady=6, font=(self.font_family, 8, "bold"),
         )
@@ -80,20 +93,23 @@ class UIPageMixin:
             self.shell, width=236, padding=(10, 9), style="Sidebar.TFrame",
         )
         self.sidebar.grid(row=1, column=0, sticky="nsew")
-        self.sidebar.grid_propagate(False)
+        self.sidebar.pack_propagate(False)
         self.main_area = ttk.Frame(self.shell, padding=(12, 10), style="Main.TFrame")
         self.main_area.grid(row=1, column=1, sticky="nsew")
         self.main_area.rowconfigure(0, weight=1)
         self.main_area.columnconfigure(0, weight=1)
 
         self._build_sidebar()
+        self.topbar_logo.bind("<Button-1>", self._toggle_sidebar)
+        self.topbar_logo.configure(cursor="hand2")
+        self.root.bind("<Control-b>", self._toggle_sidebar)
         self.page_host = ttk.Frame(self.main_area, style="Main.TFrame")
         self.page_host.grid(row=0, column=0, sticky="nsew")
         self.page_host.rowconfigure(0, weight=1)
         self.page_host.columnconfigure(0, weight=1)
         self.pages: dict[str, ttk.Frame] = {}
         self._section_cards: list[ModernSection] = []
-        for key in ("chat", "settings", "memory", "windows", "workshop", "research"):
+        for key in ("chat", "settings", "memory", "windows", "workshop", "research", "workspace"):
             page = ttk.Frame(self.page_host, style="Main.TFrame")
             page.place(x=0, y=0, relwidth=1, relheight=1)
             self.pages[key] = page
@@ -103,12 +119,19 @@ class UIPageMixin:
         self._build_windows_page()
         self._build_workshop_page()
         self._build_research_page()
-        self.status_bar = ttk.Label(self.main_area, textvariable=self.status_var, style="Muted.TLabel", anchor="w")
+        self.workspace = WorkspaceView(self, self.pages["workspace"])
+        self.status_bar = ttk.Label(self.main_area, width=1, textvariable=self.status_var, style="Muted.TLabel", anchor="w")
         self.status_bar.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         self._responsive_bucket: str | None = None
         self._layout_resize_after_id: str | None = None
         self.shell.bind("<Configure>", self._schedule_responsive_layout, add="+")
         self.root.after_idle(self._apply_responsive_layout)
+
+    def _toggle_sidebar(self, event=None):
+        if self.sidebar.winfo_manager():
+            self.sidebar.grid_remove()
+        else:
+            self.sidebar.grid()
 
     def _schedule_responsive_layout(self, _event: tk.Event | None = None) -> None:
         if self._layout_resize_after_id is None:
@@ -127,10 +150,13 @@ class UIPageMixin:
         elif bucket == "balanced":
             sidebar_width, side_padding, main_padding = 216, (9, 8), (10, 8)
         else:
-            sidebar_width, side_padding, main_padding = 236, (10, 9), (12, 10)
+            sidebar_width, side_padding, main_padding = 262, (10, 9), (12, 10)
         self.sidebar.configure(width=sidebar_width, padding=side_padding)
         self.main_area.configure(padding=main_padding)
-        if bucket == "wide":
+        for key, button in self.nav_buttons.items():
+            label, short = self.nav_labels[key]
+            button.configure(text=short if bucket == "compact" else label)
+        if bucket == "wide" and width > 1440:
             self.topbar_subtitle.grid()
         else:
             self.topbar_subtitle.grid_remove()
@@ -218,39 +244,32 @@ class UIPageMixin:
         )
         self.sidebar_brand_title.pack(anchor="w")
         self.sidebar_brand_subtitle = tk.Label(
-            brand_text, text="ТВОЙ ИИ-ПОМОЩНИК", bg=self.colors["sidebar"],
+            brand_text, text="ИСТОРИЯ · Ctrl+B", bg=self.colors["sidebar"],
             fg=self.colors["muted"], font=(self.font_family, 8, "bold"),
         )
         self.sidebar_brand_subtitle.pack(anchor="w", pady=(3, 0))
 
-        ttk.Label(
-            self.sidebar, text="РАБОЧЕЕ ПРОСТРАНСТВО",
-            style="Section.TLabel",
-        ).pack(anchor="w", pady=(0, 8))
-        self.nav_buttons: dict[str, ttk.Button] = {}
-        nav_items = (
-            ("chat", "▣", "Диалоги"),
-            ("research", "⌕", "Интернет и знания"),
-            ("windows", "⌘", "Windows и голос"),
-            ("memory", "◇", "Память"),
-            ("workshop", "✧", "Навыки и развитие"),
-            ("settings", "⚙", "Настройки"),
-        )
-        for key, icon, label in nav_items:
-            button = ttk.Button(
-                self.sidebar, text=f"{icon}   {label}",
-                style=f"Nav.{key}.TButton",
-                command=lambda page=key: self.show_page(page),
-            )
-            button.pack(fill="x", pady=2, ipady=2)
+        self.nav_buttons = {}
+        self.nav_labels = {
+            "chat": ("Диалоги", "Чаты"), "workspace": ("Проекты", "Проекты"),
+            "research": ("Поиск", "Поиск"), "memory": ("Память", "Память"),
+            "windows": ("Windows и голос", "Голос"), "workshop": ("Навыки", "Навыки"),
+            "settings": ("Настройки", "⚙"),
+        }
+        navigation = ttk.Frame(self.topbar, style="Sidebar.TFrame")
+        navigation.grid(row=0, column=2, sticky="w", padx=6)
+        for key, (title, _short) in self.nav_labels.items():
+            button = ttk.Button(navigation, text=title, style=f"Nav.{key}.TButton",
+                                command=lambda page=key: self.show_page(page), width=0)
+            button.pack(side="left")
             self.nav_buttons[key] = button
-
-        ttk.Separator(self.sidebar, style="Sidebar.TSeparator").pack(fill="x", pady=10)
         self.new_chat_button = ttk.Button(
             self.sidebar, text="＋   Новый диалог",
             style="Accent.TButton", command=self.new_chat,
         )
-        self.new_chat_button.pack(fill="x", pady=(0, 9), ipady=2)
+        self.new_chat_button.pack(fill="x", pady=(0, 5), ipady=2)
+        ttk.Button(self.sidebar, text="Временный чат", command=self.temporary_chat,
+                   style="Ghost.TButton").pack(fill="x", pady=(0, 14))
         ttk.Label(
             self.sidebar, text="ПОИСК ПО ИСТОРИИ",
             style="Section.TLabel",
@@ -259,7 +278,17 @@ class UIPageMixin:
         self.search_entry.pack(fill="x", pady=(0, 8))
         self.search_entry.insert(0, "")
         self.search_entry.configure(takefocus=True)
-        self.search_var.trace_add("write", lambda *_: self._refresh_chat_list())
+        self._filter_delay = None
+        def delayed_filter(*_):
+            if self._filter_delay:
+                self.root.after_cancel(self._filter_delay)
+            self._filter_delay = self.root.after(220, self._refresh_chat_list)
+        self.search_var.trace_add("write", delayed_filter)
+        self.folder_var = tk.StringVar(value="Все папки")
+        self.folder_combo = ttk.Combobox(self.sidebar, textvariable=self.folder_var,
+                                         state="readonly", values=["Все папки"])
+        self.folder_combo.pack(fill="x")
+        self.folder_combo.bind("<<ComboboxSelected>>", lambda e: self._refresh_chat_list())
 
         recent_heading = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
         recent_heading.pack(fill="x", pady=(7, 5))
@@ -312,9 +341,9 @@ class UIPageMixin:
         header.columnconfigure(0, weight=1)
 
         title_box = ttk.Frame(header, style="Main.TFrame")
-        title_box.grid(row=0, column=0, sticky="w")
+        title_box.grid(row=0, column=0, sticky="ew")
         ttk.Label(
-            title_box, text="ВАШЕ ПРОСТРАНСТВО",
+            title_box, text="ISH / ДИАЛОГИ",
             style="Eyebrow.TLabel",
         ).pack(anchor="w", pady=(0, 3))
         self.chat_name_label = ttk.Label(
@@ -324,13 +353,13 @@ class UIPageMixin:
         self.chat_name_label.pack(anchor="w")
         self.chat_subtitle_label = ttk.Label(
             title_box,
-            text="Общайтесь, исследуйте идеи и создавайте новое вместе с ИИ",
+            text="Ваш личный ИИ · локально или онлайн",
             style="Muted.TLabel",
         )
         self.chat_subtitle_label.pack(anchor="w", pady=(4, 0))
 
         actions = ttk.Frame(header, style="Main.TFrame")
-        actions.grid(row=0, column=1, sticky="e", padx=(8, 0), pady=(6, 0))
+        actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.chat_mode_combo = ttk.Combobox(
             actions, textvariable=self.chat_mode_var, state="readonly",
             width=17, values=["Авто", "Только онлайн", "Только локально"],
@@ -350,9 +379,15 @@ class UIPageMixin:
             command=self.chat_more_menu,
         ).pack(side="left", padx=(3, 0))
 
+        self.older_button = ttk.Button(actions, text="↑ 50", width=5, style="Ghost.TButton",
+            command=lambda: self._render_current_chat(before=self.page_first))
+        self.older_button.pack(side="left")
+        self.newer_button = ttk.Button(actions, text="↓ 50", width=5, style="Ghost.TButton",
+            command=lambda: self._render_current_chat(before=self.page_stack.pop(), back=True))
+        self.newer_button.pack(side="left")
         self.chat_surface_card = RoundedCard(
             page, surface=self.colors["bg"], fill=self.colors["surface"],
-            border=self.colors["border"], radius=18, inset=9,
+            border=self.colors["border"], radius=14, inset=9,
             min_height=260,
         )
         self.chat_surface_card.grid(row=1, column=0, sticky="nsew")
@@ -367,7 +402,7 @@ class UIPageMixin:
             body, wrap="word", state="disabled", relief="flat",
             borderwidth=0, highlightthickness=0, padx=14, pady=12,
             font=(self.font_family, int(self.config.get("font_size", 12))),
-            spacing1=4, spacing3=12, undo=False, selectborderwidth=0,
+            spacing1=5, spacing3=14, undo=False, selectborderwidth=0,
         )
         chat_scroll = ttk.Scrollbar(body, orient="vertical", command=self.chat_view.yview)
         self.chat_view.configure(yscrollcommand=chat_scroll.set)
@@ -394,7 +429,7 @@ class UIPageMixin:
 
         self.composer_card = RoundedCard(
             page, surface=self.colors["bg"], fill=self.colors["panel"],
-            border=self.colors["border"], radius=18, inset=8,
+            border=self.colors["border"], radius=14, inset=8,
             min_height=124,
         )
         self.composer_card.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -409,13 +444,12 @@ class UIPageMixin:
         attachment_row = ttk.Frame(composer, style="Composer.TFrame")
         attachment_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 7))
         ttk.Label(
-            attachment_row, text="СООБЩЕНИЕ",
+            attachment_row, text="НОВЫЙ ЗАПРОС",
             style="Eyebrow.TLabel",
         ).pack(side="left")
-        ttk.Label(
-            attachment_row, textvariable=self.attachment_label_var,
-            style="MutedPanel.TLabel",
-        ).pack(side="right")
+        self.remove_file_button = ttk.Button(attachment_row, text="×", width=3, command=self.remove_files)
+        self.review_file_button = ttk.Button(attachment_row, textvariable=self.attachment_label_var,
+                                             command=self.review_files)
 
         input_frame = ttk.Frame(composer, style="Composer.TFrame")
         input_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 12), pady=(0, 2))
@@ -434,13 +468,15 @@ class UIPageMixin:
         self.input_scrollbar = input_scroll
         self._bind_embedded_scroll(self.input_box)
         self._bind_embedded_scroll(input_scroll, self.input_box)
+        self._bind_files()
+        self.input_box.bind("<KeyRelease>", self._update_route_hint)
         self.input_box.bind("<Return>", self._input_return)
         self.input_box.bind("<Control-Return>", self._send_shortcut)
 
         button_col = ttk.Frame(composer, style="Composer.TFrame")
         button_col.grid(row=1, column=1, sticky="ns")
         ttk.Button(
-            button_col, text="＋  Файл", style="Ghost.TButton",
+            button_col, text="＋  Прикрепить", style="Ghost.TButton",
             command=self.attach_file,
         ).pack(fill="x", pady=(0, 7), ipady=2)
         self.send_button = ttk.Button(
@@ -451,15 +487,20 @@ class UIPageMixin:
 
         ttk.Label(
             composer,
-            text="Enter — отправить     ·     Shift + Enter — новая строка",
+            text="Enter · отправить     Shift+Enter · строка     Ctrl+V · снимок",
             style="Hint.TLabel",
         ).grid(row=2, column=0, sticky="w", pady=(7, 0))
+        ttk.Button(composer, text="Vision", command=lambda: self.attach_file(True),
+                   style="Ghost.TButton").grid(row=2, column=1, sticky="ew", pady=(4, 0))
         self.chat_context = tk.Menu(self.root, tearoff=False)
         self.chat_context.add_command(label="Копировать", command=self.copy_selection)
         self.chat_context.add_command(
             label="Выделить всё",
             command=lambda: self.chat_view.tag_add("sel", "1.0", "end"),
         )
+        self.chat_context.add_command(label="Изменить вопрос в новой ветке",
+            command=lambda: self._revise(message_id=self._selected_question))
+        self.chat_context.add_command(label="Повторить ответ", command=lambda: self._revise(False))
         self.chat_view.bind("<Button-3>", self._show_text_context_menu)
 
     def _build_settings_page(self) -> None:
@@ -546,11 +587,29 @@ class UIPageMixin:
 
         connection = self._make_section(content, text="Подключение и режим работы", padding=12)
         connection.pack(fill="x", pady=(0, 10))
-        ttk.Label(connection, text="Авто: сначала облачная модель при наличии ключа, затем локальная Ollama. В онлайн-режиме ваши запросы передаются выбранному API-провайдеру.", style="Panel.TLabel", wraplength=900, justify="left").pack(anchor="w", pady=(0, 8))
+        ttk.Label(connection, text="Стратегия управляет выбором модели в режиме «Авто». Конфиденциальная стратегия и автономный режим всегда используют локальную Ollama.", style="Panel.TLabel", wraplength=900, justify="left").pack(anchor="w", pady=(0, 8))
         row = ttk.Frame(connection, style="Panel.TFrame")
         row.pack(fill="x")
         ttk.Label(row, text="Режим", style="Panel.TLabel").pack(side="left", padx=(0, 12))
         ttk.Combobox(row, textvariable=self.mode_var, state="readonly", values=["Авто", "Только онлайн", "Только локально"], width=22).pack(side="left")
+
+        self.strategy_var = tk.StringVar()
+        self.confirm_online_var = tk.BooleanVar()
+        self.offline_var = tk.BooleanVar()
+        self.stream_var = tk.BooleanVar()
+        self.sensitive_fallback_var = tk.BooleanVar()
+        self.vision_model_var = tk.StringVar()
+        self._refresh_route_controls()
+        ttk.Combobox(row, textvariable=self.strategy_var, state="readonly",
+                     values=list(STRATEGIES), width=25).pack(side="left", padx=8)
+        for label, variable in (
+            ("Показывать данные перед отправкой в облачную модель или поисковик", self.confirm_online_var),
+            ("Показывать ответ по мере генерации", self.stream_var),
+            ("Разрешать облачный резерв для чувствительных сообщений в «Авто»", self.sensitive_fallback_var),
+            ("Автономно · только этот ПК, без внешних запросов ISH", self.offline_var),
+        ):
+            self._make_checkbox(connection, label, variable).pack(anchor="w", pady=4)
+        self._form_entry(connection, "Модель Ollama для Vision · например, gemma3:4b", self.vision_model_var)
 
         online = self._make_section(content, text="Онлайн-модель · совместимый Chat Completions API", padding=12)
         online.pack(fill="x", pady=(0, 10))
@@ -639,23 +698,40 @@ class UIPageMixin:
 
         resources = self._make_section(content, text="Управление нагрузкой компьютера", padding=12)
         resources.pack(fill="x", pady=(0, 10))
-        ttk.Label(
-            resources,
-            text="Профиль учитывает твой ПК: Intel Core i7-12700K, 24 ГБ ОЗУ, GTX 1070 Ti и SSD. Фоновый поиск и облачная синхронизация запускаются с низким приоритетом. Профиль: до 5 ГБ ОЗУ для ИИ-процессов, резерв 8 ГБ свободной ОЗУ под Windows и другие программы, пауза фоновых задач при высокой загрузке CPU. При нагрузке других программ ISH замедляет или останавливает фоновые задачи; локальная модель получает меньше потоков и меньший контекст. 5 ГБ — мягкий верхний бюджет, а не обязательное потребление.",
-            style="MutedPanel.TLabel", wraplength=900, justify="left",
-        ).pack(anchor="w", pady=(0, 8))
-        resource_row = ttk.Frame(resources, style="Panel.TFrame")
-        resource_row.pack(fill="x")
-        ttk.Label(resource_row, text="Максимальный бюджет ОЗУ для ИИ", style="Panel.TLabel").pack(side="left")
+        self.monitor_var = tk.StringVar()
+        ttk.Label(resources, textvariable=self.monitor_var, style="Panel.TLabel",
+                  wraplength=630).pack(anchor="w", pady=6)
+        self.root.after(400, self._monitor_resources)
+        self.resource_profile_var = tk.StringVar(value=next(
+            (k for k, v in PROFILES.items() if v == self.config.get("resource_profile")), "Пользовательский"))
+        profile = ttk.Combobox(resources, values=list(PROFILES), state="readonly",
+                               textvariable=self.resource_profile_var, width=28)
+        profile.pack(anchor="w", pady=6)
+        profile.bind("<<ComboboxSelected>>", self._preview_resources)
+        fields = ttk.Frame(resources, style="Panel.TFrame")
+        fields.pack(fill="x")
         self.background_ram_var = tk.StringVar(value=str(self.config.get("background_ram_limit_mb", 5120)))
-        ttk.Combobox(resource_row, textvariable=self.background_ram_var, state="readonly", width=10, values=["1024", "2048", "3072", "4096", "5120"]).pack(side="left", padx=(8, 18))
-        ttk.Label(resource_row, text="МБ", style="Panel.TLabel").pack(side="left")
-        ttk.Label(resource_row, text="Порог нагрузки CPU", style="Panel.TLabel").pack(side="left", padx=(22, 6))
+        self.reserve_var = tk.StringVar(value=str(self.config.get("background_min_available_ram_mb", 8192)))
         self.background_cpu_var = tk.StringVar(value=str(self.config.get("background_cpu_limit_percent", 85)))
-        ttk.Combobox(resource_row, textvariable=self.background_cpu_var, state="readonly", width=6, values=["70", "75", "80", "85", "90", "95"]).pack(side="left")
-        ttk.Button(resources, text="Сохранить и применить профиль", command=self.save_resource_settings).pack(anchor="w", pady=(8, 0))
-        self.resource_status_var = tk.StringVar(value="Фоновые задачи работают с низким приоритетом; мониторинг нагрузки включён.")
-        ttk.Label(resources, textvariable=self.resource_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
+        self.idle_var = tk.StringVar(value=str(self.config.get("model_idle_minutes", 2)))
+        for i, (label, var) in enumerate((
+            ("Бюджет, МБ", self.background_ram_var), ("Резерв, МБ", self.reserve_var),
+            ("CPU, %", self.background_cpu_var), ("Выгрузка, мин", self.idle_var),
+        )):
+            ttk.Label(fields, text=label, style="Panel.TLabel").grid(row=0, column=i, padx=4)
+            field = ttk.Entry(fields, textvariable=var, width=11)
+            field.grid(row=1, column=i, padx=4, pady=4)
+            if i < 3:
+                field.bind("<KeyRelease>", lambda e: self.resource_profile_var.set("Пользовательский"))
+        self.game_var = tk.BooleanVar(value=self.config.get("auto_game_mode", False))
+        self._make_checkbox(resources, "Приостанавливать фон при полноэкранной игре Direct3D",
+                            self.game_var).pack(anchor="w", pady=6)
+        ttk.Label(resources, text="Бюджет мягкий, от 1 до 128 ГБ. Ноль минут выгружает модель Ollama сразу после ответа.",
+                  style="MutedPanel.TLabel", wraplength=560).pack(anchor="w")
+        ttk.Button(resources, text="Применить профиль", command=self.save_resource_settings).pack(anchor="w", pady=6)
+        self.resource_status_var = tk.StringVar()
+        ttk.Label(resources, textvariable=self.resource_status_var, style="MutedPanel.TLabel",
+                  wraplength=550).pack(anchor="w")
 
         appearance = self._make_section(content, text="Внешний вид", padding=12)
         appearance.pack(fill="x", pady=(0, 10))

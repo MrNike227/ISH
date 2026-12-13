@@ -2,12 +2,59 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import json
+import re
+import shutil
+import threading
+import tkinter as tk
+from datetime import datetime
+from pathlib import Path
+
+from app_configuration import APP_VERSION, CONFIG_PATH
+from app_helpers import atomic_json_save
+from architecture_knowledge import format_recent_architecture_lessons, refresh_architecture_knowledge
+from background_developer import run_background_development
+from github_pr import (
+    create_draft_pull_request,
+    create_draft_pull_request_from_bundle,
+    find_matching_tested_proposal_bundle,
+)
+from improvement_delivery import load_chat_improvement_ideas, save_multi_change_bundle
+from improvement_testing import test_change_bundle
 from improvement_verification import (
     parse_model_change_proposals,
     revalidate_suggestion_before_patch,
     verify_model_finding_verdicts,
     verify_suggestion_against_source,
     verify_suggestions_against_source,
+)
+from module_dependency_analyzer import (
+    analyze_module_dependencies,
+    build_architecture_intelligence_context,
+    build_dependency_context,
+    build_project_architecture_index,
+    format_dependency_report,
+    format_project_architecture_index,
+)
+from secure_storage import protect_api_key, unprotect_github_pr_token
+from self_improvement import (
+    apply_multi_file_unified_diff,
+    build_model_source_context,
+    build_multi_file_repair_context,
+    editable_test_files,
+    generate_validated_multi_file_unified_diff,
+    MAX_SELF_IMPROVEMENT_CONTEXT_CHARS,
+    parse_improvement_suggestions,
+    project_dir,
+    related_test_path,
+    split_multi_file_unified_diff,
+)
+from ui_dialogs import messagebox
+from windows_sandbox import (
+    get_windows_sandbox_status,
+    record_windows_sandbox_install,
+    request_windows_sandbox_install,
+    wait_for_install_result,
 )
 
 
@@ -1085,7 +1132,6 @@ class SelfImprovementInterfaceMixin:
             )
         else:
             single_path = next(iter(file_patches))
-            canonical_patch = file_patches[single_path]
             confirmation = (
                 f"Будет создана отдельная ветка и черновик Pull Request в {repository}, базовая ветка — {base}.\n\n"
                 f"Изменяемый файл: {single_path}\n\n"

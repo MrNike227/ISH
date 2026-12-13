@@ -10,6 +10,7 @@ import subprocess
 import sys
 import textwrap
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
@@ -742,7 +743,7 @@ def _parse_multi_file_unified_diff(candidate: str) -> dict[str, str]:
             new_count = int(match.group(4) or 1)
             combined.append((old_start, item, old_count, new_count))
         combined.sort(key=lambda item: item[0])
-        for previous, current in zip(combined, combined[1:]):
+        for previous, current in pairwise(combined):
             prev_start, _, prev_count, _ = previous
             curr_start, _, curr_count, _ = current
             overlaps = curr_start < prev_start + prev_count
@@ -1037,7 +1038,7 @@ def generate_validated_multi_file_unified_diff(
             continue
 
         try:
-            updated = apply_multi_file_unified_diff(sources, last_response, allow_subset=allow_subset)
+            apply_multi_file_unified_diff(sources, last_response, allow_subset=allow_subset)
             sections = split_multi_file_unified_diff(last_response)
             for path, original in sources.items():
                 if original is None and path in sections:
@@ -1114,7 +1115,7 @@ def apply_unified_diff(original: str, patch_text: str, expected_path: str) -> st
     headers = []
     first_hunk = None
     for i, line in enumerate(patch_lines):
-        if line.startswith("--- ") or line.startswith("+++ "):
+        if line.startswith(("--- ", "+++ ")):
             headers.append(line[4:].strip().split("\t", 1)[0])
         if line.startswith("@@ "):
             first_hunk = i

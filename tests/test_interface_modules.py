@@ -79,7 +79,8 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIs(app_initialization_interface.APP_NAME, main.APP_NAME)
         self.assertNotIn("APP_VERSION", app_initialization_interface.__dict__)
         init_report = main._FEATURE_MODULE_BINDING_REPORT["app_initialization_interface"]
-        self.assertIn("APP_NAME", init_report["required"])
+        self.assertEqual(init_report["required"], ())
+        self.assertIs(app_initialization_interface.APP_NAME, app_configuration.APP_NAME)
         self.assertNotIn("APP_VERSION", init_report["bound"])
         self.assertIs(ui_pages_interface.tk, main.tk)
         self.assertIs(model_settings_interface.normalize_url, main.normalize_url)
@@ -150,6 +151,11 @@ class InterfaceModuleTests(unittest.TestCase):
         for module in modules:
             with self.subTest(module=module.__name__):
                 entry = report[module.__name__]
+                audit = app_runtime.inspect_feature_module_dependencies(vars(main), module)
+                self.assertEqual(audit["missing"], ())
+                self.assertEqual(audit["required"], ())
+                expected = ("ISHApp", "_NATIVE_CRASH_LOG_HANDLE") if module is app_startup else ()
+                self.assertEqual(entry["bound"], expected)
                 self.assertEqual(entry["missing"], ())
                 self.assertEqual(entry["required"], entry["bound"])
                 self.assertTrue(set(entry["bound"]).issubset(vars(main)))
@@ -302,10 +308,10 @@ class InterfaceModuleTests(unittest.TestCase):
     def test_redesigned_workspace_uses_product_brand_and_fixed_composer_row(self):
         source = Path(ui_pages_interface.__file__).read_text(encoding="utf-8")
         self.assertIn('text="ISH"', source)
-        self.assertIn('text="ВАШЕ ПРОСТРАНСТВО"', source)
+        self.assertIn('text="ISH / ДИАЛОГИ"', source)
         self.assertIn('brand_text, text="ISH"', source)
         self.assertIn('page.rowconfigure(2, weight=0)', source)
-        self.assertIn('text="СООБЩЕНИЕ"', source)
+        self.assertIn('text="НОВЫЙ ЗАПРОС"', source)
 
     def test_chat_messages_receive_separate_bubble_backgrounds(self):
         source = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
@@ -426,7 +432,7 @@ class InterfaceModuleTests(unittest.TestCase):
         }
         self.assertEqual(
             owners,
-            {"avatar_widget.py", "backup_interface.py", "ui_dialogs.py", "update_interface.py"},
+            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "ui_dialogs.py", "update_interface.py"},
         )
         theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
         self.assertIn("def _apply_theme_to_open_windows(", theme)
@@ -465,9 +471,9 @@ class InterfaceModuleTests(unittest.TestCase):
                 self.assertNotIn("from tkinter import messagebox", source)
                 self.assertNotIn("from tkinter import simpledialog", source)
         version = (root / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 5, 0)", version)
-        self.assertIn("prodvers=(4, 3, 5, 0)", version)
-        self.assertIn("APP_VERSION = \"4.3.5\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
+        self.assertIn("filevers=(4, 3, 6, 0)", version)
+        self.assertIn("prodvers=(4, 3, 6, 0)", version)
+        self.assertIn("APP_VERSION = \"4.3.6\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
@@ -602,7 +608,7 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIn("self._content_padding = max(6, min(10, int(padding)))", components)
         self.assertIn("self.main_area = ttk.Frame(self.shell, padding=(12, 10)", pages)
         self.assertIn("padding=(2, 2, 6, 8)", pages)
-        self.assertIn("radius=18, inset=9", pages)
+        self.assertIn("radius=14, inset=9", pages)
         self.assertIn("self.page_host = ttk.Frame(self.main_area", pages)
 
     def test_modern_workspace_features_are_part_of_existing_mixins(self):

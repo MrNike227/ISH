@@ -199,10 +199,10 @@ def scan_application_copies(
             try:
                 for sibling in resolved_anchor.iterdir():
                     sibling_name = sibling.name.casefold()
-                    if sibling.is_dir() and not _is_reparse_point(sibling) and (
-                        sibling_name.startswith("app.previous.")
-                        or sibling_name.startswith("ish.previous.")
-
+                    if (
+                        sibling_name.startswith(("app.previous.", "ish.previous."))
+                        and sibling.is_dir()
+                        and not _is_reparse_point(sibling)
                     ):
                         add_root(sibling, 4)
             except OSError:

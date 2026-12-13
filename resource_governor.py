@@ -8,6 +8,9 @@ budget. UI and interactive reply threads are not throttled by this module.
 from __future__ import annotations
 
 import os
+import platform
+import shutil
+import subprocess
 import threading
 import time
 from dataclasses import dataclass
@@ -17,6 +20,49 @@ try:
     import psutil  # type: ignore
 except Exception:  # pragma: no cover - psutil is bundled in release builds
     psutil = None
+
+
+PROFILES = {
+    "Пользовательский": "custom", "Экономичный": "eco", "Игровой": "gaming",
+    "Сбалансированный": "balanced", "Производительный": "performance", "Фоновый": "background",
+}
+
+
+def fullscreen_game():
+    if os.name == "nt":
+        try:
+            import ctypes
+            state = ctypes.c_int()
+            result = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+            return result == 0 and state.value == 3  # QUNS_RUNNING_D3D_FULL_SCREEN
+        except (AttributeError, OSError):
+            pass
+    return False
+
+
+def gpu_load():
+    # Keep driver calls out of the Tk loop. The app works without NVIDIA tools.
+    binary = shutil.which("nvidia-smi")
+    if not binary:
+        return "Нет данных GPU"
+    try:
+        data = subprocess.run([binary, "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+                               "--format=csv,noheader,nounits"], capture_output=True,
+                              text=True, timeout=2, check=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        name, load, used, total = data.stdout.splitlines()[0].split(", ")
+        return f"{name} · GPU {load}% · VRAM {used}/{total} МБ"
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return "Данные GPU недоступны"
+
+
+def hardware_info():
+    cpu = platform.processor() or platform.machine()
+    try:
+        total = round(psutil.virtual_memory().total / 1024**3, 1)
+        return f"{cpu} · {os.cpu_count()} потоков · ОЗУ {total:g} ГБ"
+    except Exception:
+        return cpu
 
 
 @dataclass
@@ -39,8 +85,8 @@ class ResourceGovernor:
         sample_interval: float = 0.35,
         sleep_interval: float = 2.0,
     ) -> None:
-        self.max_ram_mb = max(1024, min(int(max_ram_mb), 5120))
-        self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 16384))
+        self.max_ram_mb = self._normalize_ram_budget(max_ram_mb)
+        self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 131072))
         self.cpu_pause_percent = max(60, min(int(cpu_pause_percent), 98))
         self.sample_interval = max(0.1, float(sample_interval))
         self.sleep_interval = max(0.25, float(sleep_interval))
@@ -48,6 +94,10 @@ class ResourceGovernor:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._last_snapshot = ResourceSnapshot(None, None, None, False, "Мониторинг нагрузки недоступен", False)
+        self.auto_game_mode = False
+        self.gaming = False
+        self.gpu = "Опрос GPU…"
+        self.hardware = ""
         self._last_cpu = 0.0
         self._monitor_thread: threading.Thread | None = None
         self._ollama_original_priorities: dict[int, int] = {}
@@ -57,11 +107,53 @@ class ResourceGovernor:
             except Exception:
                 pass
 
+    @staticmethod
+    def _normalize_ram_budget(value: int) -> int:
+        """Bound user-selected *soft* budget without an arbitrary 5 GiB ceiling.
+
+        It is not a memory allocation request, and the OS remains authoritative.
+        """
+        return max(1024, min(int(value), 131072))
+
+    def apply_profile(self, profile: str) -> None:
+        """Apply an opt-in background-work profile for the current machine.
+
+        Conservative thresholds keep UI and interactive model calls unthrottled.
+        Explicit manual settings still take precedence unless this is called.
+        """
+        presets = {
+            "eco": (0.12, 0.30, 65),
+            "balanced": (0.20, 0.25, 85),
+            "gaming": (1/12, 0.35, 60),
+            "performance": (0.35, 0.15, 95),
+            "background": (0.10, 0.35, 70),
+        }
+        if profile not in presets:
+            raise ValueError(f"Unknown resource profile: {profile}")
+        share, reserve, cpu_limit = presets[profile]
+        if psutil is None:
+            total_mb = 16384
+        else:
+            try:
+                total_mb = max(2048, int(psutil.virtual_memory().total / (1024 * 1024)))
+            except Exception:
+                total_mb = 16384
+        # On 24 GiB machines use the original workstation presets.
+        budget = int(total_mb * share)
+        if 23552 <= total_mb <= 24576:
+            budget, cpu_limit = {"eco": (3072, 65), "gaming": (2048, 60),
+                "balanced": (6144, 80), "performance": (10240, 95)}.get(profile, (budget, cpu_limit))
+        self.configure(
+            max_ram_mb=max(1024, budget),
+            min_available_ram_mb=max(1024, int(total_mb * reserve)),
+            cpu_pause_percent=cpu_limit,
+        )
+
     def configure(self, max_ram_mb: int | None = None, min_available_ram_mb: int | None = None, cpu_pause_percent: int | None = None) -> None:
         if max_ram_mb is not None:
-            self.max_ram_mb = max(1024, min(int(max_ram_mb), 5120))
+            self.max_ram_mb = self._normalize_ram_budget(max_ram_mb)
         if min_available_ram_mb is not None:
-            self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 16384))
+            self.min_available_ram_mb = max(1024, min(int(min_available_ram_mb), 131072))
         if cpu_pause_percent is not None:
             self.cpu_pause_percent = max(60, min(int(cpu_pause_percent), 98))
 
@@ -81,9 +173,15 @@ class ResourceGovernor:
         self._monitor_thread.start()
 
     def _monitor_loop(self, interval: float) -> None:
+        self.hardware = hardware_info()
+        next_gpu = 0
         while not self._stop.is_set():
             try:
+                self.gaming = self.auto_game_mode and fullscreen_game()
                 self.snapshot()
+                if time.monotonic() >= next_gpu:
+                    self.gpu = gpu_load()
+                    next_gpu = time.monotonic() + 6
             except Exception:
                 pass
             self._stop.wait(interval)
@@ -132,8 +230,8 @@ class ResourceGovernor:
                 import ctypes
                 THREAD_PRIORITY_LOWEST = -2
                 ctypes.windll.kernel32.SetThreadPriority(ctypes.windll.kernel32.GetCurrentThread(), THREAD_PRIORITY_LOWEST)
-            elif hasattr(os, "nice"):
-                os.nice(5)
+            # On POSIX os.nice() adjusts the *process*, not just this thread.
+            # Do not silently lower the interactive GUI priority.
         except Exception:
             pass
 
@@ -174,7 +272,9 @@ class ResourceGovernor:
             except Exception:
                 cpu = None
         reasons: list[str] = []
-        system_pressure = False
+        system_pressure = self.gaming
+        if self.gaming:
+            reasons.append("игровой режим · фон на паузе")
         if self._foreground_busy.is_set():
             reasons.append("выполняется пользовательский запрос")
         if rss_mb is not None and rss_mb >= self.max_ram_mb * 0.90:
@@ -215,7 +315,7 @@ class ResourceGovernor:
             if time.monotonic() - started > max_wait_seconds:
                 return False
             # During a foreground request, poll less frequently to avoid fighting for CPU.
-            time.sleep(self.sleep_interval if not snap.throttled else min(5.0, self.sleep_interval * 2.0))
+            self._stop.wait(self.sleep_interval if not snap.throttled else min(5.0, self.sleep_interval * 2.0))
         return False
 
     def background_call(self, function, *args: Any, **kwargs: Any):

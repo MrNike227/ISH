@@ -76,7 +76,6 @@ def open_known_folder(folder_name: str) -> ActionResult:
         if os.name == "nt":
             try:
                 import ctypes
-                from ctypes import wintypes
                 # CSIDL values: Desktop=0x10, Personal=0x05, MyPictures=0x27, MyMusic=0x0d, MyVideo=0x0e.
                 csidl = {"Desktop": 0x10, "Documents": 0x05, "Pictures": 0x27, "Music": 0x0d, "Videos": 0x0e}.get(folder)
                 if csidl is not None:

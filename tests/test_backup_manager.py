@@ -90,6 +90,17 @@ class BackupManagerTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_plugin_switches_survive_restore_and_legacy_archives(self):
+        legacy = create_backup(self.root)
+        switches = self.root / "disabled_plugins.json"
+        switches.write_text('["plugin.py"]', encoding="utf-8")
+        restore_backup(legacy, self.root, create_pre_restore_backup=False)
+        self.assertEqual(json.loads(switches.read_text()), ["plugin.py"])
+        current = create_backup(self.root)
+        switches.write_text("[]", encoding="utf-8")
+        restore_backup(current, self.root, create_pre_restore_backup=False)
+        self.assertEqual(json.loads(switches.read_text()), ["plugin.py"])
+
     def test_restore_replaces_user_data_and_creates_pre_restore_snapshot(self):
         archive = create_backup(self.root, app_version="4.1.9")
         self._write_database("новый диалог")

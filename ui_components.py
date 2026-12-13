@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
-from tkinter import ttk
 
 
 class RoundedCard(tk.Frame):

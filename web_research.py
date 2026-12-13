@@ -13,14 +13,13 @@ import ipaddress
 import json
 import re
 import socket
-import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ISH/4.2.9"
@@ -56,7 +55,7 @@ def _validate_public_url(url: str, *, resolve_host: bool = True) -> str:
             except OSError as exc:
                 raise ResearchError(f"Не удалось определить адрес сайта {host}: {exc}") from exc
             if not addresses:
-                raise ResearchError(f"Не удалось определить IP-адрес сайта {host}")
+                raise ResearchError(f"Не удалось определить IP-адрес сайта {host}") from None
             for raw in addresses:
                 try:
                     if not ipaddress.ip_address(raw).is_global:
@@ -151,7 +150,7 @@ class _SearchResultParser(HTMLParser):
 
 
 class _PageTextParser(HTMLParser):
-    SKIP_TAGS = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form", "iframe", "canvas", "aside"}
+    SKIP_TAGS = frozenset({"script", "style", "noscript", "svg", "nav", "footer", "header", "form", "iframe", "canvas", "aside"})
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -254,7 +253,7 @@ def _bing_unwrap_url(raw: str) -> str:
 def _search_bing_rss(query: str, max_results: int, timeout: int) -> list[dict[str, str]]:
     """Keyless Bing RSS search. XML is less brittle than scraping a JS/HTML SERP."""
     url = BING_RSS_URL + quote_plus(query) + "&setlang=ru-RU"
-    raw, content_type, status = _request_search_response(
+    raw, _, status = _request_search_response(
         url, timeout, "application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
     )
     if status < 200 or status >= 300:

@@ -2,6 +2,31 @@
 """Application startup, updater handshakes and packaged runtime smoke tests."""
 from __future__ import annotations
 
+import ctypes
+import os
+import sys
+import threading
+import tkinter as tk
+from datetime import datetime
+from pathlib import Path
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _CryptoAESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt as _CryptoScrypt
+
+from app_configuration import APP_VERSION, CONFIG_PATH, DATA_DIR, DEFAULT_CONFIG
+from app_helpers import atomic_json_save, prepare_source_workspace
+from conversation_store import load_json
+from improvement_delivery import default_install_root
+from temporary_storage import configure_temporary_storage, get_temp_directory
+from ui_dialogs import messagebox
+from updater_helper import cleanup_old_application_copies, sha256_file
+
+
+# Supplied by the entry point after the application class is constructed.
+ISHApp: type | None = None
+_NATIVE_CRASH_LOG_HANDLE = None
+
+
 def confirm_update_startup(receipt_path: str, expected_version: str, expected_sha256: str, expected_target: str) -> tuple[bool, str]:
     """Confirm an updater launch only when version, executable path and hash match."""
     receipt = Path(receipt_path).expanduser().resolve()
@@ -231,6 +256,8 @@ def main() -> None:
     _write_startup_checkpoint("creating Tk root window")
     root = tk.Tk()
     _write_startup_checkpoint("constructing ISHApp interface")
+    if ISHApp is None:
+        raise RuntimeError("Для запуска приложения используйте main.py")
     ISHApp(root)
     _write_startup_checkpoint("ISHApp interface constructed")
     _handle_update_confirmation_args(root)

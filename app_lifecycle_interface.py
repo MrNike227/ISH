@@ -2,6 +2,14 @@
 """Application lifecycle and window closing behavior."""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
+from app_configuration import DATA_DIR
+from ui_dialogs import messagebox
+
+
 class AppLifecycleMixin:
     def open_data_folder(self) -> None:
         try:
@@ -19,6 +27,10 @@ class AppLifecycleMixin:
 
     def on_close(self) -> None:
         try:
+            if getattr(self, "generation", None):
+                self.generation.stop()
+            for draft in getattr(self, "drafts", {}).values():
+                draft.stop.set()
             # Persist unsaved research-page edits before stopping timers and destroying Tk.
             # This path is local-only: it must not start a new cloud sync or background job.
             try:
@@ -46,7 +58,6 @@ class AppLifecycleMixin:
                         self.root.after_cancel(timer_id)
                     except Exception:
                         pass
-            self.resource_governor.stop()
             self.store.close()
             if self.avatar is not None:
                 try:

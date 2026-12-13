@@ -8,12 +8,30 @@ class ResourceGovernorTests(unittest.TestCase):
         governor = ResourceGovernor()
         self.assertEqual(governor.min_available_ram_mb, 8192)
 
-    def test_ram_budget_is_clamped_to_five_gib(self):
+    def test_ram_budget_can_exceed_five_gib(self):
         governor = ResourceGovernor(max_ram_mb=9000)
-        self.assertEqual(governor.max_ram_mb, 5120)
+        self.assertEqual(governor.max_ram_mb, 9000)
         governor.configure(max_ram_mb=2048, cpu_pause_percent=70)
         self.assertEqual(governor.max_ram_mb, 2048)
         self.assertEqual(governor.cpu_pause_percent, 70)
+
+    def test_resource_profiles_use_total_ram_and_can_be_changed(self):
+        governor = ResourceGovernor()
+        vm = type("Memory", (), {"total": 32 * 1024**3})()
+        with mock.patch("resource_governor.psutil") as ps:
+            ps.virtual_memory.return_value = vm
+            governor.apply_profile("balanced")
+            self.assertEqual(governor.max_ram_mb, int(32768 * .20))
+            self.assertEqual(governor.cpu_pause_percent, 85)
+            governor.apply_profile("eco")
+            self.assertLess(governor.max_ram_mb, 5120)
+            self.assertEqual(governor.cpu_pause_percent, 65)
+        with self.assertRaises(ValueError):
+            governor.apply_profile("invalid")
+
+    def test_ram_budget_is_bounded_even_on_large_machines(self):
+        governor = ResourceGovernor(max_ram_mb=999999)
+        self.assertEqual(governor.max_ram_mb, 131072)
 
     def test_foreground_busy_does_not_mark_system_pressure(self):
         governor = ResourceGovernor()

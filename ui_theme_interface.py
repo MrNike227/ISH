@@ -2,6 +2,15 @@
 """Theme, palette, widget styling and Windows window integration."""
 from __future__ import annotations
 
+import ctypes
+import os
+import tkinter as tk
+from tkinter import ttk
+
+from app_helpers import resource_path
+from ui_components import PurpleCheckbox
+
+
 class UIThemeMixin:
     def _make_checkbox(self, master: tk.Misc, text: str, variable: tk.BooleanVar,
                        command=None, *, background_key: str = "panel", wraplength: int = 860) -> PurpleCheckbox:
@@ -18,34 +27,34 @@ class UIThemeMixin:
     def _palette_for_name(theme_name: str) -> dict[str, str]:
         if theme_name != "Светлая":
             return {
-                "bg": "#090E1B", "sidebar": "#0D1424", "surface": "#111B2E",
-                "panel": "#151F34", "panel2": "#1C2942", "input": "#0C1527",
-                "text": "#F1F2FF", "muted": "#9AA8C2", "accent": "#A78BFA",
-                "accent_hover": "#8B5CF6", "select": "#302447", "border": "#293650",
-                "user_bubble": "#30264D", "assistant_bubble": "#19283D",
+                "bg": "#101114", "sidebar": "#17191E", "surface": "#1B1E24",
+                "panel": "#22252C", "panel2": "#2A2E37", "input": "#15171C",
+                "text": "#F3F4F6", "muted": "#A8AFBD", "accent": "#8064D8",
+                "accent_hover": "#7053C6", "select": "#38304D", "border": "#383D48",
+                "user_bubble": "#352C4B", "assistant_bubble": "#242932",
                 "success": "#65D9B0", "danger": "#FF8294", "hint": "#8291AD",
-                "recent_card": "#111A2C", "recent_hover": "#1B2940",
-                "recent_selected": "#281F40", "recent_border": "#293650",
-                "recent_selected_border": "#A78BFA", "check_accent": "#5B3D91",
+                "recent_card": "#1C1F25", "recent_hover": "#292D36",
+                "recent_selected": "#302840", "recent_border": "#383D48",
+                "recent_selected_border": "#8064D8", "check_accent": "#5B3D91",
                 "check_border": "#9885B9",
-                "topbar": "#10172A", "topbar_mark": "#32254E",
+                "topbar": "#181A20", "topbar_mark": "#32254E",
                 "topbar_mark_border": "#8065B5", "topbar_icon": "#E5D7FF",
                 "topbar_muted": "#B4A8CC", "topbar_status": "#251D3A",
                 "topbar_status_text": "#D7C8F5", "topbar_version": "#34264F",
                 "topbar_version_text": "#EADFFF",
             }
         return {
-            "bg": "#F4F6FB", "sidebar": "#EAEDF6", "surface": "#FFFFFF",
+            "bg": "#F5F6F8", "sidebar": "#EBEDF1", "surface": "#FFFFFF",
             "panel": "#FFFFFF", "panel2": "#F7F5FC", "input": "#F8F7FC",
-            "text": "#202238", "muted": "#68718A", "accent": "#7452B8",
+            "text": "#20242C", "muted": "#596474", "accent": "#6944B5",
             "accent_hover": "#5F3F9D", "select": "#E9E1F7", "border": "#DCE1EC",
             "user_bubble": "#EDE7FB", "assistant_bubble": "#F5F7FC",
             "success": "#168568", "danger": "#C24141", "hint": "#75849A",
             "recent_card": "#FFFFFF", "recent_hover": "#F4F0FA",
             "recent_selected": "#EDE7F8", "recent_border": "#DCE1EC",
-            "recent_selected_border": "#7452B8", "check_accent": "#5B4388",
+            "recent_selected_border": "#6944B5", "check_accent": "#5B4388",
             "check_border": "#87779D",
-            "topbar": "#2A2140", "topbar_mark": "#463266",
+            "topbar": "#25232E", "topbar_mark": "#463266",
             "topbar_mark_border": "#8E75BD", "topbar_icon": "#F1E9FF",
             "topbar_muted": "#CFC3E8", "topbar_status": "#3A2D55",
             "topbar_status_text": "#F1E8FF", "topbar_version": "#483365",
@@ -65,7 +74,7 @@ class UIThemeMixin:
         self.style.configure("Accent.TButton", padding=(14, 9), font=(self.font_family, 10, "bold"), foreground="#ffffff", background="#8B76C5", borderwidth=0, relief="flat")
         self.style.map("Accent.TButton", background=[("active", "#4C73E8"), ("disabled", "#4B5872")])
         self.style.configure("Ghost.TButton", padding=(10, 7), font=(self.font_family, 9), borderwidth=0, relief="flat")
-        self.style.configure("Nav.TButton", padding=(11, 8), anchor="w", font=(self.font_family, 10), borderwidth=0, relief="flat")
+        self.style.configure("Nav.TButton", padding=(9, 8), anchor="center", font=(self.font_family, 10), borderwidth=0, relief="flat")
         self.style.configure("TNotebook", borderwidth=0)
         self.style.configure("TCombobox", padding=(7, 6), font=(self.font_family, 10))
         self.style.configure("TEntry", padding=(8, 7), font=(self.font_family, 10))
@@ -252,7 +261,7 @@ class UIThemeMixin:
             self.topbar_logo.itemconfigure("brand_icon", fill=colors["topbar_icon"])
             self.topbar_name.configure(bg=colors["topbar"], fg="#FFFFFF")
             self.topbar_subtitle.configure(bg=colors["topbar"], fg=colors["topbar_muted"])
-            self.topbar_status.configure(bg=colors["topbar_status"], fg=colors["topbar_status_text"])
+            self.topbar_status.configure(text="●  АВТОНОМНО" if self.config.get("offline_mode") else "●  НА СВЯЗИ", bg=colors["topbar_status"], fg=colors["topbar_status_text"])
             self.topbar_version.configure(bg=colors["topbar_version"], fg=colors["topbar_version_text"])
         self.root.after_idle(self._apply_windows_titlebar_theme)
         self.shell.configure(style="Main.TFrame")
@@ -274,7 +283,7 @@ class UIThemeMixin:
         self.style.configure("Brand.TLabel", background=colors["sidebar"], foreground=colors["text"], font=(self.font_family, 15, "bold"))
         self.style.configure("BrandSub.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 8, "bold"))
         self.style.configure("SidebarFooter.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9))
-        self.style.configure("PageTitle.TLabel", background=colors["bg"], foreground=colors["text"], font=(self.font_family, 21, "bold"))
+        self.style.configure("PageTitle.TLabel", background=colors["bg"], foreground=colors["text"], font=(self.font_family, 23, "bold"))
         self.style.configure("Section.TLabel", background=colors["sidebar"], foreground=colors["muted"], font=(self.font_family, 9, "bold"))
         self.style.configure("TEntry", fieldbackground=colors["input"], foreground=colors["text"], insertcolor=colors["text"], borderwidth=1, relief="flat", bordercolor=colors["border"], lightcolor=colors["border"], darkcolor=colors["border"], padding=(8, 7))
         self.style.map("TEntry", bordercolor=[("focus", colors["accent"])])
@@ -324,7 +333,7 @@ class UIThemeMixin:
             self.style.configure(
                 nav_style, background=colors["sidebar"], foreground=colors["muted"],
                 borderwidth=0, focuscolor=colors["sidebar"], relief="flat",
-                padding=(11, 8), anchor="w", font=(self.font_family, 10),
+                padding=(9, 8), anchor="center", font=(self.font_family, 10),
             )
             self.style.map(
                 nav_style, background=[("pressed", colors["select"]), ("active", colors["panel2"])],

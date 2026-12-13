@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import unittest
 from unittest import mock
-from urllib.error import HTTPError
-from io import BytesIO
 
 from shared_knowledge import (
     SharedKnowledgeClient,

@@ -235,14 +235,14 @@ class SupabaseBackupClient:
                             time.sleep(attempts)
                             continue
                         if server_offset < 0 or server_offset > total:
-                            raise SupabaseBackupError("Supabase Storage вернул недопустимое смещение блока.")
+                            raise SupabaseBackupError("Supabase Storage вернул недопустимое смещение блока.") from exc
                         offset = server_offset
                         if offset >= total:
                             break
                         stream.seek(offset)
                         chunk = stream.read(min(TUS_CHUNK_BYTES, total - offset))
                         if not chunk:
-                            raise SupabaseBackupError("Загрузка в Supabase неожиданно оборвалась.")
+                            raise SupabaseBackupError("Загрузка в Supabase неожиданно оборвалась.") from exc
                         if attempts < 3 and offset == 0:
                             time.sleep(attempts)
         return {"path": object_path, "name": Path(object_path).name, "size": total, "sha256": expected_hash}

@@ -1,4 +1,3 @@
-import json
 import os
 import tempfile
 import unittest
@@ -48,6 +47,7 @@ class PatchTests(unittest.TestCase):
         padding = "".join(f"# padding {index} " + ("x" * 80) + "\n" for index in range(1400))
         source = "import os\n\n" + padding + "def update_profile():\n    return 'profile'\n"
         context = build_model_source_context(source, "profile")
+        self.assertIn("def update_profile", context)
         original_line = source.splitlines().index("    return 'profile'") + 1
         patch = (
             "--- a/main.py\n+++ b/main.py\n"
@@ -473,11 +473,11 @@ class PluginTests(unittest.TestCase):
 
 
 class UtilityTests(unittest.TestCase):
-    def test_application_release_version_is_435(self):
+    def test_application_release_version_is_436(self):
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from main import APP_VERSION
-        self.assertEqual(APP_VERSION, "4.3.5")
+        self.assertEqual(APP_VERSION, "4.3.6")
 
     def test_saved_container_overrides_legacy_install_directory(self):
         import main

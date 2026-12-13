@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "ISH"
-APP_VERSION = "4.3.5"
+APP_VERSION = "4.3.6"
 MAX_CONTEXT_MESSAGES = 32
 MAX_ATTACHMENT_CHARS = 40_000
 
@@ -97,6 +97,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "style": "Отвечай по-русски, понятно и по делу. Используй структуру, когда она помогает. Не повторяй вопрос пользователя.",
     "instructions": "Не выдумывай факты и не обещай действий, которые не можешь выполнить. Когда данных недостаточно, честно обозначай неопределённость.",
     "mode": "Авто",
+    "smart_routing_enabled": True,
+    "confirm_online": True,
+    "offline_mode": False,
+    "stream_replies": True,
+    "vision_model": "",
+    "resource_profile": "custom",
+    "auto_game_mode": False,
+    "model_idle_minutes": 2,
+    "smart_routing_preference": "balanced",
+    "allow_sensitive_cloud_fallback": False,
     "online_url": "https://api.openai.com/v1/chat/completions",
     "online_model": "gpt-4.1-mini",
     "online_api_key_protected": "",
@@ -163,3 +173,44 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "developer_coder_model": "",
     "developer_reviewer_model": "",
 }
+
+
+_INTEGER_LIMITS = {
+    "font_size": (10, 16), "model_idle_minutes": (0, 120),
+    "backup_retention_count": (3, 30), "backup_cloud_retention_count": (3, 30),
+    "backup_supabase_retention_count": (3, 30),
+    "research_interval_hours": (1, 48), "research_results_limit": (1, 10),
+    "research_fetch_pages": (0, 5), "cloud_sync_interval_minutes": (1, 1440),
+    "background_ram_limit_mb": (1024, 131072), "background_min_available_ram_mb": (1024, 131072),
+    "background_cpu_limit_percent": (60, 98),
+}
+
+
+def normalize_config(config: dict[str, Any]) -> None:
+    """Check persisted values before constructing widgets, workers or timers."""
+    for key, default in DEFAULT_CONFIG.items():
+        value = config.get(key, default)
+        if isinstance(default, bool):
+            if isinstance(value, str) and value.lower() in ("true", "false", "0", "1"):
+                value = value.lower() in ("true", "1")
+            config[key] = bool(value) if value in (True, False) else default
+        elif isinstance(default, int):
+            try:
+                number = int(value)
+            except (TypeError, ValueError, OverflowError):
+                number = default
+            if key in _INTEGER_LIMITS:
+                low, high = _INTEGER_LIMITS[key]
+                number = max(low, min(high, number))
+            config[key] = number
+        elif isinstance(default, str) and not isinstance(value, str):
+            config[key] = default
+        elif isinstance(default, list) and not isinstance(value, list):
+            config[key] = []
+    try:
+        temperature = float(config.get("temperature", DEFAULT_CONFIG["temperature"]))
+    except (TypeError, ValueError, OverflowError):
+        temperature = DEFAULT_CONFIG["temperature"]
+    config["temperature"] = temperature if 0 <= temperature <= 2 else DEFAULT_CONFIG["temperature"]
+    if config.get("mode") not in ("Авто", "Только локально", "Только онлайн"):
+        config["mode"] = DEFAULT_CONFIG["mode"]

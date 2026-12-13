@@ -304,8 +304,10 @@ class ISHApp(
     _app_lifecycle_interface.AppLifecycleMixin,
 ):
     """Backward-compatible public application class; implementations live in feature mixins."""
-    pass
-# Bind completed main.py globals to the feature mixins.
+
+
+# Only startup needs names owned by the entry point itself. CI also checks
+# the bytecode of every feature module for undeclared dependencies.
 _FEATURE_MODULE_BINDING_REPORT = _app_runtime.bind_main_globals(
     globals(),
     _app_configuration, _app_helpers, _app_initialization_interface,
@@ -314,6 +316,7 @@ _FEATURE_MODULE_BINDING_REPORT = _app_runtime.bind_main_globals(
     _plugin_interface, _research_interface, _self_improvement_interface,
     _settings_interface, _ui_pages_interface, _ui_theme_interface,
     _update_interface, _voice_interface,
+    declared={_app_startup: ("ISHApp", "_NATIVE_CRASH_LOG_HANDLE")},
 )
 
 def _packaged_ui_smoke_test() -> int:
@@ -406,11 +409,16 @@ def _packaged_startup_smoke_test() -> int:
                 )
             except Exception:
                 pass
-        prepare_source_workspace()
+        workspace = prepare_source_workspace()
+        for module in ("main.py", "ai_router.py", "architecture_knowledge.py", "workspace_store.py", "chat_tools.py"):
+            if not (workspace / module).is_file():
+                raise RuntimeError(f"Missing packaged source file: {module}")
 
         root = tk.Tk()
         root.geometry("1000x700+0+0")
         app = ISHApp(root)
+        if getattr(sys, "frozen", False):
+            root.tk.call("package", "present", "tkdnd")
         _handle_update_confirmation_args(root)
         root.update_idletasks()
         # Exercise the normal Tk event queue, map/configure handlers and delayed

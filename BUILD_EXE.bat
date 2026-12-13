@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-echo Building ISH 4.3.5 onedir Windows application...
+echo Building ISH 4.3.6 onedir Windows application...
 
 if defined MOYA_BUILD_PYTHON (
   set "PY=%MOYA_BUILD_PYTHON%"
@@ -33,8 +33,12 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 %PY% -c "import cryptography, cffi, _cffi_backend; from cryptography.exceptions import InvalidTag; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; from cryptography.hazmat.primitives.kdf.scrypt import Scrypt; print('cryptography preflight OK:', cryptography.__version__)"
 if errorlevel 1 goto crypto_failed
+%PY% -c "import shutil, tkinterdnd2; from pathlib import Path; shutil.copytree(Path(tkinterdnd2.__file__).parent / 'tkdnd' / 'win-x64', 'build_runtime/tkdnd', dirs_exist_ok=True)"
+if errorlevel 1 goto failed
 %PY% prepare_python_runtime.py
 if errorlevel 1 goto runtime_failed
+%PY% prepare_ocr_models.py --output-dir "build_runtime\ocr_models"
+if errorlevel 1 goto failed
 
 if exist "dist\ISH" rmdir /s /q "dist\ISH"
 if exist "build\ISH" rmdir /s /q "build\ISH"
@@ -55,6 +59,13 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "secure_storage.py;source_project" ^
   --add-data "app_runtime.py;source_project" ^
   --add-data "backup_interface.py;source_project" ^
+  --add-data "ai_router.py;source_project" ^
+  --add-data "attachments.py;source_project" ^
+  --add-data "chat_stream.py;source_project" ^
+  --add-data "chat_tools.py;source_project" ^
+  --add-data "offline.py;source_project" ^
+  --add-data "workspace_store.py;source_project" ^
+  --add-data "workspace_ui.py;source_project" ^
   --add-data "chat_interface.py;source_project" ^
   --add-data "cloud_interface.py;source_project" ^
   --add-data "memory_interface.py;source_project" ^
@@ -107,6 +118,10 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "requirements.txt;source_project" ^
   --add-data "requirements_voice.txt;source_project" ^
   --add-data "prepare_python_runtime.py;source_project" ^
+  --add-data "ocr_support.py;source_project" ^
+  --add-data "prepare_ocr_models.py;source_project" ^
+  --add-data "build_runtime\ocr_models\cyrillic_PP-OCRv5_rec_mobile.onnx;ocr_models" ^
+  --add-data "build_runtime\ocr_models\ch_PP-OCRv5_det_mobile.onnx;ocr_models" ^
   --add-data "verify_pe_dependencies.py;source_project" ^
   --add-binary "build_runtime\python_runtime;." ^
   --add-data "START.bat;source_project" ^
@@ -121,6 +136,8 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data "CHANGELOG_RU.md;source_project" ^
   --add-data "PLAN_4.3.4_RU.md;source_project" ^
   --add-data "PLAN_4.3.5_RU.md;source_project" ^
+  --add-data "PLAN_4.3.6_RU.md;source_project" ^
+  --add-data "licenses\APACHE-2.0.txt;source_project\licenses" ^
   --add-data "LICENSE.txt;source_project" ^
   --add-data "THIRD_PARTY_NOTICES.md;source_project" ^
   --add-data "licenses/GPL-3.0.txt;source_project/licenses" ^
@@ -130,6 +147,10 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --add-data ".github;source_project/.github" ^
   --add-data "skills;source_project/skills" ^
   --collect-all pypdf --collect-all docx --collect-all speech_recognition ^
+  --collect-all rapidocr ^
+  --collect-all pypdfium2 --collect-all pypdfium2_raw ^
+  --collect-all reportlab --collect-all pygments ^
+  --add-data "build_runtime\tkdnd;tkinterdnd2\tkdnd\win-x64" ^
   --collect-all piper --collect-all onnxruntime ^
   --collect-all pyaudio --collect-all pyttsx3 --collect-all comtypes ^
   --collect-all cryptography --collect-submodules cryptography --collect-binaries cryptography --collect-data cryptography ^
@@ -140,6 +161,7 @@ if exist "dist\ISH.zip.sha256" del /q "dist\ISH.zip.sha256"
   --hidden-import=cryptography.hazmat.primitives.kdf.scrypt ^
   --hidden-import=cryptography.hazmat.bindings._rust ^
   --copy-metadata cryptography ^
+  --copy-metadata reportlab --copy-metadata pygments --copy-metadata pypdfium2 --copy-metadata tkinterdnd2 ^
   --hidden-import=pyaudio --hidden-import=pythoncom --hidden-import=pywintypes ^
   --hidden-import=win32com.client --hidden-import=pyttsx3.drivers.sapi5 ^
   --hidden-import=piper --hidden-import=onnxruntime.capi.onnxruntime_pybind11_state main.py
@@ -154,9 +176,9 @@ if errorlevel 1 goto dependency_failed
 if errorlevel 1 goto crypto_bundle_failed
 %PY% -c "import shutil; shutil.copy2('TEST_WINDOWS10.ps1', 'dist/ISH/TEST_WINDOWS10.ps1')"
 if errorlevel 1 goto failed
-%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.3.5
+%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.3.6
 if errorlevel 1 goto failed
-%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.3.5')"
+%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.3.6')"
 if errorlevel 1 goto failed
 
 echo.
