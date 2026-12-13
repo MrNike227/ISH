@@ -232,7 +232,10 @@ class SettingsInterfaceMixin:
             self._refresh_tts_voice_controls()
         if hasattr(self, "python_plugins_var"):
             self.python_plugins_var.set(bool(self.config.get("plugins_enabled", False)))
-            self.plugin_manager.enabled_python = bool(self.config.get("plugins_enabled", False))
+            enabled = self.python_plugins_var.get()
+            if self.plugin_manager.enabled_python != enabled:
+                self.plugin_manager.enabled_python = enabled
+                self.workspace.refresh_plugins()
         if hasattr(self, "update_repo_var"):
             self.update_repo_var.set(str(self.config.get("update_repo", "")))
         if hasattr(self, "auto_update_var"):

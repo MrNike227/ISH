@@ -5,16 +5,14 @@ from __future__ import annotations
 import os
 import queue
 import re
-import sys
 import threading
 import tkinter as tk
 from datetime import datetime
-from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import ttk
 from typing import Any
 
 from ai_router import requires_local, sensitive_text
-from app_configuration import APP_VERSION, CONFIG_PATH, MAX_CONTEXT_MESSAGES
+from app_configuration import CONFIG_PATH, MAX_CONTEXT_MESSAGES
 from app_helpers import atomic_json_save, extract_openai_content, normalize_url, post_json
 from auto_memory import extract_memory_candidate
 from chat_stream import request_chat, Stopped
@@ -24,8 +22,6 @@ from context_engine import trim_conversation_context
 from conversation_store import now_iso, pretty_time
 from improvement_delivery import (
     build_improvement_chat_context,
-    default_install_root,
-    ensure_install_layout,
     save_chat_improvement_idea,
     save_improvement_suggestions,
 )
@@ -35,158 +31,29 @@ from intelligent_memory import (
     MEMORY_CONTEXT_START,
     select_memory_records,
 )
-from ui_components import RoundedCard
+from ui_components import RoundedCard, wheel_steps
 from ui_dialogs import messagebox, simpledialog
-from updater_helper import ensure_install_dir_writable
 from voice_manager import VOICE_CATALOG
 from windows_control import handle_voice_command
 
 
 class ChatInterfaceMixin(ChatToolsMixin):
-    def _finish_page_transition(self) -> None:
-        """Finish a pending page slide before another navigation request."""
-        pending = getattr(self, "_page_transition_after_id", None)
-        if pending:
-            try:
-                self.root.after_cancel(pending)
-            except tk.TclError:
-                pass
-        old_page = getattr(self, "_page_transition_old", None)
-        target_page = getattr(self, "_page_transition_target", None)
-        if target_page is not None:
-            try:
-                target_page.place_configure(x=0, y=0, relwidth=1, relheight=1)
-                target_page.tkraise()
-            except tk.TclError:
-                pass
-        if old_page is not None and old_page is not target_page:
-            try:
-                old_page.place_forget()
-            except tk.TclError:
-                pass
-        self._page_transition_after_id = None
-        self._page_transition_old = None
-        self._page_transition_target = None
-
     def show_page(self, key: str) -> None:
+        """Switch the visible page without moving its widgets or rebuilding data."""
         page = self.pages.get(key)
-        if page is None:
+        previous = getattr(self, "active_page", None)
+        if page is None or previous == key:
             return
 
-        if key == "workspace" and hasattr(self, "workspace"):
-            self.workspace.refresh()
-        active_key = getattr(self, "active_page", None)
-        if active_key == key:
-            # A second click on the active tab must not restart animations.
-            self._finish_page_transition()
-            page.tkraise()
-            return
-
-        # A new request settles the previous transition first. This also keeps
-        # rapid repeated clicks from accumulating Tk after() callbacks.
-        self._finish_page_transition()
-        previous_page = self.pages.get(active_key) if active_key else None
-        self.active_page = key
-        self._animate_nav_selection(key)
-
-        animations_enabled = bool(self.config.get("ui_animations", True))
-        if previous_page is None or previous_page is page or not animations_enabled:
-            page.place(x=0, y=0, relwidth=1, relheight=1)
-            page.tkraise()
-            for other_page in self.pages.values():
-                if other_page is not page:
-                    other_page.place_forget()
-            return
-
-        host_width = max(1, int(self.page_host.winfo_width()))
-        distance = max(18, min(34, host_width // 42))
-        page.place(x=distance, y=0, relwidth=1, relheight=1)
+        # Pages are built once. Only the visible one participates in focus
+        # traversal, and only the two affected buttons need repainting.
+        page.place(x=0, y=0, relwidth=1, relheight=1)
         page.tkraise()
-        self._page_transition_old = previous_page
-        self._page_transition_target = page
-        frame_count = 8
-
-        def animate(frame: int = 0) -> None:
-            if not self.root.winfo_exists():
-                self._finish_page_transition()
-                return
-            progress = min(1.0, frame / frame_count)
-            eased = 1.0 - (1.0 - progress) ** 3
-            page.place_configure(x=round(distance * (1.0 - eased)))
-            if frame >= frame_count:
-                page.place_configure(x=0, y=0, relwidth=1, relheight=1)
-                previous_page.place_forget()
-                self._page_transition_after_id = None
-                self._page_transition_old = None
-                self._page_transition_target = None
-                return
-            self._page_transition_after_id = self.root.after(
-                16, lambda: animate(frame + 1),
-            )
-
-        self._page_transition_after_id = self.root.after(0, animate)
-
-    @staticmethod
-    def _blend_ui_color(start: str, end: str, ratio: float) -> str:
-        """Blend two #RRGGBB colors for a lightweight Tk navigation transition."""
-        ratio = max(0.0, min(1.0, float(ratio)))
-        try:
-            left = tuple(int(start[index:index + 2], 16) for index in (1, 3, 5))
-            right = tuple(int(end[index:index + 2], 16) for index in (1, 3, 5))
-            values = tuple(round(a + (b - a) * ratio) for a, b in zip(left, right, strict=True))
-            return "#" + "".join(f"{value:02x}" for value in values)
-        except (TypeError, ValueError):
-            return end
-
-    def _animate_nav_selection(self, key: str) -> None:
-        """Animate only the selected navigation item; chat work remains untouched."""
-        pending = getattr(self, "_nav_animation_after_id", None)
-        if pending:
-            try:
-                self.root.after_cancel(pending)
-            except tk.TclError:
-                pass
-        self._nav_animation_after_id = None
-        previous_key = getattr(self, "_nav_highlight_key", None)
-        if previous_key in self.nav_buttons and previous_key != key:
-            self.style.configure(
-                f"Nav.{previous_key}.TButton",
-                background=self.colors["sidebar"],
-                foreground=self.colors["muted"],
-            )
-        if previous_key in self.nav_buttons and previous_key != key:
-            self.nav_buttons[previous_key].state(["!pressed"])
-        selected_button = self.nav_buttons.get(key)
-        if selected_button is None:
-            return
-        selected_button.state(["pressed"])
-
-        style_name = f"Nav.{key}.TButton"
-        start_bg, end_bg = self.colors["sidebar"], self.colors["select"]
-        start_fg, end_fg = self.colors["muted"], self.colors["text"]
-        self._nav_highlight_key = key
-        if not bool(self.config.get("ui_animations", True)):
-            self.style.configure(style_name, background=end_bg, foreground=end_fg)
-            return
-        self.style.configure(style_name, background=start_bg, foreground=start_fg)
-
-        def animate(step: int = 0) -> None:
-            if not self.root.winfo_exists():
-                return
-            progress = min(1.0, step / 6.0)
-            self.style.configure(
-                style_name,
-                background=self._blend_ui_color(start_bg, end_bg, progress),
-                foreground=self._blend_ui_color(start_fg, end_fg, progress),
-            )
-            if step < 6:
-                self._nav_animation_after_id = self.root.after(
-                    18, lambda: animate(step + 1),
-                )
-            else:
-                self._nav_animation_after_id = None
-
-        self._nav_animation_after_id = self.root.after(0, animate)
+        if previous in self.pages:
+            self.pages[previous].place_forget()
+            self.nav_buttons[previous].state(["!selected"])
+        self.nav_buttons[key].state(["selected"])
+        self.active_page = key
 
     # ---------- chat navigation ----------
     def _short_chat_time(self, value: str) -> str:
@@ -263,6 +130,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
             )
             empty.pack(fill="x", padx=3, pady=5)
 
+        wrap = getattr(self, "_chat_card_wrap", 166)
         for row in rows:
             identifier = str(row["id"])
             title_text = str(row["title"] or "Новый диалог").strip()
@@ -287,17 +155,17 @@ class ChatInterfaceMixin(ChatToolsMixin):
             top = tk.Frame(body, bg=bg, bd=0)
             top.pack(fill="x")
             title = tk.Label(
-                top, text=title_text, anchor="w", justify="left", wraplength=232,
+                top, text=title_text, anchor="w", justify="left", wraplength=wrap,
                 font=(self.font_family, 12, "bold"), bg=bg, fg=self.colors["text"],
             )
             title.pack(fill="x", anchor="w")
             time_label = tk.Label(
-                body, text=f"◷  {stamp}" if stamp else "", anchor="w", justify="left",
+                body, text=f"◷  {stamp}" if stamp else "", anchor="w", justify="left", wraplength=wrap,
                 font=(self.font_family, 10), bg=bg, fg=self.colors["muted"],
             )
             time_label.pack(anchor="w", pady=(4, 0))
             preview = tk.Label(
-                body, text=snippet, anchor="w", justify="left", wraplength=232,
+                body, text=snippet, anchor="w", justify="left", wraplength=wrap,
                 font=(self.font_family, 9), bg=bg, fg=self.colors["muted"],
             )
             preview.pack(fill="x", anchor="w", pady=(6, 0))
@@ -504,18 +372,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
     @staticmethod
     def _scroll_canvas_from_mousewheel(event: tk.Event, canvas: tk.Canvas) -> str:
         """Route wheel input from a short embedded Text field to its page."""
-        button = int(getattr(event, "num", 0) or 0)
-        if button == 4:
-            steps = -1
-        elif button == 5:
-            steps = 1
-        else:
-            delta = int(getattr(event, "delta", 0))
-            if not delta:
-                return "break"
-            steps = int(-delta / 120)
-            if steps == 0:
-                steps = -1 if delta > 0 else 1
+        steps = wheel_steps(event)
+        if not steps:
+            return "break"
         try:
             canvas.yview_scroll(steps, "units")
         except tk.TclError:
@@ -528,15 +387,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
             widget = self.root.winfo_containing(event.x_root, event.y_root)
         except tk.TclError:
             return None
-        if linux_direction:
-            steps = linux_direction
-        else:
-            delta = int(getattr(event, "delta", 0))
-            if not delta:
-                return None
-            steps = int(-delta / 120)
-            if steps == 0:
-                steps = -1 if delta > 0 else 1
+        steps = linux_direction or wheel_steps(event)
+        if not steps:
+            return None
 
         # Text and list controls get the wheel before a containing Canvas.
         # chat_view and input_box live inside RoundedCard canvases: scrolling
@@ -1312,96 +1165,12 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self.improve_status_var.set(str(payload))
                     messagebox.showerror("Саморазвитие / GitHub", str(payload))
                 elif event == "update_check":
-                    info = payload
-                    if info.get("available"):
-                        if not info.get("package_url") or not info.get("checksum_url"):
-                            self.update_status_var.set(f"Найдена версия {info['version']}, но ZIP/SHA256 не приложены к релизу.")
-                            if info.get("url"):
-                                self._open_url(str(info["url"]))
-                        elif messagebox.askyesno("Доступно обновление", f"Найдена версия {info['version']}.\n\nСкачать и проверить обновление?"):
-                            self.update_status_var.set("Скачиваю пакет приложения и проверяю SHA-256…")
-                            threading.Thread(target=self._download_update_worker, args=(info,), daemon=True).start()
-                        else:
-                            self.update_status_var.set(f"Доступна версия {info['version']}.")
-                    else:
-                        self.update_status_var.set(f"Установлена актуальная версия {APP_VERSION}.")
+                    self._on_update_check(payload)
+                elif event == "update_progress":
+                    if self._update_window:
+                        self._update_window.progress(*payload)
                 elif event == "update_downloaded":
-                    if isinstance(payload, dict):
-                        self.staged_update_path = Path(str(payload.get("path", "")))
-                        self.staged_update_version = str(payload.get("version", "")).lstrip("v")
-                    else:  # compatibility with earlier updater worker payloads
-                        self.staged_update_path = Path(str(payload))
-                        self.staged_update_version = ""
-                    if not self.staged_update_version:
-                        self.update_status_var.set("Файл загружен, но версия релиза неизвестна. Установка отменена.")
-                        messagebox.showerror("Обновление", "GitHub не передал номер версии релиза. Для безопасной установки нужна точная версия.")
-                        continue
-                    self.update_status_var.set(f"Обновление {self.staged_update_version} загружено и проверено: {self.staged_update_path.name}")
-                    # The saved container is authoritative: updates always install to
-                    # Container/App and create Container/Updates next to it.
-                    root_value = str(self.config.get("install_root_dir", "")).strip()
-                    initial_root = (
-                        Path(root_value).expanduser().resolve()
-                        if root_value
-                        else default_install_root(
-                            legacy_install_dir=self.config.get("install_dir"),
-                            running_exe=Path(sys.executable) if getattr(sys, "frozen", False) else None,
-                        )
-                    )
-                    if bool(self.config.get("install_dir_user_selected", False)) or root_value:
-                        container_root = initial_root
-                    else:
-                        selected = filedialog.askdirectory(
-                            parent=self.root,
-                            title="Выбери корневую папку контейнера (в ней будут App и Updates)",
-                            initialdir=str(initial_root),
-                            mustexist=False,
-                        )
-                        if not selected:
-                            messagebox.showinfo(
-                                "Обновление загружено",
-                                f"Установка отменена. Проверенный пакет остаётся во временной папке:\n{self.staged_update_path}\n\nПапку контейнера можно выбрать позже в Настройках → Автоматические обновления.",
-                            )
-                            continue
-                        container_root = Path(selected).expanduser().resolve()
-
-                    try:
-                        layout = ensure_install_layout(container_root)
-                        destination_dir = ensure_install_dir_writable(layout["app"])
-                        ensure_install_dir_writable(layout["updates"])
-                        self.config["install_root_dir"] = str(layout["root"])
-                        self.config["updates_dir"] = str(layout["updates"])
-                        self.config["install_dir"] = str(destination_dir)
-                        self.config["install_dir_user_selected"] = True
-                        atomic_json_save(CONFIG_PATH, self.config)
-                    except Exception as exc:
-                        messagebox.showerror("Папка контейнера", str(exc))
-                        continue
-                    target = destination_dir / "ISH.exe"
-                    if getattr(sys, "frozen", False):
-                        current_exe = Path(sys.executable).resolve()
-                        if target.resolve() != current_exe:
-                            prompt = (
-                                "Контрольная сумма проверена.\n\nСтарая программа закроется, новая версия будет установлена в выбранную папку и запустится.\n\n"
-                                f"Папка App:\n{destination_dir}\n\n"
-                                "Старая копия в прежней папке останется. Её можно удалить после проверки новой версии.\n\nПродолжить?"
-                            )
-                        else:
-                            prompt = (
-                                "Контрольная сумма проверена.\n\nТекущая программа закроется, папка App будет безопасно заменена и приложение запустится снова.\n\n"
-                                f"Папка App:\n{destination_dir}\n\nПродолжить?"
-                            )
-                        if messagebox.askyesno("Установить обновление", prompt):
-                            self._apply_staged_update(destination_dir)
-                    else:
-                        if messagebox.askyesno(
-                            "Установить автономную версию",
-                            "Сейчас ISH запущена через Python/START.bat. Будет установлена самостоятельная версия EXE.\n\n"
-                            f"Папка App:\n{destination_dir}\n\n"
-                            "В дальнейшем обновления будут устанавливаться в эту же папку.\n"
-                            "Текущая программа закроется, а новая версия запустится автоматически.\n\nПродолжить?",
-                        ):
-                            self._install_staged_update_from_source(destination_dir)
+                    self._on_update_downloaded(payload)
                 elif event == "old_versions_scan_complete":
                     self._show_old_versions_window(payload)
                 elif event == "old_versions_scan_error":
@@ -1424,8 +1193,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     except tk.TclError:
                         pass
                 elif event == "update_error":
-                    self.update_status_var.set(str(payload))
-                    messagebox.showerror("Обновление", str(payload))
+                    self._on_update_error(str(payload))
                 elif event == "research_store":
                     added = self.research_library.add_documents(payload)
                     self._refresh_research_list()

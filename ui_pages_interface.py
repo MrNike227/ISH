@@ -14,7 +14,7 @@ from improvement_delivery import default_install_root
 from resource_governor import PROFILES
 from secure_storage import unprotect_github_pr_token
 from self_improvement import editable_project_files, project_dir
-from ui_components import ModernSection, RoundedCard
+from ui_components import ModernSection, RoundedCard, WrappingRow, fit_page_labels, wheel_steps
 from workspace_ui import WorkspaceView
 
 
@@ -111,7 +111,6 @@ class UIPageMixin:
         self._section_cards: list[ModernSection] = []
         for key in ("chat", "settings", "memory", "windows", "workshop", "research", "workspace"):
             page = ttk.Frame(self.page_host, style="Main.TFrame")
-            page.place(x=0, y=0, relwidth=1, relheight=1)
             self.pages[key] = page
         self._build_chat_page()
         self._build_settings_page()
@@ -120,6 +119,10 @@ class UIPageMixin:
         self._build_workshop_page()
         self._build_research_page()
         self.workspace = WorkspaceView(self, self.pages["workspace"])
+        for section in self._section_cards:
+            fit_page_labels(section)
+        for key in ("settings", "windows", "workshop", "research"):
+            fit_page_labels(self.pages[key])
         self.status_bar = ttk.Label(self.main_area, width=1, textvariable=self.status_var, style="Muted.TLabel", anchor="w")
         self.status_bar.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         self._responsive_bucket: str | None = None
@@ -140,7 +143,10 @@ class UIPageMixin:
     def _apply_responsive_layout(self) -> None:
         """Adapt the workspace to smaller Windows windows without hiding features."""
         self._layout_resize_after_id = None
-        width = max(1, int(self.shell.winfo_width()))
+        # Breakpoints describe a 96 DPI desktop. Use the same logical width
+        # when Windows scales the navigation labels up.
+        scale = max(1.0, self.shell.winfo_fpixels("1i") / 96)
+        width = self.shell.winfo_width() / scale
         bucket = "compact" if width < 1000 else ("balanced" if width < 1240 else "wide")
         if bucket == self._responsive_bucket:
             return
@@ -151,7 +157,13 @@ class UIPageMixin:
             sidebar_width, side_padding, main_padding = 216, (9, 8), (10, 8)
         else:
             sidebar_width, side_padding, main_padding = 262, (10, 9), (12, 10)
+        compact = bucket == "compact"
+        self.new_chat_button.configure(text="＋ Новый чат" if compact else "＋   Новый диалог")
+        self.sidebar_brand_subtitle.configure(text="Ctrl+B" if compact else "ИСТОРИЯ · Ctrl+B")
+        self.history_heading.configure(text="ПОИСК" if compact else "ПОИСК ПО ИСТОРИИ")
+        self.recent_heading.configure(text="НЕДАВНИЕ" if compact else "НЕДАВНИЕ ДИАЛОГИ")
         self.sidebar.configure(width=sidebar_width, padding=side_padding)
+        self.sidebar_footer.configure(wraplength=sidebar_width - 2 * side_padding[0] - 4)
         self.main_area.configure(padding=main_padding)
         for key, button in self.nav_buttons.items():
             label, short = self.nav_labels[key]
@@ -167,12 +179,12 @@ class UIPageMixin:
         self.topbar_version.configure(padx=8 if bucket == "compact" else 12, pady=5)
         if hasattr(self, "chat_mode_combo"):
             self.chat_mode_combo.configure(width=14 if bucket == "compact" else 17)
-        wrap = max(112, sidebar_width - 96)
+        wrap = self._chat_card_wrap = max(112, sidebar_width - 96)
         for parts in getattr(self, "chat_cards", {}).values():
             parts["title"].configure(wraplength=wrap)
             parts["preview"].configure(wraplength=wrap)
+            parts["time"].configure(wraplength=wrap)
         if hasattr(self, "chat_view"):
-            compact = bucket == "compact"
             self.chat_view.tag_configure(
                 "user_body", lmargin1=96 if compact else 150,
                 lmargin2=44 if compact else 78, rmargin=12,
@@ -193,18 +205,9 @@ class UIPageMixin:
     @staticmethod
     def _scroll_embedded_widget(event: tk.Event, target: tk.Widget) -> str:
         """Scroll an embedded text/list widget when the pointer is over it."""
-        button = int(getattr(event, "num", 0) or 0)
-        if button == 4:
-            steps = -1
-        elif button == 5:
-            steps = 1
-        else:
-            delta = int(getattr(event, "delta", 0))
-            if not delta:
-                return "break"
-            steps = int(-delta / 120)
-            if steps == 0:
-                steps = -1 if delta > 0 else 1
+        steps = wheel_steps(event)
+        if not steps:
+            return "break"
         try:
             target.yview_scroll(steps, "units")
         except (tk.TclError, AttributeError):
@@ -259,7 +262,7 @@ class UIPageMixin:
         navigation = ttk.Frame(self.topbar, style="Sidebar.TFrame")
         navigation.grid(row=0, column=2, sticky="w", padx=6)
         for key, (title, _short) in self.nav_labels.items():
-            button = ttk.Button(navigation, text=title, style=f"Nav.{key}.TButton",
+            button = ttk.Button(navigation, text=title, style="Nav.TButton",
                                 command=lambda page=key: self.show_page(page), width=0)
             button.pack(side="left")
             self.nav_buttons[key] = button
@@ -270,10 +273,8 @@ class UIPageMixin:
         self.new_chat_button.pack(fill="x", pady=(0, 5), ipady=2)
         ttk.Button(self.sidebar, text="Временный чат", command=self.temporary_chat,
                    style="Ghost.TButton").pack(fill="x", pady=(0, 14))
-        ttk.Label(
-            self.sidebar, text="ПОИСК ПО ИСТОРИИ",
-            style="Section.TLabel",
-        ).pack(anchor="w", pady=(0, 6))
+        self.history_heading = ttk.Label(self.sidebar, text="ПОИСК ПО ИСТОРИИ", style="Section.TLabel")
+        self.history_heading.pack(anchor="w", pady=(0, 6))
         self.search_entry = ttk.Entry(self.sidebar, textvariable=self.search_var)
         self.search_entry.pack(fill="x", pady=(0, 8))
         self.search_entry.insert(0, "")
@@ -292,7 +293,8 @@ class UIPageMixin:
 
         recent_heading = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
         recent_heading.pack(fill="x", pady=(7, 5))
-        ttk.Label(recent_heading, text="НЕДАВНИЕ ДИАЛОГИ", style="Section.TLabel").pack(side="left", anchor="w")
+        self.recent_heading = ttk.Label(recent_heading, text="НЕДАВНИЕ ДИАЛОГИ", style="Section.TLabel")
+        self.recent_heading.pack(side="left", anchor="w")
         self.recent_count_var = tk.StringVar(value="0")
         self.recent_count_label = tk.Label(
             recent_heading, textvariable=self.recent_count_var,
@@ -357,34 +359,32 @@ class UIPageMixin:
             style="Muted.TLabel",
         )
         self.chat_subtitle_label.pack(anchor="w", pady=(4, 0))
+        fit_page_labels(title_box)
 
-        actions = ttk.Frame(header, style="Main.TFrame")
-        actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        actions = WrappingRow(header, style="Main.TFrame")
+        actions.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
         self.chat_mode_combo = ttk.Combobox(
             actions, textvariable=self.chat_mode_var, state="readonly",
             width=17, values=["Авто", "Только онлайн", "Только локально"],
         )
-        self.chat_mode_combo.pack(side="left", padx=(0, 7))
         self.chat_mode_combo.bind("<<ComboboxSelected>>", self._set_chat_mode)
         ttk.Button(
-            actions, text="Копировать", style="Ghost.TButton",
+            actions, text="Копировать", style="Ghost.TButton", width=0,
             command=self.copy_last_answer,
-        ).pack(side="left", padx=3)
+        )
         ttk.Button(
-            actions, text="Экспорт", style="Ghost.TButton",
+            actions, text="Экспорт", style="Ghost.TButton", width=0,
             command=self.export_chat,
-        ).pack(side="left", padx=3)
+        )
         ttk.Button(
             actions, text="⋯", style="Ghost.TButton", width=3,
             command=self.chat_more_menu,
-        ).pack(side="left", padx=(3, 0))
+        )
 
-        self.older_button = ttk.Button(actions, text="↑ 50", width=5, style="Ghost.TButton",
+        self.older_button = ttk.Button(actions, text="↑ 50", width=0, style="Ghost.TButton",
             command=lambda: self._render_current_chat(before=self.page_first))
-        self.older_button.pack(side="left")
-        self.newer_button = ttk.Button(actions, text="↓ 50", width=5, style="Ghost.TButton",
+        self.newer_button = ttk.Button(actions, text="↓ 50", width=0, style="Ghost.TButton",
             command=lambda: self._render_current_chat(before=self.page_stack.pop(), back=True))
-        self.newer_button.pack(side="left")
         self.chat_surface_card = RoundedCard(
             page, surface=self.colors["bg"], fill=self.colors["surface"],
             border=self.colors["border"], radius=14, inset=9,
@@ -487,7 +487,7 @@ class UIPageMixin:
 
         ttk.Label(
             composer,
-            text="Enter · отправить     Shift+Enter · строка     Ctrl+V · снимок",
+            text="Enter · отправить   Shift+Enter · ↵   Ctrl+V · снимок",
             style="Hint.TLabel",
         ).grid(row=2, column=0, sticky="w", pady=(7, 0))
         ttk.Button(composer, text="Vision", command=lambda: self.attach_file(True),
@@ -508,8 +508,8 @@ class UIPageMixin:
         page.rowconfigure(1, weight=0)
         page.rowconfigure(2, weight=1)
         page.columnconfigure(0, weight=1)
-        ttk.Label(page, text="Настройки ISH", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
-        settings_nav = ttk.Frame(page, style="Main.TFrame")
+        ttk.Label(page, text="Настройки ISH", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        settings_nav = WrappingRow(page, style="Main.TFrame", stretch=True)
         settings_nav.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         self.settings_nav_buttons: dict[str, ttk.Button] = {}
         nav_items = (
@@ -517,13 +517,11 @@ class UIPageMixin:
             ("resources", "Ресурсы"), ("appearance", "Внешний вид"),
             ("backups", "Резервные копии"),
         )
-        for column, (key, label) in enumerate(nav_items):
-            settings_nav.columnconfigure(column, weight=1)
+        for key, label in nav_items:
             button = ttk.Button(
-                settings_nav, text=label, style="SectionNav.TButton",
+                settings_nav, text=label, style="SectionNav.TButton", width=0,
                 command=lambda target=key: self._jump_settings_to(target),
             )
-            button.grid(row=0, column=column, sticky="ew", padx=3)
             self.settings_nav_buttons[key] = button
         canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
         self.settings_page_canvas = canvas
@@ -631,10 +629,10 @@ class UIPageMixin:
         local.pack(fill="x", pady=(0, 10))
         self._form_entry(local, "Адрес Ollama", self.ollama_url_var)
         self._form_entry(local, "Имя установленной модели", self.ollama_model_var)
-        controls = ttk.Frame(local, style="Panel.TFrame")
+        controls = WrappingRow(local)
         controls.pack(fill="x", pady=(8, 0))
-        ttk.Button(controls, text="Проверить Ollama", command=self.test_ollama).pack(side="left")
-        ttk.Button(controls, text="Скопировать команду загрузки модели", command=self.copy_ollama_command).pack(side="left", padx=8)
+        ttk.Button(controls, text="Проверить Ollama", command=self.test_ollama)
+        ttk.Button(controls, text="Скопировать команду загрузки модели", command=self.copy_ollama_command)
         ttk.Label(local, text="Например: ollama pull qwen2.5:3b. Загрузка модели выполняется один раз; после этого локальный режим может работать без интернета.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(8, 0))
 
         drive = self._make_section(content, text="Основное облако · Google Drive · сквозное шифрование", padding=12)
@@ -655,13 +653,13 @@ class UIPageMixin:
         ttk.Entry(drive, textvariable=self.google_drive_e2e_password_var, show="●").pack(fill="x")
         drive_options = ttk.Frame(drive, style="Panel.TFrame")
         drive_options.pack(fill="x", pady=(8, 2))
-        ttk.Label(drive_options, text="Мягкий лимит каталога ISH", style="Panel.TLabel").pack(side="left")
+        ttk.Label(drive_options, text="Мягкий лимит каталога ISH, ГБ", style="Panel.TLabel").pack(side="left")
         ttk.Combobox(drive_options, textvariable=self.google_drive_limit_var, state="readonly", width=8, values=["5", "8", "10"]).pack(side="left", padx=8)
-        ttk.Label(drive_options, text="ГБ · это лимит приложения, не квота всего Google-аккаунта", style="MutedPanel.TLabel").pack(side="left")
-        drive_actions = ttk.Frame(drive, style="Panel.TFrame")
+        ttk.Label(drive, text="Это лимит приложения, не квота всего Google-аккаунта.", style="MutedPanel.TLabel").pack(anchor="w")
+        drive_actions = WrappingRow(drive)
         drive_actions.pack(fill="x", pady=(7, 2))
-        ttk.Button(drive_actions, text="Подключить Google Drive", style="Accent.TButton", command=self.google_drive_connect).pack(side="left")
-        ttk.Button(drive_actions, text="Отключить Google Drive", command=self.google_drive_disconnect).pack(side="left", padx=6)
+        ttk.Button(drive_actions, text="Подключить Google Drive", style="Accent.TButton", command=self.google_drive_connect)
+        ttk.Button(drive_actions, text="Отключить Google Drive", command=self.google_drive_disconnect)
         self.google_drive_status_var = tk.StringVar(value=("Google Drive подключён — основное облако." if self.google_drive_session_ready else "Google Drive не подключён. Сначала создай OAuth Desktop Client в Google Cloud Console."))
         ttk.Label(drive, textvariable=self.google_drive_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
 
@@ -686,13 +684,13 @@ class UIPageMixin:
         ttk.Label(cloud, text="Пароль E2E для резервной копии (может совпадать с Google Drive)", style="Panel.TLabel").pack(anchor="w", pady=(8, 4))
         ttk.Entry(cloud, textvariable=self.cloud_e2e_password_var, show="●").pack(fill="x")
         self._make_checkbox(cloud, "Автоматически синхронизировать данные с облаком", self.cloud_auto_sync_var, background_key="panel").pack(anchor="w", pady=(8, 4))
-        cloud_actions = ttk.Frame(cloud, style="Panel.TFrame")
+        cloud_actions = WrappingRow(cloud)
         cloud_actions.pack(fill="x", pady=(4, 2))
-        ttk.Button(cloud_actions, text="Создать резервный аккаунт", command=self.cloud_sign_up).pack(side="left")
-        ttk.Button(cloud_actions, text="Подключить резерв Supabase", style="Accent.TButton", command=self.cloud_sign_in).pack(side="left", padx=6)
-        ttk.Button(cloud_actions, text="Синхронизировать сейчас", command=self.cloud_sync_now).pack(side="left", padx=6)
-        ttk.Button(cloud_actions, text="Сохранить параметры", command=self.save_cloud_preferences).pack(side="left", padx=6)
-        ttk.Button(cloud_actions, text="Отключить Supabase", command=self.cloud_sign_out).pack(side="left", padx=6)
+        ttk.Button(cloud_actions, text="Создать резервный аккаунт", command=self.cloud_sign_up)
+        ttk.Button(cloud_actions, text="Подключить резерв Supabase", style="Accent.TButton", command=self.cloud_sign_in)
+        ttk.Button(cloud_actions, text="Синхронизировать сейчас", command=self.cloud_sync_now)
+        ttk.Button(cloud_actions, text="Сохранить параметры", command=self.save_cloud_preferences)
+        ttk.Button(cloud_actions, text="Отключить Supabase", command=self.cloud_sign_out)
         self.cloud_status_var = tk.StringVar(value=("Supabase подключён как резервное облако." if self.cloud_session_ready else "Резервный Supabase не подключён."))
         ttk.Label(cloud, textvariable=self.cloud_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
 
@@ -735,14 +733,14 @@ class UIPageMixin:
 
         appearance = self._make_section(content, text="Внешний вид", padding=12)
         appearance.pack(fill="x", pady=(0, 10))
-        appearance_row = ttk.Frame(appearance, style="Panel.TFrame")
+        appearance_row = WrappingRow(appearance)
         appearance_row.pack(fill="x")
-        ttk.Label(appearance_row, text="Тема", style="Panel.TLabel").pack(side="left", padx=(0, 8))
-        ttk.Combobox(appearance_row, textvariable=self.theme_var, state="readonly", values=["Тёмная", "Светлая"], width=14).pack(side="left")
-        ttk.Label(appearance_row, text="Шрифт", style="Panel.TLabel").pack(side="left", padx=(18, 8))
-        ttk.Combobox(appearance_row, textvariable=self.font_family_var, state="readonly", values=["Segoe UI", "Arial", "Verdana"], width=14).pack(side="left")
-        ttk.Label(appearance_row, text="Размер", style="Panel.TLabel").pack(side="left", padx=(18, 8))
-        ttk.Combobox(appearance_row, textvariable=self.font_size_var, state="readonly", values=["10", "11", "12", "13", "14", "15", "16"], width=5).pack(side="left")
+        field = appearance_row.field("Тема")
+        ttk.Combobox(field, textvariable=self.theme_var, state="readonly", values=["Тёмная", "Светлая"], width=14).pack(side="left")
+        field = appearance_row.field("Шрифт")
+        ttk.Combobox(field, textvariable=self.font_family_var, state="readonly", values=["Segoe UI", "Arial", "Verdana"], width=14).pack(side="left")
+        field = appearance_row.field("Размер")
+        ttk.Combobox(field, textvariable=self.font_size_var, state="readonly", values=["10", "11", "12", "13", "14", "15", "16"], width=5).pack(side="left")
 
         backups = self._make_section(content, text="Резервные копии памяти и данных", padding=12)
         backups.pack(fill="x", pady=(0, 10))
@@ -754,18 +752,19 @@ class UIPageMixin:
         self.backup_dir_var = tk.StringVar(value=str(self._backup_directory()))
         backup_location = ttk.Frame(backups, style="Panel.TFrame")
         backup_location.pack(fill="x", pady=(0, 7))
-        ttk.Label(backup_location, text="Папка на диске:", style="Panel.TLabel").pack(side="left", padx=(0, 8))
-        ttk.Entry(backup_location, textvariable=self.backup_dir_var, state="readonly").pack(side="left", fill="x", expand=True)
-        ttk.Button(backup_location, text="Выбрать…", command=self.choose_backup_directory).pack(side="left", padx=(8, 0))
+        backup_location.columnconfigure(1, weight=1)
+        ttk.Label(backup_location, text="Папка на диске:", style="Panel.TLabel").grid(row=0, column=0, padx=4)
+        ttk.Entry(backup_location, textvariable=self.backup_dir_var, state="readonly").grid(row=0, column=1, sticky="ew", padx=4)
+        ttk.Button(backup_location, text="Выбрать…", command=self.choose_backup_directory).grid(row=0, column=2, padx=4)
 
-        backup_options = ttk.Frame(backups, style="Panel.TFrame")
-        backup_options.pack(fill="x", pady=(0, 6))
         self.auto_backup_var = tk.BooleanVar(value=bool(self.config.get("auto_backup_enabled", True)))
         self._make_checkbox(
-            backup_options, "Создавать резервную копию автоматически каждый день",
+            backups, "Создавать резервную копию автоматически каждый день",
             self.auto_backup_var, background_key="panel",
-        ).pack(side="left")
-        ttk.Label(backup_options, text="Локально:", style="Panel.TLabel").pack(side="left", padx=(18, 5))
+        ).pack(anchor="w", pady=(4, 0))
+        backup_options = ttk.Frame(backups, style="Panel.TFrame")
+        backup_options.pack(fill="x", pady=(0, 6))
+        ttk.Label(backup_options, text="Локально:", style="Panel.TLabel").pack(side="left", padx=(0, 5))
         self.backup_retention_var = tk.StringVar(value=str(self.config.get("backup_retention_count", 7)))
         ttk.Combobox(
             backup_options, textvariable=self.backup_retention_var, state="readonly",
@@ -773,14 +772,14 @@ class UIPageMixin:
         ).pack(side="left")
         ttk.Label(backup_options, text="копий", style="MutedPanel.TLabel").pack(side="left", padx=(4, 0))
 
-        cloud_backup_options = ttk.Frame(backups, style="Panel.TFrame")
-        cloud_backup_options.pack(fill="x", pady=(2, 6))
         self.backup_cloud_enabled_var = tk.BooleanVar(value=bool(self.config.get("backup_cloud_enabled", True)))
         self._make_checkbox(
-            cloud_backup_options, "Шифровать и отправлять копии в Google Drive",
+            backups, "Шифровать и отправлять копии в Google Drive",
             self.backup_cloud_enabled_var, background_key="panel",
-        ).pack(side="left")
-        ttk.Label(cloud_backup_options, text="В облаке хранить:", style="Panel.TLabel").pack(side="left", padx=(18, 5))
+        ).pack(anchor="w", pady=(4, 0))
+        cloud_backup_options = ttk.Frame(backups, style="Panel.TFrame")
+        cloud_backup_options.pack(fill="x", pady=(2, 6))
+        ttk.Label(cloud_backup_options, text="В облаке хранить:", style="Panel.TLabel").pack(side="left", padx=(0, 5))
         self.backup_cloud_retention_var = tk.StringVar(value=str(self.config.get("backup_cloud_retention_count", 7)))
         ttk.Combobox(
             cloud_backup_options, textvariable=self.backup_cloud_retention_var, state="readonly",
@@ -788,15 +787,15 @@ class UIPageMixin:
         ).pack(side="left")
         ttk.Label(cloud_backup_options, text="копий", style="MutedPanel.TLabel").pack(side="left", padx=(4, 0))
 
-        supabase_backup_options = ttk.Frame(backups, style="Panel.TFrame")
-        supabase_backup_options.pack(fill="x", pady=(2, 6))
         self.backup_supabase_enabled_var = tk.BooleanVar(value=bool(self.config.get("backup_supabase_enabled", False)))
         self._make_checkbox(
-            supabase_backup_options,
+            backups,
             "Дополнительно дублировать зашифрованные ZIP-архивы в Supabase Storage",
             self.backup_supabase_enabled_var, background_key="panel",
-        ).pack(side="left")
-        ttk.Label(supabase_backup_options, text="В Supabase хранить:", style="Panel.TLabel").pack(side="left", padx=(18, 5))
+        ).pack(anchor="w", pady=(4, 0))
+        supabase_backup_options = ttk.Frame(backups, style="Panel.TFrame")
+        supabase_backup_options.pack(fill="x", pady=(2, 6))
+        ttk.Label(supabase_backup_options, text="В Supabase хранить:", style="Panel.TLabel").pack(side="left", padx=(0, 5))
         self.backup_supabase_retention_var = tk.StringVar(value=str(self.config.get("backup_supabase_retention_count", 7)))
         ttk.Combobox(
             supabase_backup_options, textvariable=self.backup_supabase_retention_var, state="readonly",
@@ -804,17 +803,17 @@ class UIPageMixin:
         ).pack(side="left")
         ttk.Label(supabase_backup_options, text="копий", style="MutedPanel.TLabel").pack(side="left", padx=(4, 0))
 
-        backup_actions = ttk.Frame(backups, style="Panel.TFrame")
+        backup_actions = WrappingRow(backups)
         backup_actions.pack(fill="x", pady=(4, 4))
-        ttk.Button(backup_actions, text="Создать копию сейчас", style="Accent.TButton", command=self.create_local_backup).pack(side="left")
-        ttk.Button(backup_actions, text="Восстановить с диска…", command=self.restore_local_backup).pack(side="left", padx=7)
-        ttk.Button(backup_actions, text="Восстановить из Google Drive…", command=self.restore_cloud_backup).pack(side="left", padx=7)
-        ttk.Button(backup_actions, text="Отправить ожидающие копии", command=self.upload_pending_backups_now).pack(side="left")
-        backup_actions2 = ttk.Frame(backups, style="Panel.TFrame")
+        ttk.Button(backup_actions, text="Создать копию сейчас", style="Accent.TButton", command=self.create_local_backup)
+        ttk.Button(backup_actions, text="Восстановить с диска…", command=self.restore_local_backup)
+        ttk.Button(backup_actions, text="Восстановить из Google Drive…", command=self.restore_cloud_backup)
+        ttk.Button(backup_actions, text="Отправить ожидающие копии", command=self.upload_pending_backups_now)
+        backup_actions2 = WrappingRow(backups)
         backup_actions2.pack(fill="x", pady=(2, 0))
-        ttk.Button(backup_actions2, text="Открыть папку копий", command=self.open_backup_folder).pack(side="left")
-        ttk.Button(backup_actions2, text="Восстановить из Supabase…", command=self.restore_supabase_backup).pack(side="left", padx=7)
-        ttk.Button(backup_actions2, text="Сохранить настройки копирования", command=self.save_backup_settings).pack(side="left", padx=7)
+        ttk.Button(backup_actions2, text="Открыть папку копий", command=self.open_backup_folder)
+        ttk.Button(backup_actions2, text="Восстановить из Supabase…", command=self.restore_supabase_backup)
+        ttk.Button(backup_actions2, text="Сохранить настройки копирования", command=self.save_backup_settings)
         self.backup_status_var = tk.StringVar(value="Папка резервных копий: " + str(self._backup_directory()))
         ttk.Label(backups, textvariable=self.backup_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(6, 0))
 
@@ -823,11 +822,11 @@ class UIPageMixin:
             "resources": resources, "appearance": appearance, "backups": backups,
         }
 
-        bottom = ttk.Frame(content)
+        bottom = WrappingRow(content, style="Main.TFrame")
         bottom.pack(fill="x", pady=(4, 10))
-        ttk.Button(bottom, text="Сохранить настройки", style="Accent.TButton", command=self.save_settings).pack(side="left")
-        ttk.Button(bottom, text="Открыть папку данных", command=self.open_data_folder).pack(side="left", padx=8)
-        ttk.Button(bottom, text="Сбросить настройки", command=self.reset_settings).pack(side="left")
+        ttk.Button(bottom, text="Сохранить настройки", style="Accent.TButton", command=self.save_settings)
+        ttk.Button(bottom, text="Открыть папку данных", command=self.open_data_folder)
+        ttk.Button(bottom, text="Сбросить настройки", command=self.reset_settings)
 
     def _form_entry(self, parent: ttk.Frame, label: str, variable: tk.StringVar) -> None:
         ttk.Label(parent, text=label, style="Panel.TLabel").pack(anchor="w", pady=(7, 4))
@@ -882,7 +881,26 @@ class UIPageMixin:
         return "break"
 
     def _build_memory_page(self) -> None:
-        page = self.pages["memory"]
+        # On short screens the options must scroll instead of squeezing the
+        # list to zero height. On tall screens the list uses the spare space.
+        host = self.pages["memory"]
+        canvas = self.memory_page_canvas = tk.Canvas(host, highlightthickness=0, bd=0)
+        scroll = ttk.Scrollbar(host, orient="vertical", command=canvas.yview)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(fill="both", expand=True)
+        canvas.configure(yscrollcommand=scroll.set)
+        content = ttk.Frame(canvas)
+        window_id = canvas.create_window((0, 0), window=content, anchor="nw")
+        content.columnconfigure(0, weight=1)
+        content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+
+        def resize(event: tk.Event) -> None:
+            canvas.itemconfigure(window_id, width=event.width)
+            content.rowconfigure(0, minsize=event.height)
+
+        canvas.bind("<Configure>", resize)
+        page = ttk.Frame(content)
+        page.grid(row=0, column=0, sticky="nsew")
         page.rowconfigure(2, weight=1)
         page.columnconfigure(0, weight=1)
         ttk.Label(page, text="Память ISH", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w")
@@ -891,22 +909,26 @@ class UIPageMixin:
         body.grid(row=2, column=0, sticky="nsew")
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
-        self.memory_list = tk.Listbox(body, relief="flat", borderwidth=0, highlightthickness=0, selectbackground="#66508F", font=(self.font_family, 11), activestyle="none")
+        self.memory_list = tk.Listbox(body, height=5, relief="flat", borderwidth=0, highlightthickness=0, selectbackground="#66508F", font=(self.font_family, 11), activestyle="none")
         self.memory_list.grid(row=0, column=0, sticky="nsew")
         memory_scroll = ttk.Scrollbar(body, orient="vertical", command=self.memory_list.yview)
         memory_scroll.grid(row=0, column=1, sticky="ns")
         self.memory_list.configure(yscrollcommand=memory_scroll.set)
+        self._bind_nested_text_scrolling(self.memory_list, canvas)
+        self._bind_nested_text_scrolling(memory_scroll, canvas, text_widget=self.memory_list)
         bottom = ttk.Frame(page, padding=(0, 12, 0, 0))
         bottom.grid(row=3, column=0, sticky="ew")
         bottom.columnconfigure(0, weight=1)
         self.memory_entry_var = tk.StringVar()
         entry = ttk.Entry(bottom, textvariable=self.memory_entry_var)
-        entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        entry.grid(row=0, column=0, sticky="ew")
         entry.bind("<Return>", lambda _e: self.add_memory())
-        ttk.Button(bottom, text="Добавить", style="Accent.TButton", command=self.add_memory).grid(row=0, column=1, padx=3)
-        ttk.Button(bottom, text="Изменить", command=self.edit_memory).grid(row=0, column=2, padx=3)
-        ttk.Button(bottom, text="Удалить", command=self.remove_memory).grid(row=0, column=3, padx=3)
-        ttk.Button(bottom, text="Очистить всё", command=self.clear_memory).grid(row=0, column=4, padx=(3, 0))
+        actions = WrappingRow(bottom, style="Main.TFrame")
+        actions.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        ttk.Button(actions, text="Добавить", style="Accent.TButton", command=self.add_memory)
+        ttk.Button(actions, text="Изменить", command=self.edit_memory)
+        ttk.Button(actions, text="Удалить", command=self.remove_memory)
+        ttk.Button(actions, text="Очистить всё", command=self.clear_memory)
         self.memory_count_var = tk.StringVar(value="0 записей")
         ttk.Label(page, textvariable=self.memory_count_var, style="Muted.TLabel").grid(row=4, column=0, sticky="w", pady=(8, 0))
         self.auto_memory_var = tk.BooleanVar(value=bool(self.config.get("auto_memory", True)))
@@ -916,19 +938,21 @@ class UIPageMixin:
         self._make_checkbox(page, "Искать воспоминания по смыслу через локальную Ollama", self.memory_semantic_var, self._toggle_memory_semantic, background_key="bg", wraplength=820).grid(row=7, column=0, sticky="w", pady=(10, 0))
         embedding_row = ttk.Frame(page)
         embedding_row.grid(row=8, column=0, sticky="ew", pady=(6, 0))
-        ttk.Label(embedding_row, text="Модель смыслового поиска:").pack(side="left")
+        embedding_row.columnconfigure(1, weight=1)
+        ttk.Label(embedding_row, text="Модель смыслового поиска:").grid(row=0, column=0)
         self.memory_embedding_model_var = tk.StringVar(value=str(self.config.get("memory_embedding_model", "nomic-embed-text")))
-        ttk.Entry(embedding_row, textvariable=self.memory_embedding_model_var, width=28).pack(side="left", padx=(8, 6))
-        ttk.Button(embedding_row, text="Сохранить", command=self.save_memory_semantic_settings).pack(side="left")
+        ttk.Entry(embedding_row, textvariable=self.memory_embedding_model_var, width=28).grid(row=0, column=1, sticky="ew", padx=(8, 6))
+        ttk.Button(embedding_row, text="Сохранить", command=self.save_memory_semantic_settings).grid(row=0, column=2)
         ttk.Label(page, text="Для векторного поиска установи модель в Ollama: ollama pull nomic-embed-text. Если модель или Ollama недоступна, ИИ автоматически использует локальный поиск по словам и похожим понятиям. Векторный кеш остаётся на компьютере.", style="Muted.TLabel", wraplength=900).grid(row=9, column=0, sticky="w", pady=(5, 0))
+        fit_page_labels(page)
         self._refresh_memory_list()
 
     def _build_windows_page(self) -> None:
         page = self.pages["windows"]
         page.columnconfigure(0, weight=1)
         page.rowconfigure(2, weight=1)
-        ttk.Label(page, text="Управление Windows и голос", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
-        ttk.Label(page, text="ISH может открыть выбранные приложения и стандартные папки. Произвольные команды PowerShell/CMD не выполняются.", style="Muted.TLabel", wraplength=900).grid(row=1, column=0, sticky="w", pady=(0, 12))
+        ttk.Label(page, text="Управление Windows и голос", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        ttk.Label(page, text="ISH может открыть выбранные приложения и стандартные папки. Произвольные команды PowerShell/CMD не выполняются.", style="Muted.TLabel", wraplength=900).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 12))
 
         # This page contains more controls than fit in a typical laptop window.
         # Put the whole Windows/voice content in a Canvas so the global wheel
@@ -950,17 +974,16 @@ class UIPageMixin:
         )
         self.windows_page_canvas = scroll_canvas
         body.columnconfigure(0, weight=1)
-        body.columnconfigure(1, weight=1)
-        apps = self._make_section(body, text="Запуск приложений", padding=12)
-        apps.grid(row=0, column=0, sticky="nsew", padx=(0, 8), pady=(0, 10))
+        shortcuts = WrappingRow(body, style="Main.TFrame", stretch=True)
+        shortcuts.grid(row=0, column=0, sticky="ew", pady=(0, 7))
+        apps = self._make_section(shortcuts, text="Запуск приложений", padding=12)
         app_items = [("Блокнот", "блокнот"), ("Калькулятор", "калькулятор"), ("Проводник", "проводник"), ("Paint", "paint"), ("Диспетчер задач", "диспетчер задач"), ("Панель управления", "панель управления"), ("Параметры Windows", "настройки")]
         for index, (label, key) in enumerate(app_items):
             ttk.Button(apps, text=label, command=lambda item=key: self._run_windows_app(item)).grid(row=index // 2, column=index % 2, sticky="ew", padx=4, pady=4)
         apps.columnconfigure(0, weight=1)
         apps.columnconfigure(1, weight=1)
 
-        folders = self._make_section(body, text="Открыть стандартную папку", padding=12)
-        folders.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=(0, 10))
+        folders = self._make_section(shortcuts, text="Открыть стандартную папку", padding=12)
         folder_items = [("Рабочий стол", "рабочий стол"), ("Загрузки", "загрузки"), ("Документы", "документы"), ("Изображения", "изображения"), ("Музыка", "музыка"), ("Видео", "видео"), ("Домашняя папка", "домой")]
         for index, (label, key) in enumerate(folder_items):
             ttk.Button(folders, text=label, command=lambda item=key: self._run_windows_folder(item)).grid(row=index // 2, column=index % 2, sticky="ew", padx=4, pady=4)
@@ -968,7 +991,7 @@ class UIPageMixin:
         folders.columnconfigure(1, weight=1)
 
         voice = self._make_section(body, text="Голосовой помощник", padding=12)
-        voice.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        voice.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         voice.columnconfigure(0, weight=1)
         self.voice_status_var = tk.StringVar(value="Микрофон отключён. Разреши доступ в этом окне, когда захочешь говорить с ИИ.")
         ttk.Label(voice, text="Голосовой ввод и озвучивание управляются прямо здесь. Приложение не слушает постоянно: запись начинается только после нажатия кнопки.", style="Panel.TLabel", wraplength=740).grid(row=0, column=0, sticky="w")
@@ -976,49 +999,46 @@ class UIPageMixin:
         self._make_checkbox(voice, "Разрешить приложению использовать микрофон", self.microphone_enabled_var, self._toggle_microphone_access, background_key="panel").grid(row=1, column=0, sticky="w", pady=(8, 4))
         actions = ttk.Frame(voice, style="Panel.TFrame")
         actions.grid(row=2, column=0, sticky="ew", pady=(4, 4))
-        main_actions = ttk.Frame(actions, style="Panel.TFrame")
+        main_actions = WrappingRow(actions)
         main_actions.pack(fill="x", pady=(0, 6))
         self.voice_start_button = ttk.Button(main_actions, text="🎙 Начать говорить", style="Accent.TButton", command=self.start_voice_input, state="normal" if self.microphone_enabled_var.get() else "disabled")
-        self.voice_start_button.pack(side="left", padx=(0, 6))
         self.voice_stop_button = ttk.Button(main_actions, text="■ Остановить микрофон", command=self.stop_voice_input, state="disabled")
-        self.voice_stop_button.pack(side="left", padx=6)
-        ttk.Button(main_actions, text="🔊 Озвучить ответ", command=self.speak_last_answer).pack(side="left", padx=6)
-        ttk.Button(main_actions, text="Персонаж", command=self.toggle_avatar).pack(side="left", padx=6)
-        secondary_actions = ttk.Frame(actions, style="Panel.TFrame")
+        ttk.Button(main_actions, text="🔊 Озвучить ответ", command=self.speak_last_answer)
+        ttk.Button(main_actions, text="Персонаж", command=self.toggle_avatar)
+        secondary_actions = WrappingRow(actions)
         secondary_actions.pack(fill="x")
         self.voice_tts_var = tk.BooleanVar(value=bool(self.config.get("voice_tts", False)))
-        self._make_checkbox(secondary_actions, "Автоматически озвучивать ответы", self.voice_tts_var, self._toggle_voice_tts, background_key="panel", wraplength=280).pack(side="left", padx=(0, 12))
-        ttk.Button(secondary_actions, text="Настройки микрофона Windows", command=self.open_windows_microphone_privacy).pack(side="left")
+        self._make_checkbox(secondary_actions, "Автоматически озвучивать ответы", self.voice_tts_var, self._toggle_voice_tts, background_key="panel", wraplength=280)
+        ttk.Button(secondary_actions, text="Настройки микрофона Windows", command=self.open_windows_microphone_privacy)
 
         voice_library = self._make_section(voice, text="Голоса озвучивания ответов", padding=10)
         voice_library.grid(row=3, column=0, sticky="ew", pady=(10, 4))
-        voice_library.columnconfigure(1, weight=1)
-        ttk.Label(voice_library, text="Выбери голос. Скачанный голос хранится на этом компьютере и работает без отправки текста в интернет.", style="MutedPanel.TLabel", wraplength=720).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 8))
-        ttk.Label(voice_library, text="Русский голос Piper", style="Panel.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 10))
+        voice_library.columnconfigure(0, weight=1)
+        ttk.Label(voice_library, text="Выбери русский голос Piper. После загрузки он озвучивает текст на этом компьютере без интернета.", style="MutedPanel.TLabel", wraplength=720).grid(row=0, column=0, sticky="w", pady=(0, 8))
         self.tts_voice_var = tk.StringVar(value="")
         self.tts_voice_combo = ttk.Combobox(voice_library, textvariable=self.tts_voice_var, state="readonly", width=42)
-        self.tts_voice_combo.grid(row=1, column=1, sticky="ew", padx=(0, 8))
+        self.tts_voice_combo.grid(row=1, column=0, sticky="ew")
         self.tts_voice_combo.bind("<<ComboboxSelected>>", self._on_tts_voice_selected)
-        ttk.Button(voice_library, text="Загрузить голос", style="Accent.TButton", command=self.download_selected_tts_voice).grid(row=1, column=2, sticky="ew", padx=(0, 6))
-        ttk.Button(voice_library, text="Удалить голос", command=self.delete_selected_tts_voice).grid(row=1, column=3, sticky="ew")
-        voice_actions = ttk.Frame(voice_library, style="Panel.TFrame")
-        voice_actions.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(8, 0))
-        ttk.Button(voice_actions, text="Использовать системный голос Windows", command=self.use_system_tts_voice).pack(side="left")
-        ttk.Button(voice_actions, text="Прослушать пример", command=self.preview_selected_tts_voice).pack(side="left", padx=(8, 0))
+        voice_actions = WrappingRow(voice_library)
+        voice_actions.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        ttk.Button(voice_actions, text="Загрузить голос", style="Accent.TButton", command=self.download_selected_tts_voice)
+        ttk.Button(voice_actions, text="Удалить голос", command=self.delete_selected_tts_voice)
+        ttk.Button(voice_actions, text="Использовать системный голос Windows", command=self.use_system_tts_voice)
+        ttk.Button(voice_actions, text="Прослушать пример", command=self.preview_selected_tts_voice)
         self.tts_voice_progress = ttk.Progressbar(voice_library, orient="horizontal", mode="determinate", maximum=100)
-        self.tts_voice_progress.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(10, 4))
+        self.tts_voice_progress.grid(row=3, column=0, sticky="ew", pady=(10, 4))
         self.tts_voice_status_var = tk.StringVar(value="Системный голос Windows. Можно скачать локальный русский голос Piper (около 60 МБ).")
-        ttk.Label(voice_library, textvariable=self.tts_voice_status_var, style="MutedPanel.TLabel", wraplength=740).grid(row=4, column=0, columnspan=4, sticky="w")
+        ttk.Label(voice_library, textvariable=self.tts_voice_status_var, style="MutedPanel.TLabel", wraplength=740).grid(row=4, column=0, sticky="w")
         self._refresh_tts_voice_controls()
 
         ttk.Label(voice, textvariable=self.voice_status_var, style="MutedPanel.TLabel", wraplength=740).grid(row=4, column=0, sticky="w", pady=(7, 0))
-        ttk.Label(page, text="Распознавание речи отправляет аудиофрагмент в сервис Google Speech Recognition через интернет. Голоса Piper скачиваются один раз и озвучивают ответы локально. Системный голос Windows не требует загрузки. Микрофон остаётся выключенным, пока ты явно не разрешишь доступ.", style="Muted.TLabel", wraplength=740).grid(row=3, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(page, text="Распознавание речи отправляет аудиофрагмент в сервис Google Speech Recognition через интернет. Голоса Piper скачиваются один раз и озвучивают ответы локально. Системный голос Windows не требует загрузки. Микрофон остаётся выключенным, пока ты явно не разрешишь доступ.", style="Muted.TLabel", wraplength=740).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
     def _build_workshop_page(self) -> None:
         page = self.pages["workshop"]
         page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
-        ttk.Label(page, text="Навыки, плагины и развитие", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 8))
+        ttk.Label(page, text="Навыки, плагины и развитие", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
         canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
         scroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
@@ -1046,22 +1066,22 @@ class UIPageMixin:
         skill_scroll.grid(row=0, column=1, sticky="ns")
         self._bind_nested_text_scrolling(self.skill_list, canvas)
         self._bind_nested_text_scrolling(skill_scroll, canvas, text_widget=self.skill_list)
-        skill_actions = ttk.Frame(skills, style="Panel.TFrame")
+        skill_actions = WrappingRow(skills)
         skill_actions.pack(fill="x")
-        ttk.Button(skill_actions, text="＋ Создать навык", style="Accent.TButton", command=self.create_skill).pack(side="left")
-        ttk.Button(skill_actions, text="Включить / выключить", command=self.toggle_selected_skill).pack(side="left", padx=8)
-        ttk.Button(skill_actions, text="Удалить", command=self.delete_selected_skill).pack(side="left")
-        ttk.Button(skill_actions, text="Открыть папку навыков", command=lambda: self._open_local_folder(self.plugin_manager.skills_dir)).pack(side="right")
+        ttk.Button(skill_actions, text="＋ Создать навык", style="Accent.TButton", command=self.create_skill)
+        ttk.Button(skill_actions, text="Включить / выключить", command=self.toggle_selected_skill)
+        ttk.Button(skill_actions, text="Удалить", command=self.delete_selected_skill)
+        ttk.Button(skill_actions, text="Открыть папку навыков", command=lambda: self._open_local_folder(self.plugin_manager.skills_dir))
 
         plugins = self._make_section(content, text="Python-плагины", padding=12)
         plugins.pack(fill="x", pady=(0, 10))
         ttk.Label(plugins, text="Плагины могут добавлять новые команды. Включай только код, который сам написал или внимательно проверил: Python-плагин не изолирован и получает права твоей учётной записи Windows.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
         self.python_plugins_var = tk.BooleanVar(value=bool(self.config.get("plugins_enabled", False)))
         self._make_checkbox(plugins, "Разрешить выполнение моих Python-плагинов", self.python_plugins_var, self._toggle_python_plugins, background_key="panel").pack(anchor="w", pady=(8, 4))
-        plugin_actions = ttk.Frame(plugins, style="Panel.TFrame")
+        plugin_actions = WrappingRow(plugins)
         plugin_actions.pack(fill="x")
-        ttk.Button(plugin_actions, text="Создать шаблон плагина", command=self.create_python_plugin).pack(side="left")
-        ttk.Button(plugin_actions, text="Открыть папку плагинов", command=lambda: self._open_local_folder(self.plugin_manager.plugins_dir)).pack(side="left", padx=8)
+        ttk.Button(plugin_actions, text="Создать шаблон плагина", command=self.create_python_plugin)
+        ttk.Button(plugin_actions, text="Открыть папку плагинов", command=lambda: self._open_local_folder(self.plugin_manager.plugins_dir))
         self.plugin_list_var = tk.StringVar(value="")
         ttk.Label(plugins, textvariable=self.plugin_list_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
 
@@ -1086,39 +1106,38 @@ class UIPageMixin:
         self._install_text_clipboard_menu(self.improve_prompt_box)
         self._bind_nested_text_scrolling(self.improve_prompt_box, canvas)
         self._bind_nested_text_scrolling(prompt_scroll, canvas, text_widget=self.improve_prompt_box)
-        prompt_actions = ttk.Frame(self_dev, style="Panel.TFrame")
+        prompt_actions = WrappingRow(self_dev)
         prompt_actions.pack(fill="x", pady=(0, 8))
-        ttk.Button(prompt_actions, text="Копировать задание", command=self.copy_improvement_task).pack(side="left")
-        ttk.Button(prompt_actions, text="Вставить из буфера", command=self.paste_improvement_task).pack(side="left", padx=8)
+        ttk.Button(prompt_actions, text="Копировать задание", command=self.copy_improvement_task)
+        ttk.Button(prompt_actions, text="Вставить из буфера", command=self.paste_improvement_task)
         developer_models = self._make_section(self_dev, text="Модели по ролям (необязательно)", padding=8)
         developer_models.pack(fill="x", pady=(0, 8))
         ttk.Label(developer_models, text="Оставь поле пустым, чтобы использовать основную модель. Указывай имя модели для текущего режима (Ollama или онлайн).", style="MutedPanel.TLabel", wraplength=860).pack(anchor="w")
         self.developer_model_vars = {}
-        role_row = ttk.Frame(developer_models, style="Panel.TFrame")
+        role_row = WrappingRow(developer_models)
         role_row.pack(fill="x", pady=(6, 0))
         for role_key, role_label in (
             ("architect", "Архитектор"),
             ("coder", "Программист"),
             ("reviewer", "Ревизор"),
         ):
-            ttk.Label(role_row, text=role_label, style="Panel.TLabel").pack(side="left", padx=(0, 4))
+            role_field = role_row.field(role_label)
             variable = tk.StringVar(value=str(self.config.get(f"developer_{role_key}_model", "")))
             self.developer_model_vars[role_key] = variable
-            ttk.Entry(role_row, textvariable=variable, width=17).pack(side="left", padx=(0, 10))
-        ttk.Button(role_row, text="Сохранить модели", command=self.save_developer_models).pack(side="left")
+            ttk.Entry(role_field, textvariable=variable, width=17).pack(side="left", expand=True, fill="x")
+        ttk.Button(role_row, text="Сохранить модели", command=self.save_developer_models)
         self.improve_auto_var = tk.BooleanVar(value=bool(self.config.get("self_improve_auto_enabled", False)))
         self._make_checkbox(self_dev, "Автоанализ выбранного файла раз в сутки (без автоматического изменения кода)", self.improve_auto_var, self._toggle_auto_improvement, background_key="panel").pack(anchor="w", pady=(0, 6))
-        analysis_actions = ttk.Frame(self_dev, style="Panel.TFrame")
+        analysis_actions = WrappingRow(self_dev)
         analysis_actions.pack(fill="x", pady=(0, 6))
-        ttk.Button(analysis_actions, text="Автоанализ выбранного файла", command=self.analyze_improvements).pack(side="left")
-        ttk.Button(analysis_actions, text="Копировать текст улучшения", command=self.copy_selected_improvement).pack(side="left", padx=8)
-        ttk.Button(analysis_actions, text="Подготовить diff выбранного предложения", style="Accent.TButton", command=self.prepare_selected_improvement).pack(side="left", padx=8)
+        ttk.Button(analysis_actions, text="Автоанализ выбранного файла", command=self.analyze_improvements)
+        ttk.Button(analysis_actions, text="Копировать текст улучшения", command=self.copy_selected_improvement)
+        ttk.Button(analysis_actions, text="Подготовить diff выбранного предложения", style="Accent.TButton", command=self.prepare_selected_improvement)
         self.background_developer_button = ttk.Button(analysis_actions, text="Фоновый разработчик: создать и проверить", command=self.run_background_developer)
-        self.background_developer_button.pack(side="left", padx=8)
         improvement_panel = ttk.Frame(self_dev, style="Panel.TFrame")
         improvement_panel.pack(fill="both", expand=True, pady=(0, 6))
-        improvement_panel.columnconfigure(0, weight=1)
-        improvement_panel.columnconfigure(1, weight=2)
+        improvement_panel.columnconfigure(0, weight=1, uniform="improvements")
+        improvement_panel.columnconfigure(1, weight=2, uniform="improvements")
         improvement_panel.rowconfigure(1, weight=1)
         ttk.Label(improvement_panel, text="Предложения", style="Panel.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8))
         ttk.Label(improvement_panel, text="Как сейчас → как будет", style="Panel.TLabel").grid(row=0, column=1, sticky="w")
@@ -1169,11 +1188,11 @@ class UIPageMixin:
         patch_x.grid(row=1, column=0, sticky="ew")
         self._bind_nested_text_scrolling(self.patch_preview, canvas)
         self._bind_nested_text_scrolling(patch_y, canvas, text_widget=self.patch_preview)
-        patch_actions = ttk.Frame(self_dev, style="Panel.TFrame")
+        patch_actions = WrappingRow(self_dev)
         patch_actions.pack(fill="x")
-        ttk.Button(patch_actions, text="Сохранить diff", command=self.save_patch_file).pack(side="left")
-        ttk.Button(patch_actions, text="Применить проверенный diff", style="Accent.TButton", command=self.apply_improvement).pack(side="left", padx=8)
-        ttk.Button(patch_actions, text="Открыть папку исходников", command=lambda: self._open_local_folder(project_dir())).pack(side="left", padx=8)
+        ttk.Button(patch_actions, text="Сохранить diff", command=self.save_patch_file)
+        ttk.Button(patch_actions, text="Применить проверенный diff", style="Accent.TButton", command=self.apply_improvement)
+        ttk.Button(patch_actions, text="Открыть папку исходников", command=lambda: self._open_local_folder(project_dir()))
 
         sandbox_frame = self._make_section(self_dev, text="Защищённое тестирование — Windows Sandbox", padding=10)
         sandbox_frame.pack(fill="x", pady=(8, 6))
@@ -1184,35 +1203,37 @@ class UIPageMixin:
         ).pack(anchor="w", pady=(0, 6))
         self.windows_sandbox_status_var = tk.StringVar(value="Состояние Windows Sandbox ещё не проверено.")
         ttk.Label(sandbox_frame, textvariable=self.windows_sandbox_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(0, 8))
-        sandbox_actions = ttk.Frame(sandbox_frame, style="Panel.TFrame")
+        sandbox_actions = WrappingRow(sandbox_frame)
         sandbox_actions.pack(fill="x")
         self.sandbox_install_button = ttk.Button(sandbox_actions, text="Установить Windows Sandbox", command=self.install_windows_sandbox)
-        self.sandbox_install_button.pack(side="left")
-        ttk.Button(sandbox_actions, text="Проверить состояние", command=self.refresh_windows_sandbox_status).pack(side="left", padx=8)
+        ttk.Button(sandbox_actions, text="Проверить состояние", command=self.refresh_windows_sandbox_status)
 
-        delivery_actions = ttk.Frame(self_dev, style="Panel.TFrame")
+        delivery_actions = WrappingRow(self_dev)
         delivery_actions.pack(fill="x", pady=(6, 2))
-        ttk.Button(delivery_actions, text="Сохранить изменённые файлы в Updates", command=self.save_improvement_bundle).pack(side="left")
-        ttk.Button(delivery_actions, text="Тестировать последнее предложение", command=self.test_latest_improvement_bundle).pack(side="left", padx=8)
-        ttk.Button(delivery_actions, text="Создать Draft PR на GitHub", style="Accent.TButton", command=self.create_improvement_pr).pack(side="left", padx=8)
-        ttk.Button(delivery_actions, text="Открыть Updates", command=self.open_updates_folder).pack(side="left", padx=8)
+        ttk.Button(delivery_actions, text="Сохранить изменённые файлы в Updates", command=self.save_improvement_bundle)
+        ttk.Button(delivery_actions, text="Тестировать последнее предложение", command=self.test_latest_improvement_bundle)
+        ttk.Button(delivery_actions, text="Создать Draft PR на GitHub", style="Accent.TButton", command=self.create_improvement_pr)
+        ttk.Button(delivery_actions, text="Открыть Updates", command=self.open_updates_folder)
 
         github_frame = self._make_section(self_dev, text="GitHub Draft PR — настройки", padding=8)
         github_frame.pack(fill="x", pady=(6, 6))
         github_row = ttk.Frame(github_frame, style="Panel.TFrame")
         github_row.pack(fill="x", pady=2)
-        ttk.Label(github_row, text="Репозиторий", style="Panel.TLabel").pack(side="left", padx=(0, 6))
+        github_row.columnconfigure(1, weight=1)
+        github_row.columnconfigure(3, weight=1)
+        ttk.Label(github_row, text="Репозиторий", style="Panel.TLabel").grid(row=0, column=0, padx=4)
         self.github_pr_repo_var = tk.StringVar(value=str(self.config.get("github_pr_repo", "MrNike227/ISH")))
-        ttk.Entry(github_row, textvariable=self.github_pr_repo_var, width=30).pack(side="left")
-        ttk.Label(github_row, text="Базовая ветка", style="Panel.TLabel").pack(side="left", padx=(12, 6))
+        ttk.Entry(github_row, textvariable=self.github_pr_repo_var, width=30).grid(row=0, column=1, sticky="ew", padx=4)
+        ttk.Label(github_row, text="Базовая ветка", style="Panel.TLabel").grid(row=0, column=2, padx=4)
         self.github_pr_base_var = tk.StringVar(value=str(self.config.get("github_pr_base", "main")))
-        ttk.Entry(github_row, textvariable=self.github_pr_base_var, width=14).pack(side="left")
+        ttk.Entry(github_row, textvariable=self.github_pr_base_var, width=14).grid(row=0, column=3, sticky="ew", padx=4)
         token_row = ttk.Frame(github_frame, style="Panel.TFrame")
         token_row.pack(fill="x", pady=2)
-        ttk.Label(token_row, text="GitHub token", style="Panel.TLabel").pack(side="left", padx=(0, 6))
+        token_row.columnconfigure(1, weight=1)
+        ttk.Label(token_row, text="GitHub token", style="Panel.TLabel").grid(row=0, column=0, padx=4)
         self.github_pr_token_var = tk.StringVar(value=unprotect_github_pr_token(self.config))
-        ttk.Entry(token_row, textvariable=self.github_pr_token_var, show="*", width=52).pack(side="left", fill="x", expand=True)
-        ttk.Button(token_row, text="Сохранить настройки GitHub", command=self.save_github_pr_settings).pack(side="left", padx=(8, 0))
+        ttk.Entry(token_row, textvariable=self.github_pr_token_var, show="*", width=52).grid(row=0, column=1, sticky="ew", padx=4)
+        ttk.Button(token_row, text="Сохранить настройки GitHub", command=self.save_github_pr_settings).grid(row=0, column=2, padx=4)
         ttk.Label(
             github_frame,
             text="Нужен Fine-grained Personal Access Token: Contents — Read and write, Pull requests — Read and write, Metadata — Read-only. Токен защищается DPAPI. Создаётся отдельная ветка и Draft PR; main не изменяется, релиз не создаётся.",
@@ -1229,16 +1250,17 @@ class UIPageMixin:
         repo_row.pack(fill="x", pady=(8, 4))
         ttk.Label(repo_row, text="GitHub-репозиторий", style="Panel.TLabel").pack(side="left", padx=(0, 8))
         ttk.Entry(repo_row, textvariable=self.update_repo_var, width=38).pack(side="left")
+        ttk.Label(updates, text="Корневая папка контейнера", style="Panel.TLabel").pack(anchor="w", pady=(8, 0))
         install_row = ttk.Frame(updates, style="Panel.TFrame")
         install_row.pack(fill="x", pady=(8, 2))
-        ttk.Label(install_row, text="Корневая папка контейнера", style="Panel.TLabel").pack(side="left", padx=(0, 8))
+        install_row.columnconfigure(0, weight=1)
         initial_install_dir = str(self.config.get("install_root_dir", "")).strip()
         if not initial_install_dir:
             initial_install_dir = str(default_install_root(legacy_install_dir=self.config.get("install_dir"), running_exe=Path(sys.executable) if getattr(sys, "frozen", False) else None))
         self.update_install_dir_var = tk.StringVar(value=initial_install_dir)
-        ttk.Entry(install_row, textvariable=self.update_install_dir_var).pack(side="left", fill="x", expand=True)
-        ttk.Button(install_row, text="Выбрать папку…", command=self.browse_install_dir).pack(side="left", padx=(8, 0))
-        ttk.Button(install_row, text="Открыть App", command=self.open_install_folder).pack(side="left", padx=(6, 0))
+        ttk.Entry(install_row, textvariable=self.update_install_dir_var).grid(row=0, column=0, sticky="ew", padx=4)
+        ttk.Button(install_row, text="Выбрать папку…", command=self.browse_install_dir).grid(row=0, column=1, padx=4)
+        ttk.Button(install_row, text="Открыть App", command=self.open_install_folder).grid(row=0, column=2, padx=4)
         current_run_path = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else Path(__file__).resolve()
         current_run_label = str(current_run_path if getattr(sys, "frozen", False) else current_run_path.parent)
         target_exe_label = str(Path(initial_install_dir).expanduser().resolve() / "App" / "ISH.exe")
@@ -1259,15 +1281,18 @@ class UIPageMixin:
             self.auto_cleanup_old_versions_var,
             background_key="panel",
         ).pack(anchor="w", pady=4)
-        update_buttons = ttk.Frame(updates, style="Panel.TFrame")
+        update_buttons = WrappingRow(updates)
         update_buttons.pack(fill="x")
-        ttk.Button(update_buttons, text="Проверить обновления", command=self.check_for_updates).pack(side="left")
-        ttk.Button(update_buttons, text="Сохранить настройки обновлений", command=self.save_update_settings).pack(side="left", padx=8)
-        ttk.Button(update_buttons, text="Перенести программу в App", command=self.install_current_build_to_selected_folder).pack(side="left", padx=8)
-        ttk.Button(update_buttons, text="Открыть Updates", command=self.open_updates_folder).pack(side="left", padx=8)
-        ttk.Button(update_buttons, text="Поиск устаревших версий", command=self.search_old_versions).pack(side="left", padx=8)
-        ttk.Button(update_buttons, text="Открыть журнал обновлений", command=self.open_update_log).pack(side="left", padx=8)
-        self.update_status_var = tk.StringVar(value="Репозиторий не задан. Выбери папку установки и сохрани настройки.")
+        ttk.Button(update_buttons, text="Проверить обновления", command=self.check_for_updates)
+        ttk.Button(update_buttons, text="Сохранить настройки обновлений", command=self.save_update_settings)
+        ttk.Button(update_buttons, text="Перенести программу в App", command=self.install_current_build_to_selected_folder)
+        ttk.Button(update_buttons, text="Открыть Updates", command=self.open_updates_folder)
+        ttk.Button(update_buttons, text="Поиск устаревших версий", command=self.search_old_versions)
+        ttk.Button(update_buttons, text="Открыть журнал обновлений", command=self.open_update_log)
+        self.update_status_var = tk.StringVar(value=(
+            f"Установлена версия {APP_VERSION}." if self.update_repo_var.get().strip()
+            else "Укажи GitHub-репозиторий и сохрани настройки."
+        ))
         ttk.Label(updates, textvariable=self.update_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
         self._refresh_skill_list()
 
@@ -1275,7 +1300,7 @@ class UIPageMixin:
         page = self.pages["research"]
         page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
-        ttk.Label(page, text="Интернет, исследования и база знаний", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 8))
+        ttk.Label(page, text="Интернет, исследования и база знаний", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
         canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
         self.research_page_canvas = canvas
         scroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
@@ -1306,15 +1331,15 @@ class UIPageMixin:
         ttk.Label(search, text="Напиши тему или вопрос. В чате также можно начать сообщение с «поищи в интернете …».", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w")
         self.research_query_var = tk.StringVar()
         ttk.Entry(search, textvariable=self.research_query_var).pack(fill="x", pady=(7, 8))
-        options = ttk.Frame(search, style="Panel.TFrame")
+        options = WrappingRow(search)
         options.pack(fill="x")
-        ttk.Label(options, text="Результатов", style="Panel.TLabel").pack(side="left")
+        field = options.field("Результатов")
         self.research_results_var = tk.StringVar(value=str(self.config.get("research_results_limit", 10)))
-        ttk.Combobox(options, textvariable=self.research_results_var, state="readonly", width=5, values=["3", "5", "8", "10"]).pack(side="left", padx=(6, 16))
-        ttk.Label(options, text="Читать страниц", style="Panel.TLabel").pack(side="left")
+        ttk.Combobox(field, textvariable=self.research_results_var, state="readonly", width=5, values=["3", "5", "8", "10"]).pack(side="left")
+        field = options.field("Читать страниц")
         self.research_fetch_var = tk.StringVar(value=str(self.config.get("research_fetch_pages", 5)))
-        ttk.Combobox(options, textvariable=self.research_fetch_var, state="readonly", width=5, values=["0", "1", "2", "3", "5"]).pack(side="left", padx=(6, 16))
-        ttk.Button(options, text="Искать и сохранить", style="Accent.TButton", command=self.start_manual_research).pack(side="left")
+        ttk.Combobox(field, textvariable=self.research_fetch_var, state="readonly", width=5, values=["0", "1", "2", "3", "5"]).pack(side="left")
+        ttk.Button(options, text="Искать и сохранить", style="Accent.TButton", command=self.start_manual_research)
         self.research_status_var = tk.StringVar(value="Поиск готов. Фоновое исследование выполняется по расписанию, пока компьютер не занят.")
         ttk.Label(search, textvariable=self.research_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(8, 0))
 
@@ -1340,12 +1365,12 @@ class UIPageMixin:
         self._bind_nested_text_scrolling(self.research_topics_box, canvas)
         self._bind_nested_text_scrolling(research_topics_scroll, canvas, text_widget=self.research_topics_box)
         self.research_topics_box.insert("1.0", str(self.config.get("research_topics", "")))
-        auto_row = ttk.Frame(auto, style="Panel.TFrame")
+        auto_row = WrappingRow(auto)
         auto_row.pack(fill="x")
-        ttk.Label(auto_row, text="Интервал", style="Panel.TLabel").pack(side="left")
+        field = auto_row.field("Интервал")
         self.research_interval_var = tk.StringVar(value=str(self.config.get("research_interval_hours", 3)))
-        ttk.Combobox(auto_row, textvariable=self.research_interval_var, state="readonly", width=7, values=["1", "3", "6", "12", "24", "48"]).pack(side="left", padx=(6, 14))
-        ttk.Button(auto_row, text="Сохранить настройки исследования", command=self.save_research_settings).pack(side="left")
+        ttk.Combobox(field, textvariable=self.research_interval_var, state="readonly", width=7, values=["1", "3", "6", "12", "24", "48"]).pack(side="left")
+        ttk.Button(auto_row, text="Сохранить настройки исследования", command=self.save_research_settings)
 
         library = self._make_section(content, text="База знаний · локальный кеш и облачная копия", padding=12)
         library.pack(fill="both", expand=True, pady=(0, 10))
@@ -1379,10 +1404,10 @@ class UIPageMixin:
         research_preview_scroll.grid(row=0, column=1, sticky="ns")
         self._bind_nested_text_scrolling(self.research_preview, canvas)
         self._bind_nested_text_scrolling(research_preview_scroll, canvas, text_widget=self.research_preview)
-        library_actions = ttk.Frame(library, style="Panel.TFrame")
+        library_actions = WrappingRow(library)
         library_actions.pack(fill="x")
-        ttk.Button(library_actions, text="Открыть источник в браузере", command=self.open_selected_research_source).pack(side="left")
-        ttk.Button(library_actions, text="Удалить выбранный", command=self.delete_selected_research).pack(side="left", padx=8)
-        ttk.Button(library_actions, text="Очистить базу знаний", command=self.clear_research_library).pack(side="left")
-        ttk.Button(library_actions, text="Открыть папку данных", command=self.open_data_folder).pack(side="right")
+        ttk.Button(library_actions, text="Открыть источник в браузере", command=self.open_selected_research_source)
+        ttk.Button(library_actions, text="Удалить выбранный", command=self.delete_selected_research)
+        ttk.Button(library_actions, text="Очистить базу знаний", command=self.clear_research_library)
+        ttk.Button(library_actions, text="Открыть папку данных", command=self.open_data_folder)
         self._refresh_research_list()

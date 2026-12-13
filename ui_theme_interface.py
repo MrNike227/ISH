@@ -247,7 +247,9 @@ class UIThemeMixin:
         self.colors = colors
         self.root._ish_palette = dict(colors)
         if not getattr(self, "_theme_window_map_binding", None):
-            self._theme_window_map_binding = self.root.bind_all("<Map>", self._schedule_theme_window_scan, add="+")
+            self._theme_window_map_binding = self.root.bind_class(
+                "Toplevel", "<Map>", self._schedule_theme_window_scan, add="+",
+            )
         for section in getattr(self, "_section_cards", []):
             try:
                 section.set_palette(colors)
@@ -306,8 +308,15 @@ class UIThemeMixin:
         self.style.map("Ghost.TButton", background=[("active", colors["select"])])
         self.style.configure("Accent.TButton", background=colors["accent"], foreground="#FFFFFF", borderwidth=0, focuscolor=colors["accent"], relief="flat", padding=(14, 9), font=(self.font_family, 10, "bold"))
         self.style.map("Accent.TButton", background=[("active", colors["accent_hover"]), ("disabled", colors["muted"])], foreground=[("disabled", "#FFFFFF")])
-        self.style.configure("Nav.TButton", background=colors["sidebar"], foreground=colors["muted"], borderwidth=0, focuscolor=colors["sidebar"], relief="flat", padding=(11, 8), anchor="w")
-        self.style.map("Nav.TButton", background=[("active", colors["panel2"])], foreground=[("active", colors["text"])])
+        self.style.configure(
+            "Nav.TButton", background=colors["sidebar"], foreground=colors["muted"],
+            focuscolor=colors["sidebar"],
+        )
+        self.style.map(
+            "Nav.TButton",
+            background=[("selected", colors["select"]), ("active", colors["panel2"])],
+            foreground=[("selected", colors["text"]), ("active", colors["text"])],
+        )
         self.style.configure(
             "SectionNav.TButton", background=colors["panel2"], foreground=colors["muted"],
             borderwidth=0, relief="flat", padding=(10, 8),
@@ -328,17 +337,6 @@ class UIThemeMixin:
             background=[("active", colors["select"]), ("pressed", colors["select"])],
             foreground=[("active", colors["text"]), ("pressed", colors["text"])],
         )
-        for key in getattr(self, "nav_buttons", {}):
-            nav_style = f"Nav.{key}.TButton"
-            self.style.configure(
-                nav_style, background=colors["sidebar"], foreground=colors["muted"],
-                borderwidth=0, focuscolor=colors["sidebar"], relief="flat",
-                padding=(9, 8), anchor="center", font=(self.font_family, 10),
-            )
-            self.style.map(
-                nav_style, background=[("pressed", colors["select"]), ("active", colors["panel2"])],
-                foreground=[("pressed", colors["text"]), ("active", colors["text"])],
-            )
         self.style.configure("TCheckbutton", background=colors["panel"], foreground=colors["text"])
         self.style.configure("TRadiobutton", background=colors["panel"], foreground=colors["text"])
         self.style.map("TCheckbutton", background=[("active", colors["panel2"])], foreground=[("disabled", colors["muted"])])
@@ -363,7 +361,7 @@ class UIThemeMixin:
         self.style.configure("Sidebar.TSeparator", background=colors["border"])
         self.style.configure("Eyebrow.TLabel", background=colors["bg"], foreground=colors["muted"], font=(self.font_family, 8, "bold"))
 
-        for canvas_name in ("settings_page_canvas", "windows_page_canvas", "workshop_page_canvas", "research_page_canvas"):
+        for canvas_name in ("settings_page_canvas", "memory_page_canvas", "windows_page_canvas", "workshop_page_canvas", "research_page_canvas"):
             page_canvas = getattr(self, canvas_name, None)
             if page_canvas is not None:
                 page_canvas.configure(bg=colors["bg"], highlightbackground=colors["bg"])

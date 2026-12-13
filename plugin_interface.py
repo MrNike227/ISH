@@ -114,6 +114,7 @@ class PluginInterfaceMixin:
             self.python_plugins_var.set(False)
             enabled = False
         self.plugin_manager.enabled_python = enabled
+        self.workspace.refresh_plugins()
         self.config["plugins_enabled"] = enabled
         atomic_json_save(CONFIG_PATH, self.config)
         self._set_status("Python-плагины разрешены" if enabled else "Python-плагины выключены")

@@ -23,13 +23,13 @@ def row(parent):
 
 def button(parent, text, callback, primary=False):
     style = "Accent.TButton" if primary else "Ghost.TButton"
-    ttk.Button(parent, text=text, style=style, command=callback).pack(side="left", padx=(0, 5))
+    ttk.Button(parent, text=text, style=style, width=0, command=callback).pack(side="left", padx=(0, 5))
 
 
 def table(parent, columns):
     frame = ttk.Frame(parent)
     frame.pack(fill="both", expand=True, pady=8)
-    view = ttk.Treeview(frame, columns=list(columns), show="headings", selectmode="browse", height=5)
+    view = ttk.Treeview(frame, columns=list(columns), show="headings", selectmode="browse", height=2)
     for name, width in columns.items():
         view.column(name, width=width, minwidth=40)
         view.heading(name, text=name, anchor="w")
@@ -64,7 +64,7 @@ class WorkspaceView:
         self.query = tk.StringVar()
         bar = row(docs)
         ttk.Label(bar, text="Поиск").pack(side="left", padx=5)
-        ttk.Entry(bar, textvariable=self.query).pack(side="left", expand=True, fill="x", padx=6)
+        ttk.Entry(bar, textvariable=self.query, width=6).pack(side="left", expand=True, fill="x", padx=6)
         button(bar, "+ Заметка", self.note, True)
         button(bar, "+ Документ", self.import_doc)
         self.docs = table(docs, {"Тип": 110, "Материал": 260, "Изменён (UTC)": 145})

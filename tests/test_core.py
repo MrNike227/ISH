@@ -514,8 +514,8 @@ class SelfImprovementInteractionTests(unittest.TestCase):
     def test_nested_text_scroll_hands_off_to_page_at_bottom_and_top(self):
         inner = self.ScrollView(first=0.0, last=0.5)
         page = self.ScrollView(first=0.0, last=0.4)
-        scroll_down = type("Event", (), {"delta": -120, "num": 0})()
-        scroll_up = type("Event", (), {"delta": 120, "num": 0})()
+        scroll_down = type("Event", (), {"delta": -120, "num": "??"})()
+        scroll_up = type("Event", (), {"delta": 120, "num": "??"})()
 
         self.assertEqual(
             ISHApp._scroll_nested_text(scroll_down, inner, page), "break"

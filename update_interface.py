@@ -11,14 +11,14 @@ import tkinter as tk
 import uuid
 from pathlib import Path
 from tkinter import filedialog, ttk
-from typing import Any
+from typing import Any, Callable
 
 from app_configuration import APP_VERSION, CONFIG_PATH, DATA_DIR
 from app_helpers import atomic_json_save
 from improvement_delivery import default_install_root, ensure_install_layout, resolve_install_layout
 from self_improvement import apply_patch_with_backup, split_multi_file_unified_diff
 from temporary_storage import configure_temporary_storage, get_temp_directory
-from ui_dialogs import messagebox
+from ui_dialogs import _place_dialog, messagebox
 from updater import check_latest_release, download_verified_update
 from updater_helper import (
     delete_application_copy,
@@ -28,6 +28,101 @@ from updater_helper import (
     scan_application_copies,
     validate_app_directory,
 )
+
+
+class UpdateWindow:
+    """One non-modal window controlled exclusively by the Tk event loop."""
+
+    def __init__(self, owner: tk.Tk, on_close: Callable[[], None]) -> None:
+        self.window = tk.Toplevel(owner)
+        self.window.withdraw()
+        self.window.title("Обновление ISH")
+        self.window.transient(owner)
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        self.window.bind("<Escape>", lambda _event: self.close())
+        self.on_close = on_close
+        self.busy = False
+        panel = ttk.Frame(self.window, padding=20, style="Panel.TFrame")
+        panel.pack(fill="both", expand=True)
+        self.heading = ttk.Label(panel, style="Panel.TLabel", font=("Segoe UI", 14, "bold"))
+        self.heading.pack(fill="x")
+        self.detail = ttk.Label(panel, style="MutedPanel.TLabel", justify="left")
+        self.detail.pack(fill="x", pady=(8, 14))
+        self.bar = ttk.Progressbar(panel, maximum=100)
+        self.actions = ttk.Frame(panel, style="Panel.TFrame")
+        self.actions.pack(side="bottom", fill="x", pady=(12, 0))
+        self.primary = ttk.Button(self.actions, style="Accent.TButton")
+        self.dismiss = ttk.Button(self.actions, command=self.close)
+        self.dismiss.pack(side="left")
+        self.phase = ""
+
+    def close(self) -> None:
+        if self.busy:
+            self.window.withdraw()
+            return
+        self.bar.stop()
+        self.window.destroy()
+        self.on_close()
+
+    def show(self) -> None:
+        self.window.deiconify()
+        self.window.lift()
+
+    def display(
+        self, heading: str, detail: str, *, busy: bool = False,
+        action: str = "", command: Callable[[], None] | None = None,
+    ) -> None:
+        self.busy = busy
+        self.bar.stop()
+        self.phase = ""
+        self.heading.configure(text=heading)
+        self.detail.configure(text=detail)
+        self.dismiss.configure(text="Скрыть" if busy else ("Позже" if action else "Закрыть"))
+        if action and command:
+            self.primary.configure(text=action, command=command)
+            self.primary.pack(side="right", padx=(8, 0))
+        else:
+            self.primary.pack_forget()
+        if busy:
+            self.bar.pack(fill="x")
+            self.bar.configure(mode="indeterminate")
+            self.bar.start()
+        else:
+            self.bar.pack_forget()
+        self.window.update_idletasks()
+        width = min(
+            max(510, self.actions.winfo_reqwidth() + 48, int(380 * self.window.tk.call("tk", "scaling"))),
+            self.window.winfo_screenwidth() - 48,
+        )
+        for label in (self.heading, self.detail):
+            label.configure(wraplength=width - 48)
+        _place_dialog(self.window, self.window.master, width=width)
+        self.show()
+
+    def progress(self, phase: str, done: int, total: int) -> None:
+        labels = {
+            "checksum": "Получаем контрольную сумму…",
+            "download": "Загружаем обновление",
+            "verify": "Сверяем контрольную сумму SHA-256…",
+            "extract": "Распаковываем обновление",
+            "manifest": "Проверяем состав пакета…",
+        }
+        if phase != self.phase:
+            self.phase = phase
+            self.bar.stop()
+            self.bar.configure(mode="determinate" if total else "indeterminate")
+            if not total:
+                self.bar.start()
+        text = labels[phase]
+        if total:
+            percent = min(100, 100 * done // total)
+            self.bar.configure(value=percent)
+            text += f"  ·  {percent}%  ·  {done / 2**20:.1f} из {total / 2**20:.1f} МБ"
+        elif phase == "download":
+            text += f"  ·  {done / 2**20:.1f} МБ"
+        self.detail.configure(text=text)
+        if self.detail.winfo_reqheight() > self.detail.winfo_height() and self.window.winfo_ismapped():
+            _place_dialog(self.window, self.window.master, width=self.window.winfo_width())
 
 
 class UpdateInterfaceMixin:
@@ -446,29 +541,143 @@ class UpdateInterfaceMixin:
         if not self.config.get("offline_mode") and bool(self.config.get("auto_update_check", True)) and str(self.config.get("update_repo", "")).strip():
             self.check_for_updates(silent=True)
 
+    def _get_update_window(self) -> UpdateWindow:
+        if self._update_window is None:
+            self._update_window = UpdateWindow(self.root, lambda: setattr(self, "_update_window", None))
+        return self._update_window
+
     def check_for_updates(self, silent: bool = False) -> None:
-        repo = self.update_repo_var.get().strip() if hasattr(self, "update_repo_var") else str(self.config.get("update_repo", "")).strip()
+        if self._update_window is not None:
+            if not silent:
+                self._update_window.show()
+            return
+        if self.config.get("offline_mode"):
+            self.update_status_var.set("Проверка обновлений недоступна в автономном режиме.")
+            return
+        repo = str(self.config.get("update_repo", "")).strip()
+        if not silent and hasattr(self, "update_repo_var"):
+            repo = self.update_repo_var.get().strip()
         if not repo:
             if not silent:
                 messagebox.showinfo("Обновления", "Укажи GitHub-репозиторий в формате владелец/название и сохрани настройки.")
             return
-        self.update_status_var.set("Проверяю GitHub Releases…")
+        status = "Проверяю GitHub Releases…"
+        if not silent:
+            self._get_update_window().display(f"ISH {APP_VERSION}", status, busy=True)
+        if self._update_check_pending:
+            return
+        self._update_check_pending = True
+        self.update_status_var.set(status)
 
         def worker() -> None:
             try:
-                info = check_latest_release(repo, APP_VERSION)
-                self.events.put(("update_check", info))
+                self.events.put(("update_check", check_latest_release(repo, APP_VERSION)))
             except Exception as exc:
-                if not silent:
-                    self.events.put(("update_error", str(exc)))
+                self.events.put(("update_error", str(exc)))
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_update_check(self, info: dict[str, Any]) -> None:
+        self._update_check_pending = False
+        version = info["version"]
+        if not info.get("available"):
+            status = f"Установлена актуальная версия {APP_VERSION}."
+        elif not info.get("package_url") or not info.get("checksum_url"):
+            status = f"Для версии {version} в релизе отсутствует ISH.zip или ISH.zip.sha256."
+        else:
+            self.update_status_var.set(f"Доступна версия {version}.")
+            window = self._get_update_window()
+
+            def download() -> None:
+                if window.busy:
+                    return
+                if self.config.get("offline_mode"):
+                    self._on_update_error("Загрузка недоступна в автономном режиме.")
+                    return
+                self.update_status_var.set(f"Загружаю и проверяю ISH {version}…")
+                window.display(f"Обновление до ISH {version}", "Подготовка загрузки…", busy=True)
+                threading.Thread(target=self._download_update_worker, args=(info,), daemon=True).start()
+
+            window.display(
+                f"Доступна ISH {version}",
+                f"Установлена версия {APP_VERSION}. После загрузки ISH проверит пакет и запросит подтверждение установки.",
+                action="Скачать обновление", command=download,
+            )
+            return
+        self.update_status_var.set(status)
+        if self._update_window:
+            self._update_window.display("Проверка обновлений", status)
+
+    def _on_update_error(self, message: str) -> None:
+        self._update_check_pending = False
+        self.update_status_var.set(f"Ошибка обновления. {message}")
+        # A failed background check must not interrupt an unrelated task.
+        if self._update_window:
+            self._update_window.display("Не удалось обновить ISH", message)
+
     def _download_update_worker(self, info: dict[str, Any]) -> None:
+        def progress(phase: str, done: int, total: int) -> None:
+            self.events.put(("update_progress", (phase, done, total)))
+
         try:
-            path = download_verified_update(info, get_temp_directory("update_staging", config=self.config, config_path=CONFIG_PATH))
+            path = download_verified_update(
+                info, get_temp_directory("update_staging", config=self.config, config_path=CONFIG_PATH),
+                progress=progress,
+            )
             self.events.put(("update_downloaded", {"path": str(path), "version": str(info.get("version", ""))}))
         except Exception as exc:
             self.events.put(("update_error", str(exc)))
+
+    def _on_update_downloaded(self, payload: dict[str, str]) -> None:
+        self.staged_update_path = Path(payload["path"])
+        self.staged_update_version = payload.get("version", "").lstrip("v")
+        if not self.staged_update_version:
+            self._on_update_error("В релизе отсутствует номер версии. Установка отменена.")
+            return
+        self.update_status_var.set(f"Обновление {self.staged_update_version} загружено и проверено.")
+        window = self._get_update_window()
+        frozen = getattr(sys, "frozen", False)
+        root_value = str(self.config.get("install_root_dir", "")).strip()
+        try:
+            container = root_value or default_install_root(
+                legacy_install_dir=self.config.get("install_dir"),
+                running_exe=Path(sys.executable) if frozen else None,
+            )
+            if not root_value and not self.config.get("install_dir_user_selected"):
+                window.show()
+                container = filedialog.askdirectory(
+                    parent=window.window, title="Выбери корневую папку контейнера для App и Updates",
+                    initialdir=str(container), mustexist=False,
+                )
+                if not container:
+                    window.display("Установка отменена", "Выбери папку установки в настройках обновления.")
+                    return
+            destination = resolve_install_layout(container)["app"]
+        except Exception as exc:
+            self._on_update_error(str(exc))
+            return
+
+        def install() -> None:
+            if window.busy:
+                return
+            if str(self.config.get("install_root_dir", "")).strip() != root_value:
+                self._on_update_error("Папка установки изменилась. Проверь обновления ещё раз.")
+                return
+            window.display("Подготовка к установке", "ISH закроется и запустится снова.", busy=True)
+            if frozen:
+                self._apply_staged_update(destination)
+            else:
+                self._install_staged_update_from_source(destination)
+
+        detail = "Контрольная сумма SHA-256 совпала. ISH закроется и запустится снова."
+        if not frozen:
+            detail += " Будет установлена автономная версия EXE."
+        elif (destination / "ISH.exe").resolve() != Path(sys.executable).resolve():
+            detail += " Текущая копия останется в прежней папке."
+        window.display(
+            f"ISH {self.staged_update_version} готова к установке",
+            f"{detail}\n\nПапка установки\n{destination}",
+            action="Установить и перезапустить", command=install,
+        )
 
     def _start_staged_update_install(
         self,
@@ -479,7 +688,7 @@ class UpdateInterfaceMixin:
         """Share the confirmed onedir install path for source and frozen launches."""
         staged = self.staged_update_path
         if not staged or not staged.is_file():
-            messagebox.showerror("Обновление", "Проверенный EXE обновления не найден. Проверь обновления ещё раз.")
+            self._on_update_error("Проверенный EXE обновления не найден. Проверь обновления ещё раз.")
             return
         try:
             requested = Path(install_dir).expanduser().resolve() if install_dir else None
@@ -537,13 +746,7 @@ class UpdateInterfaceMixin:
                 self.avatar.hide()
             self.on_close()
         except Exception as exc:
-            if source_process:
-                messagebox.showerror(
-                    "Не удалось установить обновление",
-                    f"Текущая версия не затронута.\n\nПричина: {exc}\n\nПакет сохранён здесь:\n{staged.parent}",
-                )
-            else:
-                messagebox.showerror("Обновление", f"Текущая версия продолжает работать.\n\n{exc}")
+            self._on_update_error(f"{exc}\n\nПакет сохранён в папке\n{staged.parent}")
 
     def _install_staged_update_from_source(self, install_dir: str | Path | None = None) -> None:
         self._start_staged_update_install(install_dir, source_process=True)

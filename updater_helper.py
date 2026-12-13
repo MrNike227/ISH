@@ -456,6 +456,80 @@ def _directory_updater_script() -> str:
         } catch {}
     }
 
+    # Keep Windows Forms responsive while the installer hashes/copies files.
+    # Only the STA thread touches controls. A UI failure must never abort a copy.
+    $status = [hashtable]::Synchronized(@{
+        Stage = 'Ждём закрытия ISH…'; Version = $ExpectedVersion; Done = $false
+    })
+    $drawWindow = {
+        param($state)
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        [System.Windows.Forms.Application]::EnableVisualStyles()
+        $form = [System.Windows.Forms.Form]::new()
+        $timer = [System.Windows.Forms.Timer]::new()
+        try {
+            $form.Text = "Обновление ISH $($state.Version)"
+            $form.StartPosition = 'CenterScreen'
+            $form.FormBorderStyle = 'FixedDialog'
+            $form.ControlBox = $false
+            $form.AutoSize = $true
+            $form.AutoSizeMode = 'GrowAndShrink'
+            $form.Padding = [System.Windows.Forms.Padding]::new(20)
+            $panel = [System.Windows.Forms.FlowLayoutPanel]::new()
+            $panel.FlowDirection = 'TopDown'
+            $panel.WrapContents = $false
+            $panel.AutoSize = $true
+            $panel.AutoSizeMode = 'GrowAndShrink'
+            $label = [System.Windows.Forms.Label]::new()
+            $label.AutoSize = $true
+            $label.Font = [System.Drawing.Font]::new('Segoe UI', 12)
+            $label.Text = $state.Stage
+            $bar = [System.Windows.Forms.ProgressBar]::new()
+            $bar.Width = 385
+            $bar.Style = 'Marquee'
+            $bar.Margin = [System.Windows.Forms.Padding]::new(3, 14, 3, 12)
+            $hint = [System.Windows.Forms.Label]::new()
+            $hint.AutoSize = $true
+            $hint.Text = 'Не выключайте компьютер до завершения обновления.'
+            $panel.Controls.AddRange(@($label, $bar, $hint))
+            $form.Controls.Add($panel)
+            $timer.Interval = 150
+            $timer.Add_Tick({
+                if ($state.Done) { $form.Close() }
+                else { $label.Text = $state.Stage }
+            })
+            $form.Add_Shown({ $state.Shown = $true })
+            $timer.Start()
+            if (-not $state.Done) { [void]$form.ShowDialog() }
+        } finally {
+            $timer.Dispose()
+            $form.Dispose()
+        }
+    }
+    try {
+        $uiThread = [runspacefactory]::CreateRunspace()
+        $uiThread.ApartmentState = 'STA'
+        $uiThread.ThreadOptions = 'ReuseThread'
+        $uiThread.Open()
+        $ui = [powershell]::Create()
+        $ui.Runspace = $uiThread
+        [void]$ui.AddScript($drawWindow.ToString()).AddArgument($status)
+        $uiTask = $ui.BeginInvoke()
+    } catch { Log "Не удалось показать окно установки: $($_.Exception.Message)" }
+
+    # Some Windows PowerShell installations cannot load Get-FileHash.
+    # Stream each file directly through .NET, including empty files.
+    function FileSha256([string]$FilePath) {
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try {
+            $inputFile = [IO.File]::OpenRead($FilePath)
+            try {
+                return [BitConverter]::ToString($hasher.ComputeHash($inputFile)).Replace('-', '').ToLowerInvariant()
+            } finally { $inputFile.Dispose() }
+        } finally { $hasher.Dispose() }
+    }
+
     function VerifyFolder([string]$Folder) {
         $manifestPath = Join-Path $Folder 'build_manifest.json'
         if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw 'Не найден build_manifest.json.' }
@@ -531,7 +605,7 @@ def _directory_updater_script() -> str:
             if ([long]$file.Length -ne [long]$item.size) { throw "Размер не совпадает: $relative" }
             $expectedHash = ([string]$item.sha256).ToLowerInvariant()
             if ($expectedHash -notmatch '^[a-f0-9]{64}$') { throw "Неверная SHA-256 в манифесте: $relative" }
-            $actualHash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actualHash = FileSha256 $path
             if ($actualHash -ne $expectedHash) { throw "SHA-256 не совпадает: $relative" }
             if ($relative -ieq 'ISH.exe') { $exeHash = $actualHash }
         }
@@ -604,8 +678,8 @@ def _directory_updater_script() -> str:
             if ([long]$saved.Length -ne [long]$file.Length) {
                 throw "Размер резервной копии не совпадает: $relative"
             }
-            $sourceHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            $backupHash = (Get-FileHash -LiteralPath $saved.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sourceHash = FileSha256 $file.FullName
+            $backupHash = FileSha256 $saved.FullName
             if ($sourceHash -ne $backupHash) {
                 throw "SHA-256 резервной копии не совпадает: $relative"
             }
@@ -623,14 +697,16 @@ def _directory_updater_script() -> str:
         }
         if ($TargetChanged) {
             try {
+                $status.Stage = 'Отменяем изменения…'
                 ClearDirectoryContents $TargetDir
                 if ($BackupReady -and (Test-Path -LiteralPath $BackupDir -PathType Container)) {
+                    $status.Stage = 'Восстанавливаем предыдущую версию…'
                     [void](CopyDirectoryContents $BackupDir $TargetDir 'Восстановление резервной копии')
                     $restoredExe = Join-Path $TargetDir 'ISH.exe'
                     if (-not (Test-Path -LiteralPath $restoredExe -PathType Leaf)) {
                         throw 'После отката не найден прежний ISH.exe.'
                     }
-                    $restoredHash = (Get-FileHash -LiteralPath $restoredExe -Algorithm SHA256).Hash.ToLowerInvariant()
+                    $restoredHash = FileSha256 $restoredExe
                     if ($PreviousExeHash -and $restoredHash -ne $PreviousExeHash) {
                         throw 'SHA-256 прежнего EXE после отката не совпадает.'
                     }
@@ -670,6 +746,7 @@ def _directory_updater_script() -> str:
             }
         }
 
+        $status.Stage = 'Проверяем файлы обновления…'
         $verifyTimer = [System.Diagnostics.Stopwatch]::StartNew()
         Log "Проверяю загруженную папку по манифесту ($StagedDir)."
         $stagedHash = VerifyFolder $StagedDir
@@ -691,12 +768,14 @@ def _directory_updater_script() -> str:
         # Take and verify a full backup before touching the current installation.
         # The target directory itself is never moved or renamed.
         if ($HadPrevious) {
+            $status.Stage = 'Создаём резервную копию…'
             $previousExe = Join-Path $TargetDir 'ISH.exe'
             if (-not (Test-Path -LiteralPath $previousExe -PathType Leaf)) {
                 throw 'В прежней установке отсутствует ISH.exe; замена отменена.'
             }
-            $PreviousExeHash = (Get-FileHash -LiteralPath $previousExe -Algorithm SHA256).Hash.ToLowerInvariant()
+            $PreviousExeHash = FileSha256 $previousExe
             [void](CopyDirectoryContents $TargetDir $BackupDir 'Создание резервной копии')
+            $status.Stage = 'Проверяем резервную копию…'
             VerifyBackupCopy $TargetDir $BackupDir
             $BackupReady = $true
             Log "Проверенная резервная копия сохранена: $BackupDir"
@@ -705,6 +784,7 @@ def _directory_updater_script() -> str:
         # Replace the contents inside the stable installation folder. This avoids
         # renaming D:\ISH itself, which can fail when Windows holds a directory
         # handle even after the application's process has exited.
+        $status.Stage = 'Устанавливаем обновление…'
         $TargetChanged = $true
         ClearDirectoryContents $TargetDir
         [void](CopyDirectoryContents $StagedDir $TargetDir 'Установка новой версии')
@@ -712,6 +792,7 @@ def _directory_updater_script() -> str:
         if (-not (Test-Path -LiteralPath $targetExe -PathType Leaf)) {
             throw 'После копирования в папку установки не найден ISH.exe.'
         }
+        $status.Stage = 'Проверяем установленные файлы…'
         $ExeHash = VerifyFolder $TargetDir
         if ($ExeHash -ne $stagedHash) {
             throw 'SHA-256 установленного EXE после копирования не совпадает.'
@@ -722,6 +803,7 @@ def _directory_updater_script() -> str:
         $env:MOYA_UPDATE_VERSION = $ExpectedVersion
         $env:MOYA_UPDATE_SHA256 = $ExeHash
         $env:MOYA_UPDATE_TARGET = Join-Path $TargetDir 'ISH.exe'
+        $status.Stage = 'Ждём подтверждения запуска ISH…'
         $NewProcess = Start-Process -FilePath $env:MOYA_UPDATE_TARGET -WorkingDirectory $TargetDir -PassThru -ErrorAction Stop
         Log "Новая программа запущена PID $($NewProcess.Id); проверяю подтверждение."
         # Give slow first-run migrations and large local histories more room, but
@@ -781,6 +863,7 @@ def _directory_updater_script() -> str:
             } catch {}
             throw "Новая версия не подтвердила запуск за 180 секунд; PID $($NewProcess.Id): $processState; последний этап: $lastCheckpoint."
         }
+        $status.Stage = 'Запуск подтверждён. Завершаем установку…'
         # The startup receipt is the rollback boundary. Only after it has been
         # verified may the previous installation and this attempt's staging data
         # be removed. Cleanup failures are warnings, not installation failures.
@@ -820,9 +903,21 @@ def _directory_updater_script() -> str:
             [IO.File]::WriteAllText($tempReceipt, ($failed | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
             Move-Item -LiteralPath $tempReceipt -Destination $ReceiptPath -Force
         } catch {}
+        $status.Stage = 'Ошибка установки. Подробности в update.log'
         Rollback $message
+        if (-not $TargetChanged) { Start-Sleep -Seconds 3 }
         try { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } catch {}
         exit 1
+    } finally {
+        $status.Done = $true
+        try {
+            if ($uiTask -and $uiTask.AsyncWaitHandle.WaitOne(3000)) {
+                [void]$ui.EndInvoke($uiTask)
+                if ($status.Shown) { Log 'Окно установки отображено.' }
+            }
+        } catch { Log "Ошибка окна установки: $($_.Exception.Message)" }
+        if ($ui) { $ui.Dispose() }
+        if ($uiThread) { $uiThread.Dispose() }
     }
     '''
 

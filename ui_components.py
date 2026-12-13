@@ -4,6 +4,18 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
+from tkinter import ttk
+
+
+def wheel_steps(event: tk.Event) -> int:
+    """Tk reports num='??' for <MouseWheel>, and 4 or 5 for X11 buttons."""
+    button = getattr(event, "num", None)
+    if button in (4, 5):
+        return -1 if button == 4 else 1
+    delta = int(getattr(event, "delta", 0))
+    if not delta:
+        return 0
+    return int(-delta / 120) or (-1 if delta > 0 else 1)
 
 
 class RoundedCard(tk.Frame):
@@ -155,18 +167,31 @@ class ModernSection(tk.Frame):
             self, bg=accent, bd=0, highlightthickness=0,
         )
         self.accent_mark.place(
-            x=self._content_padding, y=7, width=3, height=16,
+            bordermode="ignore", x=self._content_padding, y=8, width=3, height=16,
         )
         self.title_label = tk.Label(
             self, text=self._title, bg=panel,
             fg=self._palette.get("text", "#F1F2FF"),
-            font=("Segoe UI", 10, "bold"), anchor="w",
+            font=("Segoe UI", 10, "bold"), anchor="w", justify="left",
+            bd=0, padx=0, pady=0,
         )
+        # The default place origin is *inside* the frame's padx/pady, i.e.
+        # exactly where the first packed or gridded control starts.
         self.title_label.place(
-            x=self._content_padding + 12, y=8,
+            bordermode="ignore", x=self._content_padding + 12, y=7,
             relwidth=1.0, width=-(self._content_padding * 2 + 12),
-            height=26,
         )
+        self.title_label.bind("<Configure>", self._fit_heading)
+
+    def _fit_heading(self, event: tk.Event) -> None:
+        """Reserve the rendered heading height, including wrapped lines at high DPI."""
+        if event.width <= 1:
+            return
+        if self.title_label.winfo_pixels(self.title_label["wraplength"]) != event.width:
+            self.title_label.configure(wraplength=event.width)
+        padding = self.title_label.winfo_reqheight() + 14
+        if self.winfo_pixels(self["pady"]) != padding:
+            self.configure(pady=padding)
 
     def set_palette(self, palette: dict[str, str]) -> None:
         """Refresh section and heading colors without rebuilding child controls."""
@@ -251,3 +276,69 @@ class PurpleCheckbox(tk.Frame):
         self.indicator.configure(bg=background)
         self.caption.configure(bg=background, fg=foreground)
         self._draw()
+
+
+def fit_page_labels(parent: tk.Widget) -> None:
+    """Keep full-row labels within their container, up to their original wrap limit."""
+    labels = []
+    for child in parent.winfo_children():
+        if isinstance(child, ttk.Label):
+            label, extra = child, 0
+        elif isinstance(child, PurpleCheckbox):
+            label, extra = child.caption, child.indicator.winfo_reqwidth() + 8
+        else:
+            continue
+        labels.append((label, label.winfo_pixels(label["wraplength"] or 0), extra))
+    if not labels:
+        return
+    inset = parent.winfo_pixels(parent["padx"]) + 1 if isinstance(parent, ModernSection) else 0
+    last_width = 0
+
+    def resize(event: tk.Event) -> None:
+        nonlocal last_width
+        if event.width == last_width or event.width <= 1:
+            return
+        last_width = event.width
+        available = event.width - 2 * inset - 4
+        for label, limit, extra in labels:
+            width = max(1, available - extra)
+            label.configure(wraplength=min(limit or width, width), justify="left")
+
+    parent.bind("<Configure>", resize, add="+")
+
+
+class WrappingRow(ttk.Frame):
+    """Grid direct children in as many columns as fit at their requested widths."""
+
+    def __init__(
+        self, master: tk.Misc, *, style: str = "Panel.TFrame", stretch: bool = False,
+    ) -> None:
+        super().__init__(master, style=style)
+        self._stretch = stretch
+        self._columns = 0
+        self.bind("<Configure>", self._arrange)
+
+    def field(self, label: str) -> ttk.Frame:
+        """Keep the label and its input together when a row wraps."""
+        group = ttk.Frame(self, style="Panel.TFrame")
+        ttk.Label(group, text=label, style="Panel.TLabel").pack(side="left", padx=(0, 6))
+        return group
+
+    def _arrange(self, event: tk.Event) -> None:
+        items = self.winfo_children()
+        widths = [item.winfo_reqwidth() + 8 for item in items]
+        columns = len(items)
+        while columns > 1:
+            # Each grid column must fit the widest item in that column.
+            if sum(max(widths[i::columns]) for i in range(columns)) <= event.width:
+                break
+            columns -= 1
+        if columns == self._columns:
+            return
+        if self._stretch:
+            for index in range(max(columns, self._columns)):
+                self.columnconfigure(index, weight=int(index < columns))
+        self._columns = columns
+        for index, item in enumerate(items):
+            row, column = divmod(index, columns)
+            item.grid(row=row, column=column, sticky="ew", padx=(0, 8), pady=3)
