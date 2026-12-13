@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,7 +73,10 @@ def commit_change(
         backup = folder / f"{identifier}.bak"
         with backup.open("xb") as stream:
             stream.write(original)
+        # On Windows multiple commits can fit into one tick of the wall clock.
+        # Save the tie-breaker under the write lock instead of relying on UUID directory order.
         record = dict(id=identifier, date=datetime.now(timezone.utc).isoformat(), path=relative,
+                      order=time.perf_counter_ns(),
                       before=_sha(original), after=_sha(updated), undo_of=undo_of)
         _replace(target, updated, original)
         try:
@@ -103,6 +107,8 @@ def _record(root: Path, identifier: str) -> dict:
         raise ValueError("Запись истории повреждена.")
     if data["id"] != identifier or data["path"] != _safe_relative_path(data["path"]).as_posix():
         raise ValueError("Неверная запись истории.")
+    if type(data.get("order", 0)) is not int:
+        raise ValueError("Неверный порядок записи.")
     datetime.fromisoformat(data["date"])
     return data
 
@@ -114,7 +120,7 @@ def list_changes(root: Path) -> list[dict]:
             rows.append(_record(root, path.stem))
         except (ValueError, OSError):
             continue
-    return sorted(rows, key=lambda row: row["date"], reverse=True)
+    return sorted(rows, key=lambda row: (row["date"], row.get("order", 0)), reverse=True)
 
 
 def rollback_change(root: Path, identifier: str) -> Path:

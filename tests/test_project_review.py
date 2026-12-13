@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
@@ -187,6 +188,22 @@ class WorkshopTests(unittest.TestCase):
         rollback_change(self.root, restore["id"])
         self.assertEqual(target.read_bytes(), b"x = 2\r\n")
         self.assertEqual(len(history_rows(self.root, self.updates)), 3)
+
+    def test_equal_windows_timestamps_keep_undo_chain_in_reverse_commit_order(self):
+        with patch("change_history.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            backup = self.apply_edit()
+            first = list_changes(self.root)[0]
+            # Entries written by earlier builds have no secondary ordering field.
+            first.pop("order", None)
+            backup.with_suffix(".json").write_text(json.dumps(first), encoding="utf-8")
+            second = rollback_change(self.root, first["id"])
+            third = rollback_change(self.root, second.stem)
+        changes = list_changes(self.root)
+        self.assertEqual(len({entry["date"] for entry in changes}), 1)
+        self.assertEqual([entry["id"] for entry in changes], [third.stem, second.stem, first["id"]])
+        self.assertGreater(changes[0]["order"], changes[1]["order"])
+        self.assertEqual(history_rows(self.root, self.updates)[0].target, third.stem)
 
     def test_changed_target_and_corrupted_or_traversing_backup_are_refused(self):
         backup = self.apply_edit()
