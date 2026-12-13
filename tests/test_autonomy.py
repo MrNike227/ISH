@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import autonomous_build as builds
 import autonomous_development as dev
 import autonomous_skills as skills
-from autonomy_interface import busy
+from autonomy_interface import AutonomyController, busy, interval_label
 from update_interface import UpdateInterfaceMixin
 from workspace_store import Workspace
 
@@ -40,6 +40,69 @@ class AutonomyTests(unittest.TestCase):
     def cycle(self, **kwargs):
         options = dict(self.options, **kwargs)
         dev.cycle(self.state, options, self.root, self.root / "Builds", self.root / "Updates", lambda: False)
+
+    def test_schedule_range_and_default(self):
+        self.assertEqual(list(dev.INTERVALS_MINUTES), list(range(30, 1441, 30)))
+        self.assertEqual([interval_label(m) for m in (30, 60, 90, 1440)], ["30 мин", "1 ч", "1 ч 30 мин", "24 ч"])
+        for invalid in (None, -30, 0, 29, 45, 1500, True, "30"):
+            self.assertEqual(dev.interval_minutes(invalid), 60)
+        now = 1_800_000_000
+        with patch("autonomous_development.time.time", return_value=now):
+            self.cycle()
+            self.assertEqual(self.state["next_run"], now + 3600)
+            for minutes in (30, 90, 1440):
+                self.cycle(interval_minutes=minutes)
+                self.assertEqual(self.state["next_run"], now + minutes * 60)
+                dev.commit(self.path, self.state, lambda: False)
+                self.assertEqual(dev.load_state(self.path), self.state)
+
+    def test_six_hour_profile_keeps_history_and_recalculates_deadline_once(self):
+        now = 1_800_000_000
+        started = now - 900
+        legacy = dict(self.state, next_run=started + 6 * 3600, history=["first"])
+        legacy.pop("interval_minutes")
+        self.path.write_text(json.dumps(legacy), encoding="utf-8")
+        with patch("autonomous_development.time.time", return_value=now):
+            migrated = dev.load_state(self.path)
+            self.assertEqual(migrated["next_run"], started + 3600)
+            self.assertEqual(migrated["history"], ["first"])
+            dev.commit(self.path, migrated, lambda: False)
+            self.assertEqual(dev.load_state(self.path), migrated)
+
+    def test_change_interval_replaces_timer_and_handles_overdue_cycle(self):
+        now = 1_800_000_000
+        controller = AutonomyController.__new__(AutonomyController)
+        controller.app = Mock()
+        controller.timer = "old_timer"
+        controller.running = controller.closed = False
+        controller.preferences = self.root / "options.json"
+        controller.options = dict(self.options, interval_minutes=60)
+        controller.interval = Mock()
+        controller.refresh_schedule = Mock()
+        controller.state = dict(self.state, next_run=now + 600)
+        with patch("autonomy_interface.time.time", return_value=now):
+            controller.interval.current.return_value = dev.INTERVALS_MINUTES.index(1440)
+            controller.change_interval()
+            controller.app.root.after_cancel.assert_called_once_with("old_timer")
+            controller.app.root.after.assert_called_once_with((86400 - 3000) * 1000, controller.tick)
+            self.assertEqual(json.loads(controller.preferences.read_text(encoding="utf-8"))["interval_minutes"], 1440)
+            controller.interval.current.return_value = 0
+            controller.change_interval()
+            self.assertEqual(controller.state["next_run"], now - 1200)
+            controller.app.root.after.assert_called_with(1000, controller.tick)
+            controller.start = Mock()
+            controller.tick()
+            controller.start.assert_called_once_with(scheduled=True)
+
+    def test_retries_follow_interval_and_keep_separate_daily_code_limit(self):
+        now = 1_800_000_000
+        with patch("autonomous_development.time.time", return_value=now), \
+                patch("autonomous_development.build", side_effect=ValueError("test")):
+            self.cycle(goal="Excel", interval_minutes=30)
+        self.assertEqual(self.state["failures"]["excel"]["retry"], now + 1800)
+        self.state["last_code"] = now
+        tasks = dev.plan(self.state, dict(self.options, code=True), REVIEW, now + 1800)
+        self.assertNotIn("context_engine.py", [key for _, key, _, _ in tasks])
 
     def test_explicit_opt_in_resource_pressure_and_cancel_before_commit(self):
         self.cycle(enabled=False)

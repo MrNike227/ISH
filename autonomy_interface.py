@@ -15,21 +15,28 @@ from tkinter import filedialog, ttk
 from app_configuration import APP_VERSION, DATA_DIR
 from app_helpers import atomic_json_save
 from autonomous_development import (
-    commit, cycle, fresh, load_state, observe, publish_week, record, retire_archives, rollback,
-    use_skill, weekly_text,
+    INTERVALS_MINUTES, commit, cycle, fresh, load_state, observe, publish_week,
+    record, reschedule, retire_archives, rollback, use_skill, weekly_text,
 )
 from autonomous_skills import MAX_FILE
 from self_improvement import project_dir
 from ui_components import WrappingRow
 
 OPTIONS = {
-    "enabled": "Развиваться автоматически каждые 6 часов, пока открыта ISH",
+    "enabled": "Развиваться автоматически, пока открыта ISH",
     "docs": "Изучать справку docs.python.org, когда разрешён интернет",
     "model": "Придумывать новые текстовые навыки и тесты с локальной Ollama",
     "code": "Разрабатывать Python с локальной Ollama в Windows Sandbox раз в сутки",
     "weekly": "Раз в неделю сохранять план в журнал выбранного проекта",
     "updates": "Устанавливать официальные обновления при выходе и перезапускать ISH",
 }
+
+
+def interval_label(minutes: int) -> str:
+    hours, remainder = divmod(minutes, 60)
+    if not hours:
+        return f"{remainder} мин"
+    return f"{hours} ч {remainder} мин" if remainder else f"{hours} ч"
 
 
 def busy(app):
@@ -62,11 +69,14 @@ class AutonomyController:
                 options = json.loads(self.preferences.read_text(encoding="utf-8"))
                 self.options = {k: options.get(k) is True for k in OPTIONS}
                 self.options.update(goal=str(options.get("goal", ""))[:500], project=int(options.get("project", 1)))
+                if "interval_minutes" in options:
+                    reschedule(self.state, options["interval_minutes"])
         except Exception:
             self.options = {}
             self.stage = "Журнал или настройки повреждены. Автоматический запуск отключён."
         if any(arg.startswith("--self-test") for arg in sys.argv):
             self.options["enabled"] = False
+        self.options["interval_minutes"] = self.state["interval_minutes"]
         self.flags = {}
         self.goal = tk.StringVar(value=self.options.get("goal", ""))
         self.status = tk.StringVar()
@@ -89,6 +99,13 @@ class AutonomyController:
         for key, text in OPTIONS.items():
             var = self.flags[key] = tk.BooleanVar(value=self.options.get(key, False))
             self.app._make_checkbox(self.section, text, var, self.configure).pack(anchor="w", pady=2)
+            if key == "enabled":
+                group = self.row().field("Интервал развития")
+                self.interval = ttk.Combobox(group, state="readonly", width=14, height=10,
+                                             values=[interval_label(m) for m in INTERVALS_MINUTES])
+                self.interval.current(INTERVALS_MINUTES.index(self.options["interval_minutes"]))
+                self.interval.pack(side="left")
+                self.interval.bind("<<ComboboxSelected>>", self.change_interval)
         self.label(text="Приоритет или пример преобразования. Например, «Excel» или «б,а => А, Б». "
                    "Несколько примеров разделяй ||, перенос строки обозначай \\n.")
         field = ttk.Entry(self.section, textvariable=self.goal)
@@ -152,20 +169,40 @@ class AutonomyController:
         self.selector.configure(values=keys)
         if self.selected.get() not in keys:
             self.selected.set(keys[-1] if keys else "")
+        self.refresh_schedule()
+        self.journal()
+
+    def refresh_schedule(self):
         stamp = max(time.time(), self.state["next_run"])
         label = "Автоматическое развитие выключено"
         if self.options.get("enabled"):
             due = datetime.fromtimestamp(stamp)
             label = f"Следующий цикл {due.day:02}.{due.month:02} в {due.hour:02}:{due.minute:02}"
         self.status.set(self.stage or label)
-        self.journal()
+
+    def change_interval(self, _event=None):
+        index = self.interval.current()
+        if index < 0:
+            return
+        options = dict(self.options, interval_minutes=INTERVALS_MINUTES[index])
+        try:
+            atomic_json_save(self.preferences, options)
+        except OSError:
+            self.interval.current(INTERVALS_MINUTES.index(self.options["interval_minutes"]))
+            self.status.set("Не удалось сохранить интервал. Действует прежнее расписание.")
+            return
+        self.options = options
+        reschedule(self.state, options["interval_minutes"])
+        if not self.running:
+            self.refresh_schedule()
+            self.schedule()
 
     def schedule(self, delay=None):
         if self.timer:
             self.app.root.after_cancel(self.timer)
             self.timer = None
         if self.options.get("enabled") and not self.closed:
-            wait = min(21_600, max(1, self.state["next_run"] - time.time()))
+            wait = max(1, self.state["next_run"] - time.time())
             self.timer = self.app.root.after(delay or int(wait * 1000), self.tick)
 
     def tick(self):
@@ -179,7 +216,8 @@ class AutonomyController:
         self.cancel.set()
         options = {k: var.get() for k, var in self.flags.items()}
         project = self.options.get("project", 1) if self.options.get("weekly") else self.app.workspace.project
-        options.update(goal=self.goal.get().strip()[:500], project=project)
+        options.update(goal=self.goal.get().strip()[:500], project=project,
+                       interval_minutes=self.options["interval_minutes"])
         self.goal.set(options["goal"])
         try:
             atomic_json_save(self.preferences, options)
@@ -271,6 +309,8 @@ class AutonomyController:
             self.schedule(60000)
             return
         snapshot["demand"] = self.state["demand"]
+        # A selection made while this job was running takes effect on its next cycle.
+        reschedule(snapshot, self.options["interval_minutes"])
         if error and development:
             record(snapshot, "Ошибка цикла · " + error)
         try:

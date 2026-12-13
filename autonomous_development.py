@@ -13,8 +13,22 @@ from autonomous_skills import GOALS, InputError, build, checksum, design, execut
 from project_review import review_project
 from web_research import fetch_page
 
-INTERVAL = 6 * 3600
+INTERVALS_MINUTES = range(30, 24 * 60 + 1, 30)
+DEFAULT_INTERVAL_MINUTES = 60
 MAX_SKILLS = 24
+
+
+def interval_minutes(value) -> int:
+    return value if type(value) is int and value in INTERVALS_MINUTES else DEFAULT_INTERVAL_MINUTES
+
+
+def reschedule(state: dict, minutes: int) -> None:
+    """Keep the original cycle start when changing the time until the next run."""
+    minutes = interval_minutes(minutes)
+    if state["next_run"]:
+        started = state["next_run"] - state["interval_minutes"] * 60
+        state["next_run"] = max(0, started + minutes * 60)
+    state["interval_minutes"] = minutes
 
 
 def record(state, message):
@@ -23,7 +37,8 @@ def record(state, message):
 
 def fresh() -> dict:
     return dict(skills={}, builds=[], history=[], blocked=[], failures={}, uses={}, demand={},
-                knowledge={}, plan=[], next_run=0, last_check="", code_cursor=0, last_code=0)
+                knowledge={}, plan=[], next_run=0, interval_minutes=DEFAULT_INTERVAL_MINUTES,
+                last_check="", code_cursor=0, last_code=0)
 
 
 def load_state(path: Path) -> dict:
@@ -33,13 +48,20 @@ def load_state(path: Path) -> dict:
     if path.stat().st_size > 1_000_000:
         raise ValueError("Превышен размер журнала.")
     raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Повреждён журнал автономного развития.")
+    # Older 4.3.8 profiles saved a deadline based on a fixed six-hour interval.
+    legacy = "interval_minutes" not in raw
+    if legacy:
+        raw["interval_minutes"] = 6 * 60
     for name, default in state.items():
         if type(raw.get(name)) is not type(default):
             raise ValueError("Повреждён журнал автономного развития.")
         state[name] = raw[name]
     if len(state["skills"]) > MAX_SKILLS:
         raise ValueError("Слишком много навыков.")
-    if (not 0 <= state["next_run"] <= time.time() + 2 * INTERVAL or
+    if (state["interval_minutes"] not in INTERVALS_MINUTES or
+            not 0 <= state["next_run"] <= time.time() + 2 * state["interval_minutes"] * 60 or
             not all(isinstance(x, str) for x in state["history"] + state["plan"] + state["builds"] + state["blocked"])
             or not all(isinstance(item, dict) for name in ("knowledge", "uses", "failures")
                        for item in state[name].values())
@@ -49,6 +71,8 @@ def load_state(path: Path) -> dict:
             not all(isinstance(info.get("time"), int) and isinstance(info.get("url"), str)
                     and isinstance(info.get("excerpt"), str) for info in state["knowledge"].values())):
         raise ValueError("Неверный формат справки или истории.")
+    if legacy:
+        reschedule(state, DEFAULT_INTERVAL_MINUTES)
     monitor(state)
     return state
 
@@ -172,7 +196,9 @@ def cycle(state, settings, root: Path, folder: Path, updates: Path, cancelled):
     if not settings.get("enabled") or cancelled():
         return
     now = int(time.time())
-    state["next_run"] = now + INTERVAL
+    state["interval_minutes"] = interval_minutes(settings.get("interval_minutes", state["interval_minutes"]))
+    interval = state["interval_minutes"] * 60
+    state["next_run"] = now + interval
     monitor(state)
     review = review_project(root)
     if cancelled():
@@ -243,7 +269,7 @@ def cycle(state, settings, root: Path, folder: Path, updates: Path, cancelled):
             if isinstance(exc, (KeyError, AttributeError, TypeError, json.JSONDecodeError)):
                 exc = ValueError("Неверный формат ответа модели.")
             count = state["failures"].get(key, {}).get("count", 0) + 1
-            state["failures"][key] = dict(count=count, retry=now + INTERVAL * 2 ** (count - 1))
+            state["failures"][key] = dict(count=count, retry=now + interval * 2 ** (count - 1))
             note = "Задача приостановлена." if count >= 3 else f"Попытка {count} из 3."
             record(state, f"{title} · {str(exc)[:210]} {note}")
 
