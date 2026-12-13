@@ -34,7 +34,7 @@ def load_json(path: Path, default: Any) -> Any:
     try:
         with path.open("r", encoding="utf-8") as handle:
             return json.load(handle)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return default
 
 class Store:
@@ -78,9 +78,7 @@ class Store:
         columns = {str(row[1]) for row in self.db.execute("PRAGMA table_info(messages)")}
         if "sync_id" not in columns:
             self.db.execute("ALTER TABLE messages ADD COLUMN sync_id TEXT")
-        rows = self.db.execute("SELECT id FROM messages WHERE sync_id IS NULL OR sync_id='' ").fetchall()
-        for row in rows:
-            self.db.execute("UPDATE messages SET sync_id=? WHERE id=?", (uuid.uuid4().hex, row["id"]))
+        self.db.execute("UPDATE messages SET sync_id=lower(hex(randomblob(16))) WHERE sync_id IS NULL OR sync_id=''")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_sync_id ON messages(sync_id)")
         self.db.commit()
 
@@ -168,17 +166,22 @@ class Store:
         db.commit()
 
     def add_message(self, conversation_id: str, role: str, content: str, source: str = "", sync_id: str | None = None) -> None:
-        db = self._connection(conversation_id)
         stamp = now_iso()
-        db.execute("INSERT INTO messages(conversation_id,role,content,source,created_at,sync_id) VALUES(?,?,?,?,?,?)", (conversation_id, role, content, source, stamp, sync_id or uuid.uuid4().hex))
-        db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (stamp, conversation_id))
-        db.commit()
-        if role == "user":
-            row = db.execute("SELECT title FROM conversations WHERE id=?", (conversation_id,)).fetchone()
-            if row and row["title"] == "Новый диалог":
+        with self._connection(conversation_id) as db:
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content,source,created_at,sync_id) VALUES(?,?,?,?,?,?)",
+                (conversation_id, role, content, source, stamp, sync_id or uuid.uuid4().hex),
+            )
+            title = ""
+            if role == "user":
                 title = re.sub(r"\s+", " ", content.split("\n\n[Контекст файла", 1)[0]).strip()
-                if title:
-                    self.rename_conversation(conversation_id, (title[:57] + "…") if len(title) > 58 else title)
+                if len(title) > 58:
+                    title = title[:57] + "…"
+            db.execute(
+                "UPDATE conversations SET updated_at=?, "
+                "title=CASE WHEN title='Новый диалог' AND ?<>'' THEN ? ELSE title END WHERE id=?",
+                (stamp, title, title, conversation_id),
+            )
 
     def last_answer(self, cid: str) -> str:
         row = self._connection(cid).execute(
@@ -258,16 +261,26 @@ class Store:
 
     def branch_before(self, cid: str, message_id: int) -> str:
         """Editing keeps the original transcript and sync IDs intact."""
-        rows = self._connection(cid).execute(
-            "SELECT * FROM messages WHERE conversation_id=? AND id<? ORDER BY id",
-            (cid, message_id),
-        ).fetchall()
-        branch = self.create_temporary() if self.is_temporary(cid) else self.create_conversation(
-            "Ветка · " + self.get_conversation(cid)["title"][:80]
-        )
-        self.set_options(branch, **self.options(cid))
-        for row in rows:
-            self.add_message(branch, row["role"], row["content"], row["source"])
+        db = self._connection(cid)
+        parent = self.get_conversation(cid)
+        if parent is None:
+            raise ValueError("Исходный диалог не найден.")
+        title = "Временный диалог" if db is not self.db else "Ветка · " + parent["title"][:80]
+        branch = uuid.uuid4().hex
+        stamp = now_iso()
+        with db:
+            db.execute("INSERT INTO conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",
+                       (branch, title, stamp, stamp))
+            db.execute(
+                "INSERT INTO chat_options(conversation_id,pinned,folder,excluded) "
+                "SELECT ?,pinned,folder,excluded FROM chat_options WHERE conversation_id=?",
+                (branch, cid),
+            )
+            db.execute(
+                "INSERT INTO messages(conversation_id,role,content,source,created_at,sync_id) "
+                "SELECT ?,role,content,source,created_at,lower(hex(randomblob(16))) FROM messages "
+                "WHERE conversation_id=? AND id<? ORDER BY id", (branch, cid, message_id),
+            )
         return branch
 
     def clear_messages(self, conversation_id: str) -> None:
@@ -280,7 +293,10 @@ class Store:
         conversation = self.get_conversation(conversation_id)
         title = conversation["title"] if conversation else "Диалог"
         lines = [f"# {title}", "", f"Экспортировано: {pretty_time(now_iso())}", ""]
-        for row in self.get_messages(conversation_id):
+        rows = self._connection(conversation_id).execute(
+            "SELECT role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,)
+        )
+        for row in rows:
             if row["role"] == "user":
                 label = "Вы"
             elif row["role"] == "assistant":
@@ -291,17 +307,23 @@ class Store:
         return "\n".join(lines)
 
     def import_legacy_history(self, history_path: Path) -> None:
-        count = self.db.execute("SELECT COUNT(*) AS n FROM conversations").fetchone()["n"]
-        if count:
+        if self.db.execute("SELECT 1 FROM conversations LIMIT 1").fetchone():
             return
         legacy = load_json(history_path, [])
         if not isinstance(legacy, list) or not legacy:
             self.create_conversation()
             return
-        cid = self.create_conversation("Импортированная история")
-        for item in legacy:
-            if isinstance(item, dict) and item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str):
-                self.add_message(cid, item["role"], item["content"])
+        cid, stamp = uuid.uuid4().hex, now_iso()
+        with self.db:
+            self.db.execute("INSERT INTO conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",
+                            (cid, "Импортированная история", stamp, stamp))
+            self.db.executemany(
+                "INSERT INTO messages(conversation_id,role,content,created_at,sync_id) "
+                "VALUES(?,?,?,?,lower(hex(randomblob(16))))",
+                ((cid, item["role"], item["content"], stamp) for item in legacy
+                 if isinstance(item, dict) and item.get("role") in ("user", "assistant")
+                 and isinstance(item.get("content"), str)),
+            )
 
     def close(self) -> None:
         if self._temporary:

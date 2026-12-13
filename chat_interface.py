@@ -336,7 +336,6 @@ class ChatInterfaceMixin(ChatToolsMixin):
         title = simpledialog.askstring("Переименовать диалог", "Новое название:", initialvalue=current, parent=self.root)
         if title and title.strip():
             self.store.rename_conversation(self.current_chat_id, title)
-            self._refresh_chat_list()
             self._render_current_chat()
             self._schedule_cloud_sync()
 
@@ -361,7 +360,6 @@ class ChatInterfaceMixin(ChatToolsMixin):
             self.remove_files()
             self.store.clear_messages(self.current_chat_id)
             self._render_current_chat()
-            self._refresh_chat_list()
             self._schedule_cloud_sync()
             self._set_status("Переписка очищена")
 
@@ -423,9 +421,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
         elif not back:
             self.page_stack.append(getattr(self, "page_before", None))
         self.page_before = before
-        messages = self.store.get_message_page(self.current_chat_id, before_id=before, limit=50)
-        self.older_button.configure(state="normal" if messages and self.store.get_message_page(
-            self.current_chat_id, before_id=messages[0]["id"], limit=1) else "disabled")
+        page = self.store.get_message_page(self.current_chat_id, before_id=before, limit=51)
+        self.older_button.configure(state="normal" if len(page) > 50 else "disabled")
+        messages = page[-50:]
         self.newer_button.configure(state="normal" if self.page_stack else "disabled")
         self.page_first = messages[0]["id"] if messages else None
         if before is None:

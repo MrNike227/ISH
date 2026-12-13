@@ -356,8 +356,7 @@ class CloudInterfaceMixin:
         if not isinstance(docs, list):
             docs = []
         added_docs = self.research_library.add_documents([d for d in docs[:1000] if isinstance(d, dict)])
-        self._refresh_chat_list()
-        if self.current_chat_id not in self.store.conversation_ids():
+        if self.store.get_conversation(self.current_chat_id) is None:
             self.current_chat_id = self.store.ensure_conversation()
         self._render_current_chat()
         self._refresh_memory_list()

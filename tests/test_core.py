@@ -3,7 +3,9 @@ import os
 import tempfile
 import unittest
 import queue
+import sqlite3
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("APPDATA", tempfile.mkdtemp(prefix="moya_test_appdata_"))
 
@@ -93,12 +95,60 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.get_messages(chats[0]["id"])), 2)
 
 
-class ParsingTests(unittest.TestCase):
-    def test_cloud_merge_uses_sqlite_safe_conversation_id_helper(self):
-        source = Path(__import__("cloud_interface").__file__).read_text(encoding="utf-8")
-        self.assertIn("self.store.conversation_ids()", source)
-        self.assertNotIn('str(c.get("id")) for c in self.store.list_conversations()', source)
+    def test_branch_is_atomic_and_keeps_message_times_and_order(self):
+        cid = self.store.create_conversation()
+        for role, value in (("user", "Вопрос"), ("assistant", "Ответ"), ("user", "Правка")):
+            self.store.add_message(cid, role, value, "original")
+        messages = self.store.get_messages(cid)
+        self.store.db.execute("""
+            CREATE TRIGGER reject_copy BEFORE INSERT ON messages WHEN NEW.role='assistant'
+            BEGIN SELECT RAISE(ABORT, 'copy failed'); END
+        """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.branch_before(cid, messages[-1]["id"])
+        self.assertEqual(self.store.conversation_ids(), {cid})
+        self.store.db.execute("DROP TRIGGER reject_copy")
+        fork = self.store.branch_before(cid, messages[-1]["id"])
+        copies = self.store.get_messages(fork)
+        self.assertEqual(len(copies), 2)
+        for copy, original in zip(copies, messages[:-1], strict=True):
+            for key in ("role", "content", "source", "created_at"):
+                self.assertEqual(copy[key], original[key])
+            self.assertNotEqual(copy["sync_id"], original["sync_id"])
 
+    def test_temporary_branch_stays_in_memory(self):
+        cid = self.store.create_temporary()
+        self.store.add_message(cid, "user", "Данные")
+        fork = self.store.branch_before(cid, self.store.get_messages(cid)[0]["id"] + 1)
+        self.assertTrue(self.store.is_temporary(fork))
+        self.assertEqual(self.store.get_messages(fork)[0]["content"], "Данные")
+        self.assertEqual(self.store.sync_conversations(), [])
+
+    def test_cloud_merge_keeps_selection_without_scanning_all_chats(self):
+        app = ISHApp.__new__(ISHApp)
+        app.store = self.store
+        app.config = {}
+        app.research_library = Mock()
+        app.research_library.add_documents.return_value = 0
+        app._refresh_memory_list, app._refresh_research_list, app._render_current_chat = Mock(), Mock(), Mock()
+        app.current_chat_id = self.store.create_temporary()
+        current = app.current_chat_id
+        remote = dict(schema_version=1, conversations=[dict(id="remote", messages=[
+            dict(role="user", content="вопрос", sync_id="message-id")
+        ])])
+        with (
+            patch("cloud_interface.atomic_json_save"),
+            patch.object(self.store, "list_conversations", side_effect=AssertionError("full history scan")),
+            patch.object(self.store, "conversation_ids", side_effect=AssertionError("full ID scan")),
+        ):
+            self.assertEqual(app._merge_cloud_snapshot(remote), (1, 1, 0))
+            self.assertEqual(app.current_chat_id, current)
+            app.current_chat_id = "deleted"
+            self.assertEqual(app._merge_cloud_snapshot(remote), (0, 0, 0))
+            self.assertEqual(app.current_chat_id, "remote")
+
+
+class ParsingTests(unittest.TestCase):
     def test_extract_openai_content(self):
         self.assertEqual(extract_openai_content({"choices": [{"message": {"content": " Готово "}}]}), "Готово")
 
