@@ -366,7 +366,7 @@ class UIThemeMixin:
             if page_canvas is not None:
                 page_canvas.configure(bg=colors["bg"], highlightbackground=colors["bg"])
         self._apply_classic_widget_theme(self.root, colors, previous_palette)
-        text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "improve_prompt_box", None), getattr(self, "improvement_preview", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
+        text_widgets = [getattr(self, "chat_view", None), getattr(self, "input_box", None), getattr(self, "instructions_box", None), getattr(self, "autonomy_output", None), getattr(self, "improve_prompt_box", None), getattr(self, "improvement_preview", None), getattr(self, "patch_preview", None), getattr(self, "research_topics_box", None), getattr(self, "research_preview", None)]
         for widget in text_widgets:
             if widget:
                 is_chat = widget is getattr(self, "chat_view", None)

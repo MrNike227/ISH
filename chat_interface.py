@@ -451,6 +451,15 @@ class ChatInterfaceMixin(ChatToolsMixin):
         if had_attachment and len(prompt) > 16000:
             self._set_status("Сократи вопрос до 16 000 символов. Вложение останется в черновике.")
             return
+        autonomy = getattr(self, "autonomy", None)
+        if autonomy and re.match(r"^/(?:иш|ish)(?:\s|$)", prompt, re.I):
+            if had_attachment or images:
+                self._set_status("Для локального навыка отправь команду без вложений. Файл можно выбрать отдельно.")
+                return
+            autonomy.command(prompt)
+            return
+        if autonomy and not (had_attachment or images or private or sensitive_text(prompt)):
+            autonomy.observe(prompt)
         windows_action = handle_voice_command(prompt) if not (had_attachment or private) else None
         plugin_response = None
         try:

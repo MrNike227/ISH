@@ -10,6 +10,7 @@ from typing import Any
 
 from ai_router import STRATEGIES
 from app_configuration import APP_VERSION
+from autonomy_interface import AutonomyController
 from improvement_delivery import default_install_root
 from resource_governor import PROFILES
 from secure_storage import unprotect_github_pr_token
@@ -1084,6 +1085,10 @@ class UIPageMixin:
         ttk.Button(plugin_actions, text="Открыть папку плагинов", command=lambda: self._open_local_folder(self.plugin_manager.plugins_dir))
         self.plugin_list_var = tk.StringVar(value="")
         ttk.Label(plugins, textvariable=self.plugin_list_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
+
+        autonomous = self._make_section(content, text="Автономное развитие", padding=12)
+        autonomous.pack(fill="x", pady=(0, 10))
+        self.autonomy = AutonomyController(self, autonomous, canvas)
 
         self_dev = self._make_section(content, text="Саморазвитие и изменение собственного кода", padding=12)
         self_dev.pack(fill="x", pady=(0, 10))

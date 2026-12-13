@@ -2,7 +2,9 @@
 """Feature-specific ISHApp behavior extracted from main.py."""
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -537,6 +539,44 @@ class UpdateInterfaceMixin:
                 self.events.put(("old_versions_rescan_error", (window, str(exc))))
         threading.Thread(target=worker, daemon=True).start()
 
+    def _allow_unattended_update(self) -> bool:
+        options = getattr(getattr(self, "autonomy", None), "options", {})
+        if not (options.get("enabled") and options.get("updates") and getattr(sys, "frozen", False)
+                and self.config.get("auto_update_check") and not self.config.get("offline_mode")
+                and self.config.get("update_repo") == "MrNike227/ISH"):
+            return False
+        root = str(self.config.get("install_root_dir", "")).strip()
+        return bool(root and (resolve_install_layout(root)["app"] / "ISH.exe").resolve() == Path(sys.executable).resolve())
+
+    @staticmethod
+    def _official_package(info):
+        version = str(info.get("version", ""))
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            return False
+        for tag in (version, "v" + version):
+            url = f"https://github.com/MrNike227/ISH/releases/download/{tag}/ISH.zip"
+            if info.get("package_url") == url and info.get("checksum_url") == url + ".sha256":
+                return True
+        return False
+
+    def close_from_window(self) -> None:
+        """Only a normal user-initiated exit can launch the verified official update."""
+        pending = getattr(self, "_install_on_exit", None)
+        self._install_on_exit = None
+        if pending and self._allow_unattended_update():
+            path, version, digest = pending
+            manifest = path.parent / "build_manifest.json"
+            try:
+                valid = (path == self.staged_update_path and version == self.staged_update_version
+                         and manifest.stat().st_size <= 16_000_000
+                         and hashlib.sha256(manifest.read_bytes()).hexdigest() == digest)
+            except OSError:
+                valid = False
+            if valid and not self._database_restore_in_progress and not self.autonomy.running:
+                self._apply_staged_update(Path(sys.executable).resolve().parent)
+                return
+        self.on_close()
+
     def _maybe_check_updates(self) -> None:
         if not self.config.get("offline_mode") and bool(self.config.get("auto_update_check", True)) and str(self.config.get("update_repo", "")).strip():
             self.check_for_updates(silent=True)
@@ -566,6 +606,7 @@ class UpdateInterfaceMixin:
             self._get_update_window().display(f"ISH {APP_VERSION}", status, busy=True)
         if self._update_check_pending:
             return
+        self._silent_official_check = silent and repo == "MrNike227/ISH" and self._allow_unattended_update()
         self._update_check_pending = True
         self.update_status_var.set(status)
 
@@ -579,6 +620,9 @@ class UpdateInterfaceMixin:
     def _on_update_check(self, info: dict[str, Any]) -> None:
         self._update_check_pending = False
         version = info["version"]
+        automatic = (getattr(self, "_silent_official_check", False) and self._allow_unattended_update()
+                     and self._official_package(info))
+        self._silent_official_check = False
         if not info.get("available"):
             status = f"Установлена актуальная версия {APP_VERSION}."
         elif not info.get("package_url") or not info.get("checksum_url"):
@@ -597,6 +641,10 @@ class UpdateInterfaceMixin:
                 window.display(f"Обновление до ISH {version}", "Подготовка загрузки…", busy=True)
                 threading.Thread(target=self._download_update_worker, args=(info,), daemon=True).start()
 
+            if automatic:
+                info = dict(info, install_on_exit=True)
+                download()
+                return
             window.display(
                 f"Доступна ISH {version}",
                 f"Установлена версия {APP_VERSION}. После загрузки ISH проверит пакет и запросит подтверждение установки.",
@@ -623,11 +671,15 @@ class UpdateInterfaceMixin:
                 info, get_temp_directory("update_staging", config=self.config, config_path=CONFIG_PATH),
                 progress=progress,
             )
-            self.events.put(("update_downloaded", {"path": str(path), "version": str(info.get("version", ""))}))
+            payload = {"path": str(path), "version": str(info.get("version", ""))}
+            if info.get("install_on_exit"):
+                payload["manifest_digest"] = hashlib.sha256((path.parent / "build_manifest.json").read_bytes()).hexdigest()
+            self.events.put(("update_downloaded", payload))
         except Exception as exc:
             self.events.put(("update_error", str(exc)))
 
     def _on_update_downloaded(self, payload: dict[str, str]) -> None:
+        self._install_on_exit = None
         self.staged_update_path = Path(payload["path"])
         self.staged_update_version = payload.get("version", "").lstrip("v")
         if not self.staged_update_version:
@@ -635,6 +687,20 @@ class UpdateInterfaceMixin:
             return
         self.update_status_var.set(f"Обновление {self.staged_update_version} загружено и проверено.")
         window = self._get_update_window()
+        if payload.get("manifest_digest") and self._allow_unattended_update():
+            self._install_on_exit = self.staged_update_path, self.staged_update_version, payload["manifest_digest"]
+
+            def defer():
+                self._install_on_exit = None
+                self.update_status_var.set("Автоматическая установка отложена.")
+                window.close()
+
+            window.display(f"ISH {self.staged_update_version} проверена",
+                           "При обычном выходе ISH установит обновление и перезапустится. "
+                           "Можно отложить установку до следующей проверки.",
+                           action="Отложить", command=defer)
+            window.dismiss.configure(text="Скрыть", command=window.window.withdraw)
+            return
         frozen = getattr(sys, "frozen", False)
         root_value = str(self.config.get("install_root_dir", "")).strip()
         try:

@@ -27,6 +27,8 @@ class AppLifecycleMixin:
 
     def on_close(self) -> None:
         try:
+            if getattr(self, "autonomy", None):
+                self.autonomy.close()
             if getattr(self, "generation", None):
                 self.generation.stop()
             for draft in getattr(self, "drafts", {}).values():

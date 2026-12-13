@@ -284,6 +284,7 @@ def test_change_bundle(
     *,
     timeout_seconds: int = 600,
     compare_performance: bool = True,
+    cancelled: Callable[[], bool] | None = None,
     sandbox_executor: Callable[[Path, Path, int], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Verify all files and their combined diff, then test the full proposal in Windows Sandbox.
@@ -457,6 +458,8 @@ def test_change_bundle(
     keep_workspace = False
     try:
         def run_copy(directory: Path) -> dict:
+            if cancelled and cancelled():
+                raise InterruptedError()
             readonly = directory / "readonly"
             results = directory / "results"
             results.mkdir(parents=True)
