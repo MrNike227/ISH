@@ -123,6 +123,48 @@ class Store:
             rows = self.db.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,))
         return list(rows)
 
+    def get_message_page(
+        self, conversation_id: str, *, before_id: int | None = None, limit: int = 50
+    ) -> list[sqlite3.Row]:
+        """Read a page of history without materializing the whole conversation.
+
+        Returned rows are oldest-first. Pass the smallest previously returned
+        message ID as before_id to fetch the next (older) page.
+        """
+        limit = max(1, min(int(limit), 500))
+        if before_id is None:
+            rows = self.db.execute(
+                "SELECT * FROM messages WHERE conversation_id=? "
+                "ORDER BY id DESC LIMIT ?", (conversation_id, limit)
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM messages WHERE conversation_id=? AND id<? "
+                "ORDER BY id DESC LIMIT ?", (conversation_id, int(before_id), limit)
+            ).fetchall()
+        return list(reversed(rows))
+
+    def search_messages(
+        self, query: str, *, conversation_id: str | None = None, limit: int = 50
+    ) -> list[sqlite3.Row]:
+        """Safe literal substring search; no FTS query syntax is exposed."""
+        term = str(query).strip()
+        if not term:
+            return []
+        limit = max(1, min(int(limit), 200))
+        # Escape SQL LIKE wildcards so searches treat user text as literal.
+        pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        if conversation_id is not None:
+            return list(self.db.execute(
+                "SELECT * FROM messages WHERE conversation_id=? "
+                "AND content LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?",
+                (conversation_id, pattern, limit),
+            ))
+        return list(self.db.execute(
+            "SELECT * FROM messages WHERE content LIKE ? ESCAPE '\\' "
+            "ORDER BY id DESC LIMIT ?", (pattern, limit),
+        ))
+
     def clear_messages(self, conversation_id: str) -> None:
         self.db.execute("DELETE FROM messages WHERE conversation_id=?", (conversation_id,))
         self.db.execute("UPDATE conversations SET title='Новый диалог',updated_at=? WHERE id=?", (now_iso(), conversation_id))
