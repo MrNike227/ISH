@@ -124,7 +124,9 @@ class ApplicationInitializationMixin:
         if not self.config.get("cloud_auto_sync_user_configured", False):
             self.config["cloud_auto_sync"] = True
         # Preserve the user's 5-GiB AI soft budget and an 8-GiB reserve for other apps.
-        self.config["background_ram_limit_mb"] = max(1024, min(int(self.config.get("background_ram_limit_mb", 5120)), 5120))
+        self.config["background_ram_limit_mb"] = ResourceGovernor._normalize_ram_budget(
+            self.config.get("background_ram_limit_mb", 5120)
+        )
         if int(self.config.get("background_min_available_ram_mb", 4096) or 0) < 8192:
             self.config["background_min_available_ram_mb"] = 8192
 
