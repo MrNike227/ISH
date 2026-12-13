@@ -224,7 +224,7 @@ class UIPageMixin:
         self.sidebar_brand_subtitle.pack(anchor="w", pady=(3, 0))
 
         ttk.Label(
-            self.sidebar, text="РАБОЧЕЕ ПРОСТРАНСТВО",
+            self.sidebar, text="НАВИГАЦИЯ",
             style="Section.TLabel",
         ).pack(anchor="w", pady=(0, 8))
         self.nav_buttons: dict[str, ttk.Button] = {}
@@ -312,9 +312,9 @@ class UIPageMixin:
         header.columnconfigure(0, weight=1)
 
         title_box = ttk.Frame(header, style="Main.TFrame")
-        title_box.grid(row=0, column=0, sticky="w")
+        title_box.grid(row=0, column=0, sticky="ew")
         ttk.Label(
-            title_box, text="ВАШЕ ПРОСТРАНСТВО",
+            title_box, text="ISH / ДИАЛОГИ",
             style="Eyebrow.TLabel",
         ).pack(anchor="w", pady=(0, 3))
         self.chat_name_label = ttk.Label(
@@ -324,13 +324,13 @@ class UIPageMixin:
         self.chat_name_label.pack(anchor="w")
         self.chat_subtitle_label = ttk.Label(
             title_box,
-            text="Общайтесь, исследуйте идеи и создавайте новое вместе с ИИ",
+            text="Ваш личный ИИ · локально или онлайн",
             style="Muted.TLabel",
         )
         self.chat_subtitle_label.pack(anchor="w", pady=(4, 0))
 
         actions = ttk.Frame(header, style="Main.TFrame")
-        actions.grid(row=0, column=1, sticky="e", padx=(8, 0), pady=(6, 0))
+        actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.chat_mode_combo = ttk.Combobox(
             actions, textvariable=self.chat_mode_var, state="readonly",
             width=17, values=["Авто", "Только онлайн", "Только локально"],
@@ -352,7 +352,7 @@ class UIPageMixin:
 
         self.chat_surface_card = RoundedCard(
             page, surface=self.colors["bg"], fill=self.colors["surface"],
-            border=self.colors["border"], radius=18, inset=9,
+            border=self.colors["border"], radius=14, inset=9,
             min_height=260,
         )
         self.chat_surface_card.grid(row=1, column=0, sticky="nsew")
@@ -367,7 +367,7 @@ class UIPageMixin:
             body, wrap="word", state="disabled", relief="flat",
             borderwidth=0, highlightthickness=0, padx=14, pady=12,
             font=(self.font_family, int(self.config.get("font_size", 12))),
-            spacing1=4, spacing3=12, undo=False, selectborderwidth=0,
+            spacing1=5, spacing3=14, undo=False, selectborderwidth=0,
         )
         chat_scroll = ttk.Scrollbar(body, orient="vertical", command=self.chat_view.yview)
         self.chat_view.configure(yscrollcommand=chat_scroll.set)
@@ -394,7 +394,7 @@ class UIPageMixin:
 
         self.composer_card = RoundedCard(
             page, surface=self.colors["bg"], fill=self.colors["panel"],
-            border=self.colors["border"], radius=18, inset=8,
+            border=self.colors["border"], radius=14, inset=8,
             min_height=124,
         )
         self.composer_card.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -409,7 +409,7 @@ class UIPageMixin:
         attachment_row = ttk.Frame(composer, style="Composer.TFrame")
         attachment_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 7))
         ttk.Label(
-            attachment_row, text="СООБЩЕНИЕ",
+            attachment_row, text="НОВЫЙ ЗАПРОС",
             style="Eyebrow.TLabel",
         ).pack(side="left")
         ttk.Label(
@@ -440,7 +440,7 @@ class UIPageMixin:
         button_col = ttk.Frame(composer, style="Composer.TFrame")
         button_col.grid(row=1, column=1, sticky="ns")
         ttk.Button(
-            button_col, text="＋  Файл", style="Ghost.TButton",
+            button_col, text="＋  Прикрепить", style="Ghost.TButton",
             command=self.attach_file,
         ).pack(fill="x", pady=(0, 7), ipady=2)
         self.send_button = ttk.Button(
