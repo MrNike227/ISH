@@ -175,7 +175,11 @@ def get_windows_sandbox_status() -> dict[str, Any]:
         "$p=Get-CimInstance Win32_Processor; "
         "$o=Get-CimInstance Win32_OperatingSystem; "
         "$boot=$o.LastBootUpTime.ToUniversalTime().ToString('o'); "
-        "$virt=(($p | Where-Object {$_.VirtualizationFirmwareEnabled -ne $true}).Count -eq 0); "
+        # A missing CIM property is unknown, not evidence that firmware disabled virtualization.
+        "$virt=$null; "
+        "if ($p -and @($p | Where-Object {$null -eq $_.VirtualizationFirmwareEnabled}).Count -eq 0) { "
+        "  $virt=(@($p | Where-Object {$_.VirtualizationFirmwareEnabled -eq $false}).Count -eq 0) "
+        "}; "
         "$cores=[int](($p | Measure-Object -Property NumberOfCores -Sum).Sum); "
         "Write-Output ('MOYA_HYPERVISOR=' + [string]$c.HypervisorPresent); "
         "Write-Output ('MOYA_VIRT=' + [string]$virt); "
@@ -214,7 +218,10 @@ def get_windows_sandbox_status() -> dict[str, Any]:
         result["reason"] = "Windows вернула некорректные данные о памяти или процессорах."
         return result
 
-    result["virtualization_ready"] = values.get("MOYA_VIRT", "").casefold() == "true"
+    hypervisor = values.get("MOYA_HYPERVISOR", "").casefold()
+    firmware = values.get("MOYA_VIRT", "").casefold()
+    # Hyper-V can mask the processor firmware flag when it already owns virtualization.
+    result["virtualization_ready"] = hypervisor == "true" or firmware == "true"
     result["boot_time"] = values.get("MOYA_BOOT_TIME", "")
     marker = _read_install_state()
     executable = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "WindowsSandbox.exe"
@@ -240,24 +247,21 @@ def get_windows_sandbox_status() -> dict[str, Any]:
         # Component may have been enabled manually in Windows Features.
         result["feature_state"] = "DetectedByExecutable"
 
-    hypervisor_ready = values.get("MOYA_HYPERVISOR", "").casefold() == "true"
-    result["ready"] = (
-        executable_exists and not result["restart_required"]
-        and result["virtualization_ready"] and hypervisor_ready
-        and result["memory_mb"] >= 4096 and result["cpu_cores"] >= 2
-        and float(details.get("disk_free_gb", 0) or 0) >= 1
-    )
     if result["restart_required"]:
         result["reason"] = "Компонент включён, но Windows ещё не перезагружалась после установки."
     elif not executable_exists:
         result["reason"] = "Windows Sandbox не установлена. Нажми «Установить Windows Sandbox»."
-    elif not result["virtualization_ready"]:
-        result["reason"] = "Включи Intel VT-x / AMD-V (виртуализацию) в BIOS/UEFI и перезагрузи ПК."
+    elif hypervisor == "false" and firmware == "false":
+        result["reason"] = "Проверь, включена ли аппаратная виртуализация в BIOS/UEFI, и перезагрузи ПК."
     elif result["memory_mb"] < 4096 or result.get("cpu_cores", 0) < 2:
         result["reason"] = "Для Windows Sandbox нужно не менее 4 ГБ ОЗУ и двух физических ядер процессора."
-    elif not hypervisor_ready:
-        result["reason"] = "Гипервизор Windows не запущен. Проверь виртуализацию и перезагрузи ПК."
+    elif hypervisor == "false":
+        result["reason"] = "Гипервизор Windows не запущен. Перезагрузи ПК и повтори проверку."
+    elif hypervisor != "true":
+        result["reason"] = "Не удалось определить состояние гипервизора Windows. Повтори проверку."
     else:
+        # _host_details already checked the OS, architecture and free disk space.
+        result["ready"] = True
         result["reason"] = "Windows Sandbox прошла предварительные проверки. Фактический запуск проверяется при тестировании."
     return result
 

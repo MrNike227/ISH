@@ -1101,7 +1101,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
                         )
                         self.sandbox_install_button.configure(
                             text="Проверить / восстановить Windows Sandbox"
-                            if payload.get("installed") and not ready else "Установить Windows Sandbox"
+                            if payload.get("installed") else "Установить Windows Sandbox"
                         )
                 elif event == "windows_sandbox_status_error":
                     self.windows_sandbox_status_busy = False
