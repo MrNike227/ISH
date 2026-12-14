@@ -426,11 +426,16 @@ def _packaged_startup_smoke_test() -> int:
         if sys.platform == "win32":
             # Check the button in the running Windows build, including the settings shortcut.
             app.show_page("settings")
-            root.update_idletasks()
+            root.update()
+            app.settings_nav_buttons["cloud"].invoke()
+            app.cloud_tabs.select(2)
+            root.update()
+            if not app.settings_canvases["backups"].winfo_viewable():
+                raise RuntimeError("Backup settings are not visible in the cloud tab.")
             app.settings_nav_buttons["ollama"].invoke()
-            root.update_idletasks()
+            root.update()
             button = app.storage_choose
-            canvas = app.settings_page_canvas
+            canvas = app.settings_canvases["ollama"]
             x = button.winfo_rootx() - canvas.winfo_rootx()
             y = button.winfo_rooty() - canvas.winfo_rooty()
             if (button.cget("text") != "Папка моделей Ollama" or not button.winfo_ismapped()

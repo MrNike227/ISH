@@ -263,41 +263,109 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertEqual(card_canvas.scrolls, [])
 
     def test_mousewheel_over_recent_dialogs_scrolls_the_list_canvas(self):
-        class FakeRoot:
-            def __init__(self, widget):
-                self.widget = widget
-            def winfo_containing(self, _x, _y):
-                return self.widget
-
-        class FakeCanvas:
-            def __init__(self, master=None):
-                self.master = master
-                self.scrolls = []
-            def yview_scroll(self, steps, units):
-                self.scrolls.append((steps, units))
-
-        class FakeText:
-            pass
-
-        class FakeListbox:
-            pass
-
-        class FakeTreeview:
-            pass
-
-        sidebar = object()
-        list_canvas = FakeCanvas(sidebar)
-        hovered_card = types.SimpleNamespace(master=list_canvas)
+        canvas = unittest.mock.Mock(spec=ui_components.ScrollCanvas)
+        canvas.scroll_wheel.return_value = "break"
+        card = types.SimpleNamespace(master=canvas)
         app = object.__new__(chat_interface.ChatInterfaceMixin)
-        app.root = FakeRoot(hovered_card)
+        app.root = unittest.mock.Mock()
+        app.root.winfo_containing.return_value = card
         event = types.SimpleNamespace(x_root=10, y_root=10, delta=120, num=0)
-        with unittest.mock.patch.object(chat_interface.tk, "Canvas", FakeCanvas), \
-             unittest.mock.patch.object(chat_interface.tk, "Text", FakeText), \
-             unittest.mock.patch.object(chat_interface.tk, "Listbox", FakeListbox), \
-             unittest.mock.patch.object(chat_interface.ttk, "Treeview", FakeTreeview):
-            result = app._on_global_mousewheel(event)
-        self.assertEqual(result, "break")
-        self.assertEqual(list_canvas.scrolls, [(-1, "units")])
+        self.assertEqual(app._on_global_mousewheel(event), "break")
+        canvas.scroll_wheel.assert_called_once_with(event)
+
+    def test_tab_groups_remember_edits_and_scroll_independently(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        root.geometry("770x460")
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.root = root
+        app.pages = {"settings": ttk.Frame(root)}
+        app.pages["settings"].pack(fill="both", expand=True)
+        app._section_cards = []
+        app.config = dict(app_configuration.DEFAULT_CONFIG)
+        app.colors = app._palette_for_name("Тёмная")
+        app.font_family = "Segoe UI"
+        app.purple_checkboxes = []
+        app._backup_directory = lambda: Path.cwd()
+        app._monitor_resources = lambda: None
+        app.google_drive_session_ready = app.cloud_session_ready = False
+        app.api_key = ""
+        app._build_settings_page()
+        root.update()
+        self.assertEqual(set(app.settings_tabs), {"profile", "models", "ollama", "cloud", "resources", "appearance"})
+        app.name_var.set("Новый профиль")
+        app.ollama_model_var.set("local-test")
+        for tab in app.settings_tabs:
+            app.settings_nav_buttons[tab].invoke()
+            root.update()
+            self.assertEqual([k for k, host in app.settings_tabs.items() if host.winfo_viewable()], [tab])
+            if tab == "ollama":
+                canvas = app.settings_canvases[tab]
+                canvas.yview_moveto(0.25)
+                root.update()
+                position = canvas.yview()[0]
+                self.assertGreater(position, 0)
+            if tab == "cloud":
+                for index, key in enumerate(("drive", "supabase", "backups")):
+                    app.cloud_tabs.select(index)
+                    root.update()
+                    self.assertTrue(app.settings_canvases[key].winfo_viewable())
+                app.cloud_email_var.set("user@example.test")
+        app.settings_nav_buttons["ollama"].invoke()
+        root.update()
+        self.assertAlmostEqual(canvas.yview()[0], position, places=2)
+        self.assertEqual(app.name_var.get(), "Новый профиль")
+        self.assertEqual(app.ollama_model_var.get(), "local-test")
+        self.assertEqual(app.cloud_email_var.get(), "user@example.test")
+        self.assertNotEqual(app.config["ollama_model"], "local-test")
+        self.assertEqual(app.cloud_tabs.index("current"), 2)
+
+    def test_touchpad_fraction_is_accumulated_per_text_target(self):
+        event = types.SimpleNamespace(delta=-30, num="??")
+        first, second = types.SimpleNamespace(), types.SimpleNamespace()
+        self.assertEqual([ui_components.wheel_steps(event, first) for _ in range(3)], [0, 0, 0])
+        self.assertEqual(ui_components.wheel_steps(event, second), 0)
+        self.assertEqual(ui_components.wheel_steps(event, first), 1)
+        event.delta = 120
+        self.assertEqual(ui_components.wheel_steps(event, second), -1)
+
+    def test_wheel_burst_batches_one_move_and_does_not_change_combo(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        root.geometry("400x250")
+        canvas = ui_components.ScrollCanvas(root, highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        body = ttk.Frame(canvas, width=350, height=1800)
+        canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", canvas.sync_region)
+        selector = ttk.Combobox(body, state="readonly", values=("one", "two"))
+        selector.current(0)
+        selector.place(x=20, y=20)
+        canvas.protect_controls()
+        root.update()
+        self.assertEqual(canvas.yview()[0], 0)
+        with unittest.mock.patch.object(canvas, "after", return_value="queued") as after, \
+                unittest.mock.patch.object(canvas, "yview_moveto", wraps=canvas.yview_moveto) as move:
+            for _ in range(4):
+                selector.event_generate("<MouseWheel>", delta=-30)
+            self.assertEqual(selector.current(), 0)
+            after.assert_called_once()
+            canvas._flush_wheel()
+            move.assert_called_once()
+        root.update()
+        self.assertAlmostEqual(canvas.yview()[0] * body.winfo_height(), canvas._pixels_per_notch, delta=1)
+        event = types.SimpleNamespace(num=5, delta=0)
+        canvas.scroll_wheel(event)
+        canvas.pack_forget()
+        root.update()
+        self.assertIsNone(canvas._wheel_timer)
+        self.assertEqual(canvas._pending_pixels, 0)
 
     def test_redesigned_palette_has_distinct_chat_surfaces_and_clear_accent(self):
         dark = ui_theme_interface.UIThemeMixin._palette_for_name("Тёмная")

@@ -466,15 +466,15 @@ class ReleaseBuildTests(unittest.TestCase):
         page_start = source.index("    def _build_windows_page(self) -> None:")
         page_end = source.index("    def _build_workshop_page(self) -> None:", page_start)
         windows_page = source[page_start:page_end]
-        self.assertIn("scroll_canvas = tk.Canvas(page", windows_page)
+        self.assertIn("scroll_canvas = ScrollCanvas(page", windows_page)
         self.assertIn('ttk.Scrollbar(page, orient="vertical", command=scroll_canvas.yview)', windows_page)
         self.assertIn("body = ttk.Frame(scroll_canvas)", windows_page)
         self.assertIn("scroll_canvas.create_window", windows_page)
         self.assertIn('"<Configure>"', windows_page)
         self.assertIn("self.windows_page_canvas = scroll_canvas", windows_page)
         chat_source = (ROOT / "chat_interface.py").read_text(encoding="utf-8")
-        self.assertIn("if isinstance(ancestor, tk.Canvas):", chat_source)
-        self.assertIn("ancestor.yview_scroll(steps, \"units\")", chat_source)
+        self.assertIn("if isinstance(ancestor, ScrollCanvas):", chat_source)
+        self.assertIn("ancestor.scroll_wheel(event)", chat_source)
 
     def test_native_dependency_audit_is_required_before_release(self):
         audit = (ROOT / "verify_pe_dependencies.py").read_text(encoding="utf-8")

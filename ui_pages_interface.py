@@ -18,7 +18,7 @@ from ollama_storage import configured_folder
 from resource_governor import PROFILES
 from secure_storage import unprotect_github_pr_token
 from self_improvement import editable_project_files, project_dir
-from ui_components import ModernSection, RoundedCard, WrappingRow, fit_page_labels, wheel_steps
+from ui_components import ModernSection, RoundedCard, ScrollCanvas, WrappingRow, fit_page_labels, wheel_steps
 from workspace_ui import WorkspaceView
 
 
@@ -29,18 +29,38 @@ class UIPageMixin:
         return section
 
     def _jump_settings_to(self, key: str) -> None:
-        target = self.settings_targets.get(key)
-        if target is None:
+        """Switch panels without rebuilding controls, saving edits or resetting scroll."""
+        if key not in self.settings_tabs or key == self.settings_active_tab:
             return
-        self.root.update_idletasks()
-        total_height = max(1, self.settings_content.winfo_height())
-        self.settings_page_canvas.yview_moveto(
-            max(0.0, min(1.0, target.winfo_y() / total_height))
-        )
-        for name, button in self.settings_nav_buttons.items():
-            button.configure(
-                style="SectionNav.Active.TButton" if name == key else "SectionNav.TButton"
-            )
+        previous = self.settings_active_tab
+        if previous is not None:
+            self.settings_tabs[previous].grid_remove()
+            self.settings_nav_buttons[previous].configure(style="SectionNav.TButton")
+        self.settings_active_tab = key
+        self.settings_tabs[key].grid(row=2, column=0, sticky="nsew")
+        self.settings_nav_buttons[key].configure(style="SectionNav.Active.TButton")
+
+    def _move_settings_tab(self, key: str, step: int) -> str:
+        keys = list(self.settings_tabs)
+        target = keys[(keys.index(key) + step) % len(keys)]
+        self._jump_settings_to(target)
+        self.settings_nav_buttons[target].focus_set()
+        return "break"
+
+    def _settings_panel(self, host: ttk.Frame, key: str) -> ttk.Frame:
+        canvas = ScrollCanvas(host, highlightthickness=0, borderwidth=0)
+        self.settings_canvases[key] = canvas
+        scrollbar = ttk.Scrollbar(host, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(fill="both", expand=True)
+        content = ttk.Frame(canvas, padding=(2, 2, 6, 8))
+        # Hidden tabs have no allocated width yet. Keep wrapped captions from resizing
+        # their own container until Tk maps the selected tab.
+        window_id = canvas.create_window((0, 0), window=content, anchor="nw", width=canvas.winfo_reqwidth())
+        content.bind("<Configure>", canvas.sync_region)
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
+        return content
 
     def _build_layout(self) -> None:
         self.shell = ttk.Frame(self.root)
@@ -122,6 +142,9 @@ class UIPageMixin:
         self._build_windows_page()
         self._build_workshop_page()
         self._build_research_page()
+        for canvas in (*self.settings_canvases.values(), self.memory_page_canvas, self.windows_page_canvas,
+                       self.workshop_page_canvas, self.research_page_canvas):
+            canvas.protect_controls()
         self.workspace = WorkspaceView(self, self.pages["workspace"])
         for section in self._section_cards:
             fit_page_labels(section)
@@ -209,7 +232,7 @@ class UIPageMixin:
     @staticmethod
     def _scroll_embedded_widget(event: tk.Event, target: tk.Widget) -> str:
         """Scroll an embedded text/list widget when the pointer is over it."""
-        steps = wheel_steps(event)
+        steps = wheel_steps(event, target)
         if not steps:
             return "break"
         try:
@@ -310,9 +333,9 @@ class UIPageMixin:
         list_frame = tk.Frame(self.sidebar, bg=self.colors["sidebar"], bd=0, highlightthickness=0)
         self.chat_list_frame = list_frame
         list_frame.pack(fill="both", expand=True)
-        self.chat_list_canvas = tk.Canvas(
+        self.chat_list_canvas = ScrollCanvas(
             list_frame, bg=self.colors["sidebar"], bd=0, highlightthickness=0,
-            relief="flat", yscrollincrement=3,
+            relief="flat",
         )
         self.chat_list = self.chat_list_canvas  # Kept as a compatibility alias for wheel scrolling.
         chat_scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.chat_list_canvas.yview)
@@ -323,7 +346,7 @@ class UIPageMixin:
         self.chat_list_window = self.chat_list_canvas.create_window((0, 0), window=self.chat_list_inner, anchor="nw")
         self.chat_list_inner.bind(
             "<Configure>",
-            lambda _e: self.chat_list_canvas.configure(scrollregion=self.chat_list_canvas.bbox("all")),
+            self.chat_list_canvas.sync_region,
         )
         self.chat_list_canvas.bind(
             "<Configure>",
@@ -509,35 +532,37 @@ class UIPageMixin:
 
     def _build_settings_page(self) -> None:
         page = self.pages["settings"]
-        page.rowconfigure(1, weight=0)
         page.rowconfigure(2, weight=1)
         page.columnconfigure(0, weight=1)
-        ttk.Label(page, text="Настройки ISH", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ttk.Label(page, text="Настройки ISH", style="PageTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
         settings_nav = WrappingRow(page, style="Main.TFrame", stretch=True)
-        settings_nav.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        settings_nav.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         self.settings_nav_buttons: dict[str, ttk.Button] = {}
-        nav_items = (
-            ("profile", "Профиль"), ("models", "Модели"), ("ollama", "Ollama"), ("cloud", "Облако"),
-            ("resources", "Ресурсы"), ("appearance", "Внешний вид"),
-            ("backups", "Резервные копии"),
-        )
-        for key, label in nav_items:
-            button = ttk.Button(
-                settings_nav, text=label, style="SectionNav.TButton", width=0,
-                command=lambda target=key: self._jump_settings_to(target),
-            )
+        self.settings_tabs: dict[str, ttk.Frame] = {}
+        self.settings_canvases: dict[str, ScrollCanvas] = {}
+        self.settings_active_tab = None
+        panels = {}
+        for key, label in (
+            ("profile", "Профиль"), ("models", "Модели и API"), ("ollama", "Ollama"),
+            ("cloud", "Облако и бэкап"), ("resources", "Ресурсы"), ("appearance", "Внешний вид"),
+        ):
+            button = ttk.Button(settings_nav, text=label, style="SectionNav.TButton", width=0,
+                                command=lambda target=key: self._jump_settings_to(target))
+            button.bind("<Left>", lambda _e, target=key: self._move_settings_tab(target, -1))
+            button.bind("<Right>", lambda _e, target=key: self._move_settings_tab(target, 1))
             self.settings_nav_buttons[key] = button
-        canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
-        self.settings_page_canvas = canvas
-        scrollbar = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.grid(row=2, column=0, sticky="nsew")
-        scrollbar.grid(row=2, column=1, sticky="ns")
-        content = ttk.Frame(canvas, padding=(2, 2, 6, 8))
-        self.settings_content = content
-        window_id = canvas.create_window((0, 0), window=content, anchor="nw")
-        content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
+            host = self.settings_tabs[key] = ttk.Frame(page, style="Main.TFrame")
+            if key != "cloud":
+                panels[key] = self._settings_panel(host, key)
+
+        self.cloud_tabs = ttk.Notebook(self.settings_tabs["cloud"])
+        self.cloud_tabs.pack(fill="both", expand=True)
+        for key, label in (("drive", "Google Drive"), ("supabase", "Supabase"), ("backups", "Резервные копии")):
+            host = ttk.Frame(self.cloud_tabs, style="Main.TFrame")
+            self.cloud_tabs.add(host, text=label)
+            panels[key] = self._settings_panel(host, key)
+        self.cloud_tabs.enable_traversal()
+        canvas = self.settings_canvases["profile"]
 
         self.name_var = tk.StringVar(value=self.config.get("assistant_name", "ISH"))
         self.role_var = tk.StringVar(value=self.config.get("role", ""))
@@ -554,7 +579,7 @@ class UIPageMixin:
         self.font_size_var = tk.StringVar(value=str(self.config.get("font_size", 11)))
         self.font_family_var = tk.StringVar(value=str(self.config.get("font_family", "Segoe UI")))
 
-        identity = self._make_section(content, text="Личность и поведение", padding=12)
+        identity = self._make_section(panels["profile"], text="Личность и поведение", padding=12)
         identity.pack(fill="x", pady=(0, 10))
         self._form_entry(identity, "Имя помощника", self.name_var)
         self._form_entry(identity, "Роль / специализация", self.role_var)
@@ -587,7 +612,7 @@ class UIPageMixin:
         self.temperature_value.pack(side="right")
         self.temperature_var.trace_add("write", lambda *_: self.temperature_value.configure(text=f"{self.temperature_var.get():.1f}"))
 
-        connection = self._make_section(content, text="Подключение и режим работы", padding=12)
+        connection = self._make_section(panels["models"], text="Подключение и режим работы", padding=12)
         connection.pack(fill="x", pady=(0, 10))
         ttk.Label(connection, text="Стратегия управляет выбором модели в режиме «Авто». Конфиденциальная стратегия и автономный режим всегда используют локальную Ollama.", style="Panel.TLabel", wraplength=900, justify="left").pack(anchor="w", pady=(0, 8))
         row = ttk.Frame(connection, style="Panel.TFrame")
@@ -611,9 +636,8 @@ class UIPageMixin:
             ("Автономно · только этот ПК, без внешних запросов ISH", self.offline_var),
         ):
             self._make_checkbox(connection, label, variable).pack(anchor="w", pady=4)
-        self._form_entry(connection, "Модель Ollama для Vision · например, gemma3:4b", self.vision_model_var)
 
-        online = self._make_section(content, text="Онлайн-модель · совместимый Chat Completions API", padding=12)
+        online = self._make_section(panels["models"], text="Онлайн-модель · совместимый Chat Completions API", padding=12)
         online.pack(fill="x", pady=(0, 10))
         self._form_entry(online, "Адрес API", self.online_url_var)
         self._form_entry(online, "Название модели у провайдера", self.online_model_var)
@@ -629,7 +653,7 @@ class UIPageMixin:
         ttk.Button(key_actions, text="Проверить онлайн-подключение", command=self.test_online).pack(side="left")
         ttk.Label(online, text="API-ключ нужен только для генерации ответов облачной моделью. Для интернет-поиска и чтения общедоступных страниц ключ не требуется. Ключ хранится в Windows DPAPI; подписка ChatGPT не включает API-запросы автоматически, их стоимость определяет провайдер.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(8, 0))
 
-        local = self._make_section(content, text="Локальная модель · Ollama", padding=12)
+        local = self._make_section(panels["ollama"], text="Локальная модель · Ollama", padding=12)
         local.pack(fill="x", pady=(0, 10))
         self._form_entry(local, "Адрес Ollama", self.ollama_url_var)
         self._form_entry(local, "Имя установленной модели", self.ollama_model_var)
@@ -679,8 +703,9 @@ class UIPageMixin:
         for var in (self.profile_status_var, self.profile_usage_var):
             ttk.Label(local, textvariable=var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=2)
         self._refresh_profile()
+        self._form_entry(local, "Модель Ollama для Vision · например, gemma3:4b", self.vision_model_var)
 
-        drive = self._make_section(content, text="Основное облако · Google Drive · сквозное шифрование", padding=12)
+        drive = self._make_section(panels["drive"], text="Основное облако · Google Drive · сквозное шифрование", padding=12)
         drive.pack(fill="x", pady=(0, 10))
         ttk.Label(
             drive,
@@ -708,7 +733,7 @@ class UIPageMixin:
         self.google_drive_status_var = tk.StringVar(value=("Google Drive подключён — основное облако." if self.google_drive_session_ready else "Google Drive не подключён. Сначала создай OAuth Desktop Client в Google Cloud Console."))
         ttk.Label(drive, textvariable=self.google_drive_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
 
-        cloud = self._make_section(content, text="Резервное облако · Supabase · сквозное шифрование", padding=12)
+        cloud = self._make_section(panels["supabase"], text="Резервное облако · Supabase · сквозное шифрование", padding=12)
         cloud.pack(fill="x", pady=(0, 10))
         ttk.Label(
             cloud,
@@ -739,7 +764,7 @@ class UIPageMixin:
         self.cloud_status_var = tk.StringVar(value=("Supabase подключён как резервное облако." if self.cloud_session_ready else "Резервный Supabase не подключён."))
         ttk.Label(cloud, textvariable=self.cloud_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(7, 0))
 
-        resources = self._make_section(content, text="Управление нагрузкой компьютера", padding=12)
+        resources = self._make_section(panels["resources"], text="Управление нагрузкой компьютера", padding=12)
         resources.pack(fill="x", pady=(0, 10))
         self.monitor_var = tk.StringVar()
         ttk.Label(resources, textvariable=self.monitor_var, style="Panel.TLabel",
@@ -776,7 +801,7 @@ class UIPageMixin:
         ttk.Label(resources, textvariable=self.resource_status_var, style="MutedPanel.TLabel",
                   wraplength=550).pack(anchor="w")
 
-        appearance = self._make_section(content, text="Внешний вид", padding=12)
+        appearance = self._make_section(panels["appearance"], text="Внешний вид", padding=12)
         appearance.pack(fill="x", pady=(0, 10))
         appearance_row = WrappingRow(appearance)
         appearance_row.pack(fill="x")
@@ -787,7 +812,7 @@ class UIPageMixin:
         field = appearance_row.field("Размер")
         ttk.Combobox(field, textvariable=self.font_size_var, state="readonly", values=["10", "11", "12", "13", "14", "15", "16"], width=5).pack(side="left")
 
-        backups = self._make_section(content, text="Резервные копии памяти и данных", padding=12)
+        backups = self._make_section(panels["backups"], text="Резервные копии памяти и данных", padding=12)
         backups.pack(fill="x", pady=(0, 10))
         ttk.Label(
             backups,
@@ -862,16 +887,13 @@ class UIPageMixin:
         self.backup_status_var = tk.StringVar(value="Папка резервных копий: " + str(self._backup_directory()))
         ttk.Label(backups, textvariable=self.backup_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(6, 0))
 
-        self.settings_targets = {
-            "profile": identity, "models": online, "ollama": local, "cloud": drive,
-            "resources": resources, "appearance": appearance, "backups": backups,
-        }
-
-        bottom = WrappingRow(content, style="Main.TFrame")
-        bottom.pack(fill="x", pady=(4, 10))
-        ttk.Button(bottom, text="Сохранить настройки", style="Accent.TButton", command=self.save_settings)
-        ttk.Button(bottom, text="Открыть папку данных", command=self.open_data_folder)
-        ttk.Button(bottom, text="Сбросить настройки", command=self.reset_settings)
+        # Keep the common actions within reach even at the bottom of a long form.
+        bottom = WrappingRow(page, style="Main.TFrame")
+        bottom.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        ttk.Button(bottom, text="Сохранить настройки", width=0, style="Accent.TButton", command=self.save_settings)
+        ttk.Button(bottom, text="Открыть папку данных", width=0, command=self.open_data_folder)
+        ttk.Button(bottom, text="Сбросить настройки", width=0, command=self.reset_settings)
+        self._jump_settings_to("profile")
 
     def _form_entry(self, parent: ttk.Frame, label: str, variable: tk.StringVar) -> None:
         ttk.Label(parent, text=label, style="Panel.TLabel").pack(anchor="w", pady=(7, 4))
@@ -929,7 +951,7 @@ class UIPageMixin:
         # On short screens the options must scroll instead of squeezing the
         # list to zero height. On tall screens the list uses the spare space.
         host = self.pages["memory"]
-        canvas = self.memory_page_canvas = tk.Canvas(host, highlightthickness=0, bd=0)
+        canvas = self.memory_page_canvas = ScrollCanvas(host, highlightthickness=0, bd=0)
         scroll = ttk.Scrollbar(host, orient="vertical", command=canvas.yview)
         scroll.pack(side="right", fill="y")
         canvas.pack(fill="both", expand=True)
@@ -937,7 +959,7 @@ class UIPageMixin:
         content = ttk.Frame(canvas)
         window_id = canvas.create_window((0, 0), window=content, anchor="nw")
         content.columnconfigure(0, weight=1)
-        content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        content.bind("<Configure>", canvas.sync_region)
 
         def resize(event: tk.Event) -> None:
             canvas.itemconfigure(window_id, width=event.width)
@@ -1002,7 +1024,7 @@ class UIPageMixin:
         # This page contains more controls than fit in a typical laptop window.
         # Put the whole Windows/voice content in a Canvas so the global wheel
         # handler can find the nearest Canvas ancestor for every child widget.
-        scroll_canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0, takefocus=0)
+        scroll_canvas = ScrollCanvas(page, highlightthickness=0, borderwidth=0, takefocus=0)
         scrollbar = ttk.Scrollbar(page, orient="vertical", command=scroll_canvas.yview)
         scroll_canvas.configure(yscrollcommand=scrollbar.set)
         scroll_canvas.grid(row=2, column=0, sticky="nsew")
@@ -1011,7 +1033,7 @@ class UIPageMixin:
         body_window = scroll_canvas.create_window((0, 0), window=body, anchor="nw")
         body.bind(
             "<Configure>",
-            lambda _event: scroll_canvas.configure(scrollregion=scroll_canvas.bbox("all")),
+            scroll_canvas.sync_region,
         )
         scroll_canvas.bind(
             "<Configure>",
@@ -1084,7 +1106,7 @@ class UIPageMixin:
         page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
         ttk.Label(page, text="Навыки, плагины и развитие", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-        canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
+        canvas = ScrollCanvas(page, highlightthickness=0, borderwidth=0)
         scroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
         canvas.grid(row=1, column=0, sticky="nsew")
@@ -1092,7 +1114,7 @@ class UIPageMixin:
         self.workshop_page_canvas = canvas
         content = ttk.Frame(canvas, padding=(2, 2, 12, 18))
         window_id = canvas.create_window((0, 0), window=content, anchor="nw")
-        content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        content.bind("<Configure>", canvas.sync_region)
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
 
         skills = self._make_section(content, text="Мои навыки", padding=12)
@@ -1362,7 +1384,7 @@ class UIPageMixin:
         page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
         ttk.Label(page, text="Интернет, исследования и база знаний", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
-        canvas = tk.Canvas(page, highlightthickness=0, borderwidth=0)
+        canvas = ScrollCanvas(page, highlightthickness=0, borderwidth=0)
         self.research_page_canvas = canvas
         scroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
@@ -1370,7 +1392,7 @@ class UIPageMixin:
         scroll.grid(row=1, column=1, sticky="ns")
         content = ttk.Frame(canvas, padding=(2, 2, 12, 18))
         window_id = canvas.create_window((0, 0), window=content, anchor="nw")
-        content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        content.bind("<Configure>", canvas.sync_region)
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
 
         intro = self._make_section(content, text="Доступ в интернет", padding=12)

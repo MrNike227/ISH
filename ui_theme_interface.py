@@ -361,7 +361,9 @@ class UIThemeMixin:
         self.style.configure("Sidebar.TSeparator", background=colors["border"])
         self.style.configure("Eyebrow.TLabel", background=colors["bg"], foreground=colors["muted"], font=(self.font_family, 8, "bold"))
 
-        for canvas_name in ("settings_page_canvas", "memory_page_canvas", "windows_page_canvas", "workshop_page_canvas", "research_page_canvas"):
+        for canvas in getattr(self, "settings_canvases", {}).values():
+            canvas.configure(bg=colors["bg"], highlightbackground=colors["bg"])
+        for canvas_name in ("memory_page_canvas", "windows_page_canvas", "workshop_page_canvas", "research_page_canvas"):
             page_canvas = getattr(self, canvas_name, None)
             if page_canvas is not None:
                 page_canvas.configure(bg=colors["bg"], highlightbackground=colors["bg"])

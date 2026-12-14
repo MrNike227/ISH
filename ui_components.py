@@ -7,15 +7,73 @@ import tkinter as tk
 from tkinter import ttk
 
 
-def wheel_steps(event: tk.Event) -> int:
-    """Tk reports num='??' for <MouseWheel>, and 4 or 5 for X11 buttons."""
+def wheel_delta(event: tk.Event) -> int:
+    """Preserve sub-notch Windows touchpad input and X11 button directions."""
     button = getattr(event, "num", None)
     if button in (4, 5):
-        return -1 if button == 4 else 1
-    delta = int(getattr(event, "delta", 0))
-    if not delta:
-        return 0
-    return int(-delta / 120) or (-1 if delta > 0 else 1)
+        return -120 if button == 4 else 120
+    return -int(getattr(event, "delta", 0) or 0)
+
+
+def wheel_steps(event: tk.Event, target: tk.Widget) -> int:
+    """Accumulate partial line movements separately for each text or list widget."""
+    delta = wheel_delta(event)
+    previous = getattr(target, "_wheel_remainder", 0)
+    total = delta + (previous if previous * delta > 0 else 0)
+    steps = math.trunc(total / 120)
+    target._wheel_remainder = total - steps * 120
+    return steps
+
+
+class ScrollCanvas(tk.Canvas):
+    """Page viewport with one position update per burst of wheel events."""
+
+    def __init__(self, master, **options):
+        super().__init__(master, **options)
+        self._region_size = (0, 0)
+        self._pixels_per_notch = self.winfo_fpixels("0.5i")
+        self._pending_pixels = 0.0
+        self._wheel_timer = None
+        self.bind("<Unmap>", self._cancel_wheel, add="+")
+
+    def sync_region(self, event):
+        # Moving an embedded frame also triggers Configure. Only resize its scroll region
+        # when the content dimensions change.
+        size = (event.width, event.height)
+        if size != self._region_size:
+            self._region_size = size
+            self.configure(scrollregion=(0, 0, *size))
+
+    def scroll_wheel(self, event):
+        self._pending_pixels += wheel_delta(event) * self._pixels_per_notch / 120
+        if self._wheel_timer is None and abs(self._pending_pixels) >= 1:
+            self._wheel_timer = self.after(12, self._flush_wheel)
+        return "break"
+
+    def _flush_wheel(self):
+        self._wheel_timer = None
+        pixels = math.trunc(self._pending_pixels)
+        self._pending_pixels -= pixels
+        height = self._region_size[1]
+        if pixels and height > self.winfo_height() and self.winfo_viewable():
+            self.yview_moveto(self.yview()[0] + pixels / height)
+
+    def _cancel_wheel(self, _event):
+        if self._wheel_timer is not None:
+            self.after_cancel(self._wheel_timer)
+            self._wheel_timer = None
+        self._pending_pixels = 0.0
+
+    def protect_controls(self):
+        """Scroll over closed selectors without changing the saved option under the pointer."""
+        pending = self.winfo_children()
+        while pending:
+            child = pending.pop()
+            if isinstance(child, (ttk.Combobox, ttk.Spinbox, ttk.Scale)):
+                for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                    child.bind(sequence, self.scroll_wheel, add="+")
+            else:
+                pending.extend(child.winfo_children())
 
 
 class RoundedCard(tk.Frame):

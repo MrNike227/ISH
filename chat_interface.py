@@ -32,7 +32,7 @@ from intelligent_memory import (
     select_memory_records,
 )
 from ollama_profile import inference
-from ui_components import RoundedCard, wheel_steps
+from ui_components import RoundedCard, ScrollCanvas, wheel_steps
 from ui_dialogs import messagebox, simpledialog
 from voice_manager import VOICE_CATALOG
 from windows_control import handle_voice_command
@@ -370,58 +370,25 @@ class ChatInterfaceMixin(ChatToolsMixin):
         self.send_message()
         return "break"
 
-    @staticmethod
-    def _scroll_canvas_from_mousewheel(event: tk.Event, canvas: tk.Canvas) -> str:
-        """Route wheel input from a short embedded Text field to its page."""
-        steps = wheel_steps(event)
-        if not steps:
-            return "break"
-        try:
-            canvas.yview_scroll(steps, "units")
-        except tk.TclError:
-            pass
-        return "break"
-
     def _on_global_mousewheel(self, event: tk.Event, linux_direction: int = 0) -> str | None:
-        """Route wheel input to the widget under the pointer without moving chat cards."""
+        """Route each event once, skipping the canvases used to draw cards and checkboxes."""
         try:
-            widget = self.root.winfo_containing(event.x_root, event.y_root)
-        except tk.TclError:
-            return None
-        steps = linux_direction or wheel_steps(event)
-        if not steps:
-            return None
-
-        # Text and list controls get the wheel before a containing Canvas.
-        # chat_view and input_box live inside RoundedCard canvases: scrolling
-        # those decorative canvases moves the whole card out of view.
-        ancestor = widget
-        while ancestor is not None and ancestor is not self.root:
-            try:
+            ancestor = self.root.winfo_containing(event.x_root, event.y_root)
+            while ancestor is not None and ancestor is not self.root:
+                if isinstance(ancestor, ScrollCanvas):
+                    return ancestor.scroll_wheel(event)
                 if isinstance(ancestor, (tk.Text, tk.Listbox, ttk.Treeview)):
-                    ancestor.yview_scroll(steps, "units")
+                    # Native class bindings already consumed the event over these controls.
+                    if getattr(event, "widget", None) is ancestor:
+                        return None
+                    steps = linux_direction or wheel_steps(event, ancestor)
+                    if steps:
+                        ancestor.yview_scroll(steps, "units")
                     return "break"
                 ancestor = getattr(ancestor, "master", None)
-            except tk.TclError:
-                return None
-
-        # Scroll real page/list canvases, but skip RoundedCard's decorative
-        # canvas, which is not a scrollable viewport.
-        ancestor = widget
-        while ancestor is not None and ancestor is not self.root:
-            try:
-                if isinstance(ancestor, tk.Canvas):
-                    owner = getattr(ancestor, "master", None)
-                    is_card_canvas = (
-                        getattr(owner, "canvas", None) is ancestor
-                        and hasattr(owner, "content")
-                    )
-                    if not is_card_canvas:
-                        ancestor.yview_scroll(steps, "units")
-                        return "break"
-                ancestor = getattr(ancestor, "master", None)
-            except tk.TclError:
-                return None
+        except (tk.TclError, KeyError):
+            # A dropdown may own a transient window outside Tkinter's widget map.
+            return None
         return None
 
     def _send_shortcut(self, _event: tk.Event) -> str:
