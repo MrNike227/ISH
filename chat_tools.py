@@ -13,6 +13,7 @@ from ai_router import requires_local, route, routing_settings, sensitive_request
 from attachments import AttachmentMixin, Draft, text_dialog
 from chat_stream import Generation, Stopped
 from offline import local_url
+from ollama_profile import chat_settings
 from ui_dialogs import messagebox, simpledialog
 
 
@@ -261,7 +262,11 @@ class ChatToolsMixin(AttachmentMixin):
         for provider in order:
             online = provider == "online"
             label = "Облако" if online else "Локально"
-            model = settings.get("online_model" if online else "ollama_model", "")
+            current = settings if online else chat_settings(settings, messages)
+            model = current.get("online_model" if online else "ollama_model", "")
+            if not online and "deep_reply" in current:
+                label += " · " + ("экономия ресурсов" if current["reduced_load"] else
+                                  "подробно" if current["deep_reply"] else "быстро")
             try:
                 if job:
                     job.check()
@@ -272,7 +277,7 @@ class ChatToolsMixin(AttachmentMixin):
                     job.started = time.monotonic()
                 if not online and settings["local_only"] and job and not local_url(settings.get("ollama_url", "")):
                     raise RuntimeError("Нужен локальный адрес Ollama.")
-                answer = (self._call_online if online else self._call_ollama)(settings, messages)
+                answer = (self._call_online if online else self._call_ollama)(current, messages)
                 if job:
                     elapsed = job.first_token or time.monotonic() - job.started
                     job.emit("latency", (provider, elapsed))

@@ -19,15 +19,20 @@ def role_prompt(role: str, instruction: str) -> str:
     return f"РОЛЬ: {MODEL_ROLES[role].upper()}. {instruction}"
 
 
-def role_model(config: dict, messages: list) -> str:
+def message_role(messages: list) -> str:
     """Only the fixed system header can select a configured model."""
     if not messages or messages[0].get("role") != "system":
         return ""
     header = str(messages[0].get("content", "")).partition(".")[0]
     for key, name in MODEL_ROLES.items():
         if header == f"РОЛЬ: {name.upper()}":
-            return str(config.get(f"developer_{key}_model") or "").strip()
+            return key
     return ""
+
+
+def role_model(config: dict, messages: list) -> str:
+    key = message_role(messages)
+    return str(config.get(f"developer_{key}_model") or "").strip() if key else ""
 
 
 def architecture_plan(response: str) -> dict | None:

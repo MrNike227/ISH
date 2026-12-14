@@ -15,9 +15,10 @@ from urllib.parse import urlsplit
 from app_configuration import APP_VERSION
 from app_helpers import resource_path
 from background_developer import run_background_development
-from development_roles import quality_gate, role_model
+from development_roles import quality_gate
 from improvement_testing import _ignore_sandbox_copy
 from offline import loopback
+from ollama_profile import inference, role_local_name
 from self_improvement import related_test_path
 from windows_sandbox import get_windows_sandbox_status
 
@@ -36,24 +37,25 @@ class BuildRejected(ValueError):
 def local_model(settings: dict, messages: list, attempt: int = 0, *, structured=False) -> str:
     """Direct loopback connection without system proxies, redirects or cloud fallback."""
     url = urlsplit(settings["ollama_url"])
-    name = role_model(settings, messages) or settings["ollama_model"].strip()
+    name = role_local_name(settings, messages)
     if (url.scheme not in ("http", "https") or not loopback(url.hostname or "")
             or url.username or url.password or url.path.strip("/") or url.query or url.fragment
             or not name or name.lower().endswith((":cloud", "-cloud"))):
         raise ValueError("Нужна локальная модель Ollama на этом компьютере.")
     connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     host = "127.0.0.1" if url.hostname == "localhost" else url.hostname
-    conn = connection(host, url.port or 11434, timeout=180)
+    conn = connection(host, url.port or 11434, timeout=600 if settings.get("ollama_profile") else 180)
     try:
         payload = dict(model=name, messages=messages, stream=False, keep_alive="1m",
                        options=dict(temperature=0.1, num_ctx=8192, num_predict=2048, num_thread=3))
         if structured:
             payload["format"] = "json"
-        conn.request("POST", "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
-        response = conn.getresponse()
-        if response.status != 200:
-            raise RuntimeError(f"Ollama вернула HTTP {response.status}.")
-        return json.loads(response.read(256 * 1024))["message"]["content"]
+        with inference(dict(settings, task_profile="self_improvement"), payload):
+            conn.request("POST", "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise RuntimeError(f"Ollama вернула HTTP {response.status}.")
+            return json.loads(response.read(256 * 1024))["message"]["content"]
     finally:
         conn.close()
 

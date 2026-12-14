@@ -21,6 +21,7 @@ from autonomous_development import (
 from autonomous_skills import MAX_FILE
 from development_roles import MODEL_ROLES
 from evolution_memory import memory_text
+from ollama_profile import active_profile
 from self_improvement import project_dir
 from ui_components import WrappingRow
 
@@ -273,6 +274,8 @@ class AutonomyController:
             return
         settings = {k: self.app.config.get(k) for k in
                     ("ollama_url", "ollama_model", "web_search_enabled", "offline_mode")}
+        settings["ollama_profile"] = active_profile(self.app.config)
+        settings["ollama_usage"] = lambda label: self.app.events.put(("ollama_usage", label))
         for role in MODEL_ROLES:
             key = f"developer_{role}_model"
             settings[key] = self.app.config.get(key, "")

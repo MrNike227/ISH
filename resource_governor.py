@@ -40,20 +40,28 @@ def fullscreen_game():
     return False
 
 
-def gpu_load():
+def gpu_stats():
     # Keep driver calls out of the Tk loop. The app works without NVIDIA tools.
     binary = shutil.which("nvidia-smi")
     if not binary:
-        return "Нет данных GPU"
+        return None
     try:
         data = subprocess.run([binary, "--query-gpu=name,utilization.gpu,memory.used,memory.total",
                                "--format=csv,noheader,nounits"], capture_output=True,
                               text=True, timeout=2, check=True,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        name, load, used, total = data.stdout.splitlines()[0].split(", ")
-        return f"{name} · GPU {load}% · VRAM {used}/{total} МБ"
+        name, load, used, total = (field.strip() for field in data.stdout.splitlines()[0].rsplit(",", 3))
+        return name, load, int(used), int(total)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return "Данные GPU недоступны"
+        return None
+
+
+def gpu_load():
+    stats = gpu_stats()
+    if not stats:
+        return "Нет данных GPU"
+    name, load, used, total = stats
+    return f"{name} · GPU {load}% · VRAM {used}/{total} МБ"
 
 
 def hardware_info():

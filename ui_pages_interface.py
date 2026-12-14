@@ -13,6 +13,7 @@ from app_configuration import APP_VERSION
 from autonomy_interface import AutonomyController
 from development_roles import MODEL_ROLES
 from improvement_delivery import default_install_root
+from ollama_profile import PROFILE_BUTTON
 from resource_governor import PROFILES
 from secure_storage import unprotect_github_pr_token
 from self_improvement import editable_project_files, project_dir
@@ -635,7 +636,27 @@ class UIPageMixin:
         controls.pack(fill="x", pady=(8, 0))
         ttk.Button(controls, text="Проверить Ollama", command=self.test_ollama)
         ttk.Button(controls, text="Скопировать команду загрузки модели", command=self.copy_ollama_command)
-        ttk.Label(local, text="Например: ollama pull qwen2.5:3b. Загрузка модели выполняется один раз; после этого локальный режим может работать без интернета.", style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(8, 0))
+        ttk.Separator(local).pack(fill="x", pady=(12, 8))
+        ttk.Label(local, text="Автоподбор для этого ПК", style="Panel.TLabel").pack(anchor="w")
+        ttk.Label(local, text="ИШ подберёт модели для чата и разработки, затем загрузит недостающие через Ollama. "
+                  "Для пары 8B и 7B нужно около 10 ГБ на диске. После ответа ИШ просит Ollama выгрузить модель. "
+                  "Указанные вручную модели ролей имеют приоритет.",
+                  style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=4)
+        self.profile_large_var = tk.BooleanVar(value=False)
+        self.profile_large = self._make_checkbox(
+            local, "Qwen3 14B для сложных вопросов · ещё около 9,3 ГБ на диске, возможны задержки",
+            self.profile_large_var, background_key="panel")
+        self.profile_large.pack(anchor="w")
+        profile_actions = WrappingRow(local)
+        profile_actions.pack(fill="x", pady=(6, 4))
+        self.profile_setup = ttk.Button(profile_actions, text=PROFILE_BUTTON, width=0,
+                                        style="Accent.TButton", command=self.setup_profile)
+        self.profile_restore = ttk.Button(profile_actions, text="Вернуть прежнюю модель", width=0, command=self.restore_profile)
+        self.profile_status_var = tk.StringVar()
+        self.profile_usage_var = tk.StringVar()
+        for var in (self.profile_status_var, self.profile_usage_var):
+            ttk.Label(local, textvariable=var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=2)
+        self._refresh_profile()
 
         drive = self._make_section(content, text="Основное облако · Google Drive · сквозное шифрование", padding=12)
         drive.pack(fill="x", pady=(0, 10))
@@ -1127,7 +1148,7 @@ class UIPageMixin:
         ttk.Label(developer_models, text="Координатор ведёт задачу от анализа до проверки. Разработчик пишет код, "
                   "тестировщик отдельно готовит тесты. Критик проверяет оба изменения, оценщик сравнивает результаты.",
                   style="MutedPanel.TLabel", wraplength=860).pack(anchor="w")
-        ttk.Label(developer_models, text="Пустое поле оставляет основную модель. У каждой роли свой запрос. "
+        ttk.Label(developer_models, text="Пустое поле использует модель из автоподбора или основную, если автоподбор выключен. "
                   "Автономное развитие использует только локальные модели Ollama.",
                   style="MutedPanel.TLabel", wraplength=860).pack(anchor="w", pady=(3, 0))
         self.developer_model_vars = {}

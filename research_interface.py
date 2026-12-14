@@ -13,6 +13,7 @@ from app_configuration import CONFIG_PATH, DATA_DIR
 from app_helpers import atomic_json_save
 from chat_stream import Stopped
 from conversation_store import now_iso
+from ollama_profile import active_profile
 from resource_governor import ResourceGovernor
 from ui_dialogs import messagebox
 from web_research import format_research_digest, search_and_fetch
@@ -27,6 +28,8 @@ class ResearchInterfaceMixin:
             "api_key": self.api_key,
             "ollama_url": self.config.get("ollama_url", ""),
             "ollama_model": self.config.get("ollama_model", ""),
+            "ollama_profile": active_profile(self.config),
+            "ollama_usage": lambda label: self.events.put(("ollama_usage", label)),
             "temperature": float(self.config.get("temperature", 0.7)),
             "resource_pressure": self.resource_governor.last_snapshot.system_pressure,
             "memory": list(self.config.get("memory", [])),

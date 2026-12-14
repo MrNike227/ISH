@@ -31,6 +31,7 @@ from intelligent_memory import (
     MEMORY_CONTEXT_START,
     select_memory_records,
 )
+from ollama_profile import inference
 from ui_components import RoundedCard, wheel_steps
 from ui_dialogs import messagebox, simpledialog
 from voice_manager import VOICE_CATALOG
@@ -685,7 +686,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
             context_window = 4096 if pressure else 6144
             max_tokens = 1024 if pressure else 2048
             num_batch = 128 if pressure else 256
-            request_timeout = 240
+            request_timeout = 600 if settings.get("deep_reply") else 240
         conversation = [dict(message) for message in messages]
         if settings.get("images"):
             conversation[-1]["images"] = settings["images"]
@@ -721,10 +722,11 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     "options": options,
                 }
                 try:
-                    if settings.get("job"):
-                        data = request_chat(settings, base + "/api/chat", payload, timeout=request_timeout)
-                    else:
-                        data = post_json(base + "/api/chat", payload, timeout=request_timeout)
+                    with inference(settings, payload):
+                        if settings.get("job"):
+                            data = request_chat(settings, base + "/api/chat", payload, timeout=request_timeout)
+                        else:
+                            data = post_json(base + "/api/chat", payload, timeout=request_timeout)
                     break
                 except RuntimeError as exc:
                     error_body = str(exc)
@@ -762,6 +764,12 @@ class ChatInterfaceMixin(ChatToolsMixin):
                 piece = str(data["message"]["content"]).strip()
             except (KeyError, TypeError) as exc:
                 raise RuntimeError("Ollama вернула неожиданный ответ. Проверьте имя модели.") from exc
+            if not piece and payload.get("think") and data.get("done_reason") in {"length", "max_tokens"}:
+                # A reasoning model can spend its whole budget before showing the first token.
+                # Retry once without thinking, before sending any text for this part.
+                settings = dict(settings, deep_reply=False)
+                if attempt < 2:
+                    continue
             if not piece:
                 raise RuntimeError("Локальная модель вернула пустой ответ.")
             parts.append(piece)
@@ -1341,6 +1349,12 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self.cloud_sync_busy = False
                     self.cloud_status_var.set(f"Облако временно недоступно: {payload}. Локальные данные сохранены; повтор будет выполнен позже.")
                     self._schedule_cloud_sync_periodic()
+                elif event == "ollama_profile_status":
+                    self.profile_status_var.set(payload)
+                elif event == "ollama_profile_done":
+                    self._finish_profile_setup(*payload)
+                elif event == "ollama_usage":
+                    self.profile_usage_var.set(payload)
                 elif event == "test_result":
                     title, success, text = payload
                     if success:

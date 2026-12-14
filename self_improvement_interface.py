@@ -37,6 +37,7 @@ from module_dependency_analyzer import (
     format_dependency_report,
     format_project_architecture_index,
 )
+from ollama_profile import active_profile, role_local_name
 from project_review_ui import ProjectReviewWindow
 from regression_tests import add_regression_tests
 from secure_storage import protect_api_key, unprotect_github_pr_token
@@ -79,7 +80,9 @@ class SelfImprovementInterfaceMixin:
             "online_model": self.config.get("online_model", ""),
             "api_key": self.api_key,
             "ollama_url": self.config.get("ollama_url", ""),
-            "ollama_model": self.config.get("ollama_model", ""),
+            "ollama_model": role_local_name(self.config, messages),
+            "ollama_profile": active_profile(self.config),
+            "ollama_usage": lambda label: self.events.put(("ollama_usage", label)),
             "temperature": min(0.35, 0.15 + max(0, int(generation_attempt)) * 0.10),
             "task_profile": "self_improvement",
             "resource_pressure": bool(self.resource_governor.snapshot().system_pressure),
@@ -87,7 +90,6 @@ class SelfImprovementInterfaceMixin:
         selected_model = role_model(self.config, messages)
         if selected_model:
             settings["online_model"] = selected_model
-            settings["ollama_model"] = selected_model
         mode = str(self.config.get("mode", "Авто"))
         errors = []
         if mode != "Только локально" and settings["api_key"]:

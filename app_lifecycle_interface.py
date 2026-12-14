@@ -27,6 +27,8 @@ class AppLifecycleMixin:
 
     def on_close(self) -> None:
         try:
+            if getattr(self, "_profile_cancel", None):
+                self._profile_cancel.set()
             if getattr(self, "autonomy", None):
                 self.autonomy.close()
             if getattr(self, "generation", None):

@@ -113,6 +113,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "online_api_key_plain": "",
     "ollama_url": "http://localhost:11434",
     "ollama_model": "qwen2.5:3b",
+    "ollama_profile": None,
     "temperature": 0.7,
     "theme": "Тёмная",
     "font_family": "Segoe UI",

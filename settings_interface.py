@@ -12,6 +12,7 @@ from app_configuration import CONFIG_PATH, DATA_DIR, DEFAULT_CONFIG
 from app_helpers import atomic_json_save
 from chat_tools import export_pdf
 from conversation_store import now_iso
+from ollama_profile import active_profile
 from resource_governor import PROFILES, ResourceGovernor
 from secure_storage import protect_api_key
 from ui_dialogs import messagebox
@@ -139,6 +140,9 @@ class SettingsInterfaceMixin:
             "cloud_email": self.cloud_email_var.get().strip() if hasattr(self, "cloud_email_var") else str(self.config.get("cloud_email", "")),
             "cloud_auto_sync": bool(self.cloud_auto_sync_var.get()) if hasattr(self, "cloud_auto_sync_var") else bool(self.config.get("cloud_auto_sync", False)),
         })
+        if self.config.get("ollama_profile") and not active_profile(self.config):
+            self.config["ollama_profile"] = None
+            self._refresh_profile()
         if self.config.get("offline_mode") and getattr(self, "generation", None):
             self.stop_reply()
         offline.configure(self.config.get("offline_mode", False))
@@ -203,6 +207,8 @@ class SettingsInterfaceMixin:
         self.api_key_var.set(self.api_key)
         self.ollama_url_var.set(self.config["ollama_url"])
         self.ollama_model_var.set(self.config["ollama_model"])
+        if hasattr(self, "profile_status_var"):
+            self._refresh_profile()
         self.temperature_var.set(self.config["temperature"])
         self.theme_var.set(self.config["theme"])
         self.font_size_var.set(str(self.config["font_size"]))
