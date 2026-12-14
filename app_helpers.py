@@ -57,7 +57,8 @@ def prepare_source_workspace() -> Path:
             shutil.rmtree(legacy_workspace, ignore_errors=True)
     source_root.parent.mkdir(parents=True, exist_ok=True)
     bundled_files = [
-        "discord_project.py", "discord_runtime.py", "discord_studio.py", "tests/test_discord_studio.py",
+        "discord_link.py", "discord_project.py", "discord_runtime.py", "discord_studio.py",
+        "tests/test_discord_link.py", "tests/test_discord_bot.py", "tests/test_discord_runtime.py", "tests/test_discord_studio.py",
         "ai_router.py", "attachments.py", "chat_stream.py", "chat_tools.py", "offline.py", "workspace_store.py", "workspace_ui.py", "architecture_knowledge.py",
         "tests/test_ai_router.py", "tests/test_architecture_knowledge.py", "tests/test_chat_features.py", "tests/test_research_settings_shutdown.py",
         "main.py", "version_info.txt", "shared_knowledge.py", "ocr_support.py", "prepare_ocr_models.py", "conversation_store.py", "secure_storage.py", "app_runtime.py", "backup_interface.py", "chat_interface.py", "cloud_interface.py", "memory_interface.py", "plugin_interface.py", "research_interface.py", "self_improvement_interface.py", "settings_interface.py", "ui_components.py", "ui_dialogs.py", "update_interface.py", "update_window.py", "voice_interface.py", "app_configuration.py", "app_helpers.py", "app_startup.py", "app_initialization_interface.py", "app_lifecycle_interface.py", "model_settings_interface.py", "ui_pages_interface.py", "ui_theme_interface.py", "temporary_storage.py", "windows_control.py", "voice_assistant.py", "voice_manager.py", "auto_memory.py", "intelligent_memory.py", "backup_manager.py", "backup_cloud.py", "context_engine.py", "improvement_delivery.py", "github_pr.py",

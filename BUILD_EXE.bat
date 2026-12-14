@@ -68,6 +68,7 @@ if errorlevel 1 goto failed
   --add-data "offline.py;source_project" ^
   --add-data "workspace_store.py;source_project" ^
   --add-data "discord_project.py;source_project" ^
+  --add-data "discord_link.py;source_project" ^
   --add-data "discord_runtime.py;source_project" ^
   --add-data "discord_studio.py;source_project" ^
   --add-data "workspace_ui.py;source_project" ^

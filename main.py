@@ -414,7 +414,7 @@ def _packaged_startup_smoke_test() -> int:
                        "autonomous_skills.py", "autonomous_build.py", "autonomous_development.py", "autonomy_interface.py",
                        "development_roles.py", "evolution_memory.py", "ollama_profile.py", "ollama_storage.py",
                        "improvement_target.py", "update_window.py", "code_edits.py",
-                       "discord_project.py", "discord_runtime.py", "discord_studio.py"):
+                       "discord_link.py", "discord_project.py", "discord_runtime.py", "discord_studio.py"):
             if not (workspace / module).is_file():
                 raise RuntimeError(f"Missing packaged source file: {module}")
 
@@ -449,7 +449,8 @@ def _packaged_startup_smoke_test() -> int:
             studio = app.workspace.discord
             app.workspace.tabs.select(studio.host)
             root.update()
-            if not studio.intro.winfo_ismapped() or studio.runner is not None:
+            visible = studio.tabs if studio.project else studio.intro
+            if not visible.winfo_ismapped() or studio.runner is not None:
                 raise RuntimeError("Discord studio did not open in its initial state.")
             app.workspace.tabs.select(0)
             app.show_page("chat")

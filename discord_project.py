@@ -14,16 +14,36 @@ MAX_SIZE = 1024 * 1024
 SUFFIXES = {".py", ".json", ".txt", ".md", ".toml", ".yaml", ".yml", ".ini"}
 IGNORED = {"venv", "env", "__pycache__", "node_modules", "dist", "build"}
 REQUIREMENT = "discord.py==2.7.1"
-STARTER = '''"""Discord application bot. Run with DISCORD_TOKEN in the environment."""
+RESERVED = {"иш", "статус_иш"}
+MAX_CUSTOM_COMMANDS = 100 - len(RESERVED)
+STARTER = '''"""Бот ИШ. Запускай его из ИШ. Для новых команд используй extensions/."""
+import asyncio
 import json
 import os
+import re
+import sys
+import threading
+import uuid
 from pathlib import Path
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 ROOT = Path(__file__).resolve().parent
+ANSWER_TIMEOUT = 180
+
+
+def emit(kind, **fields):
+    print("ISH_EVENT " + json.dumps(dict(type=kind, **fields), ensure_ascii=False), flush=True)
+
+
+def application_id():
+    value = os.getenv("ISH_DISCORD_APPLICATION_ID", "")
+    if not re.fullmatch("[1-9][0-9]{14,19}", value):
+        raise ValueError("Укажи ID приложения Discord в ИШ.")
+    return value
 
 
 def make_command(item):
@@ -36,7 +56,30 @@ def make_command(item):
 
 
 class Bot(commands.Bot):
+    online = False
+
     async def setup_hook(self):
+        expected = application_id()
+        app = getattr(self, "application", None) or await self.application_info()
+        if str(app.id) != expected:
+            raise ValueError("Токен принадлежит другому приложению Discord.")
+        self.app_id = expected
+        # A team application belongs to its team owner. TeamMember cannot send DMs.
+        self.owner = await self.fetch_user(app.team.owner_id) if app.team else app.owner
+        if not self.owner or not re.fullmatch("[1-9][0-9]{14,19}", str(self.owner.id)):
+            raise ValueError("Discord не сообщил владельца приложения.")
+        self.pending = {}
+        self.cooldown = {}
+
+        async def ask(interaction: discord.Interaction, вопрос: str):
+            await self.request(interaction, "ask", вопрос.strip())
+
+        async def status(interaction: discord.Interaction):
+            await self.request(interaction, "status", "")
+
+        self.tree.add_command(app_commands.Command(name="иш", description="Задать вопрос ИШ", callback=ask))
+        self.tree.add_command(app_commands.Command(
+            name="статус_иш", description="Проверить связь с ИШ", callback=status))
         for item in json.loads((ROOT / "ish_commands.json").read_text(encoding="utf-8-sig")):
             self.tree.add_command(make_command(item))
         for path in sorted((ROOT / "extensions").glob("*.py")):
@@ -51,11 +94,106 @@ class Bot(commands.Bot):
             published = await self.tree.sync(guild=guild)
             print(f"Зарегистрировано команд: {len(published)}")
 
+        self.start_reader()
+
     async def on_ready(self):
-        print(f"В сети: {self.user} · серверов: {len(self.guilds)}")
+        self.online = True
+        emit("ready", application_id=self.app_id, owner_id=str(self.owner.id), name=str(self.user)[:100])
+
+    async def on_resumed(self):
+        await self.on_ready()
+
+    async def on_disconnect(self):
+        if self.online:
+            self.online = False
+            emit("offline")
+            for _, future in self.pending.values():
+                if not future.done():
+                    future.set_result("Связь с ИШ прервалась.")
+
+    def available(self, kind):
+        now = asyncio.get_running_loop().time()
+        if not self.online or kind in self.pending or now < self.cooldown.get(kind, 0):
+            return False
+        self.cooldown[kind] = now + 2
+        return True
+
+    async def request(self, interaction, kind, text):
+        if interaction.user.id != self.owner.id:
+            reason = "Команда доступна только владельцу приложения."
+        elif kind == "ask" and not 1 <= len(text) <= 1800:
+            reason = "Введи вопрос длиной от 1 до 1800 символов."
+        elif not self.available(kind):
+            reason = "ИШ пока недоступна или занята. Попробуй позже."
+        else:
+            return await self.forward(interaction, kind, text)
+        await interaction.response.send_message(reason, ephemeral=True)
+
+    async def forward(self, interaction, kind, text):
+        key = uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self.pending[kind] = (key, future)
+        try:
+            await interaction.response.defer(ephemeral=True)
+            if not future.done():
+                emit(kind, id=key, text=text)
+            answer = await asyncio.wait_for(future, ANSWER_TIMEOUT if kind == "ask" else 10)
+        except asyncio.TimeoutError:
+            answer = "ИШ не ответила вовремя."
+        finally:
+            self.pending.pop(kind)
+        await interaction.followup.send(answer, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    async def handle_message(self, data):
+        if not isinstance(data, dict):
+            return
+        kind, key, text = data.get("type"), data.get("id"), data.get("text")
+        if not isinstance(key, str) or not re.fullmatch("[A-Za-z0-9_-]{1,64}", key):
+            return
+        valid = isinstance(text, str) and 1 <= len(text) <= 2000 and text.strip()
+        if kind == "answer" and valid:
+            for current, future in self.pending.values():
+                if key == current and not future.done():
+                    future.set_result(text)
+        elif kind == "send":
+            if not valid or not self.available(kind):
+                return emit("failed", id=key)
+            try:
+                send = self.owner.send(text, allowed_mentions=discord.AllowedMentions.none())
+                await asyncio.wait_for(send, 10)
+            except (discord.DiscordException, aiohttp.ClientError, OSError, asyncio.TimeoutError):
+                emit("failed", id=key)
+            else:
+                emit("sent", id=key)
+
+    def start_reader(self):
+        # A separate pipe handle avoids blocking the Discord loop or interpreter shutdown.
+        loop = asyncio.get_running_loop()
+
+        def dispatch(data):
+            asyncio.create_task(self.close() if data is None else self.handle_message(data))
+
+        def read():
+            try:
+                with os.fdopen(os.dup(sys.stdin.fileno()), "rb") as stream:
+                    while line := stream.readline(32768):
+                        if len(line) >= 32768:
+                            break
+                        try:
+                            data = json.loads(line.decode("utf-8"))
+                        except (ValueError, RecursionError):
+                            continue
+                        if isinstance(data, dict):
+                            loop.call_soon_threadsafe(dispatch, data)
+            finally:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(dispatch, None)
+
+        threading.Thread(target=read, daemon=True).start()
 
 
 if __name__ == "__main__":
+    application_id()
     bot = Bot(command_prefix=commands.when_mentioned, intents=discord.Intents.default(), help_command=None)
     bot.run(os.environ["DISCORD_TOKEN"], log_handler=None)
 '''
@@ -81,8 +219,8 @@ DEFAULT_COMMANDS = [
 
 
 def validate_commands(items: list) -> None:
-    if not isinstance(items, list) or len(items) > 100:
-        raise ValueError("Ожидается список максимум из 100 команд.")
+    if not isinstance(items, list) or len(items) > MAX_CUSTOM_COMMANDS:
+        raise ValueError(f"Допустимо до {MAX_CUSTOM_COMMANDS} команд с учётом /иш и /статус_иш.")
     names = set()
     for data in items:
         if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ("name", "description", "reply")):
@@ -90,6 +228,8 @@ def validate_commands(items: list) -> None:
         name = data["name"]
         if not re.fullmatch(r"[a-zа-яё0-9_-]{1,32}", name) or name in names:
             raise ValueError(f"Недопустимое или повторяющееся имя /{name}. Используй 1–32 строчных буквы, цифры, _ или -.")
+        if name in RESERVED:
+            raise ValueError(f"Команда /{name} зарезервирована для связи с ИШ.")
         names.add(name)
         if not data["description"].strip() or len(data["description"]) > 100:
             raise ValueError("Описание команды должно содержать от 1 до 100 символов.")
@@ -126,11 +266,11 @@ class BotProject:
             "extensions/example.py": EXAMPLE,
             "requirements.txt": REQUIREMENT + "\n",
             ".gitignore": ".env*\n.venv/\n__pycache__/\n*.pyc\n",
-            "README.md": "# Discord-бот\n\nОткрой папку в ИШ → Проекты → Discord-бот. "
-                         "Текстовые ответы находятся в ish_commands.json. Модули Python из extensions "
-                         "загружаются при запуске. Для запуска вне ИШ установи requirements.txt и передай "
-                         "токен через DISCORD_TOKEN. ISH_DISCORD_SYNC=1 публикует команды при запуске. "
-                         "ISH_DISCORD_GUILD ограничивает публикацию тестовым сервером.\n",
+            "README.md": "# Discord-бот ИШ\n\nЗапускай бота из ИШ. В настройках укажи ID приложения Discord "
+                         "и его токен. Команды /иш и /статус_иш доступны только владельцу приложения. "
+                         "Ответы видны только ему. ИШ отправляет сообщения в личный чат владельца.\n\n"
+                         "Изменяй текстовые ответы в ish_commands.json. Добавляй Python-модули в extensions. "
+                         "Перезапусти бота и опубликуй команды при изменении их списка или параметров.\n",
         }.items():
             (folder / relative).write_text(text, encoding="utf-8")
         return cls(folder)
@@ -208,6 +348,6 @@ class BotProject:
         if COMMANDS in files:
             items = self.commands()
             if "extensions/example.py" in files and self.read("extensions/example.py") == EXAMPLE:
-                if any(command["name"] == "квадрат" for command in items) or len(items) >= 100:
+                if any(command["name"] == "квадрат" for command in items) or len(items) >= MAX_CUSTOM_COMMANDS:
                     raise ValueError("Учти команду /квадрат в extensions/example.py и лимит 100 команд.")
         return len(scripts)

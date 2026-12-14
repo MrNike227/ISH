@@ -70,7 +70,7 @@ class WorkspaceView:
             # A bot is a local folder, independent of the selected knowledge base.
             if notebook.select() == str(discord):
                 header.pack_forget()
-                self.heading.configure(text="Студия Discord-ботов")
+                self.heading.configure(text="Бот ИШ в Discord")
             elif not header.winfo_manager():
                 header.pack(fill="x", pady=5, before=notebook)
                 self.heading.configure(text="Рабочее пространство")

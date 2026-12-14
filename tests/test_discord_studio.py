@@ -1,20 +1,27 @@
 """Discord project and editor tests. No network, bot account or real token required."""
+import gc
 import io
 import json
 import os
 import sys
 import tempfile
 import threading
+import time
 import tkinter as tk
 import unittest
 from pathlib import Path
 from tkinter import ttk
 from unittest.mock import Mock, patch
 
+from app_configuration import APP_VERSION
 from discord_project import COMMANDS, DEFAULT_COMMANDS, BotProject, commands_text
 from discord_runtime import BotRunner, child_env, dependencies
 from discord_studio import DiscordStudio
 from self_improvement_interface import SelfImprovementInterfaceMixin
+
+
+APP_ID = "123456789012345678"
+READY = dict(type="ready", application_id=APP_ID, owner_id="234567890123456789", name="ИШ")
 
 
 class DiscordProjectTests(unittest.TestCase):
@@ -102,7 +109,7 @@ class DiscordProjectTests(unittest.TestCase):
                 with patch("discord_runtime.subprocess.Popen") as popen:
                     popen.return_value.stdout = io.StringIO("ready placeholder\n")
                     popen.return_value.wait.return_value = 0
-                    self.runner.run("bot.py", "placeholder", "123456789012345678", publish)
+                    self.runner.run("bot.py", "placeholder", "123456789012345678", publish, application_id=APP_ID)
                     env = popen.call_args.kwargs["env"]
                     self.assertEqual(env["DISCORD_TOKEN"], "placeholder")
                     self.assertEqual("ISH_DISCORD_SYNC" in env, publish)
@@ -116,7 +123,8 @@ class DiscordProjectTests(unittest.TestCase):
         self.bot.save("demo.py", "import time\nprint('READY', flush=True)\ntime.sleep(30)\n", None)
         self.runner.python = Path(sys.executable)
         self.runner.log = lambda line: ready.set() if line == "READY" else None
-        thread = threading.Thread(target=self.runner.run, args=("demo.py", "placeholder"), daemon=True)
+        thread = threading.Thread(target=self.runner.run, args=("demo.py", "placeholder"),
+                                  kwargs={"application_id": APP_ID}, daemon=True)
         thread.start()
         try:
             self.assertTrue(ready.wait(8))
@@ -130,16 +138,18 @@ class DiscordProjectTests(unittest.TestCase):
         self.runner.python = Path(sys.executable)
         with patch("discord_runtime.subprocess.Popen") as popen:
             with self.assertRaises(ValueError):
-                self.runner.run("bot.py", "")
+                self.runner.run("bot.py", "", application_id=APP_ID)
             with self.assertRaises(ValueError):
-                self.runner.run("bot.py", "placeholder", "invalid", True)
+                self.runner.run("bot.py", "placeholder", "invalid", True, application_id=APP_ID)
             self.runner.stop()
-            self.runner.run("bot.py", "placeholder")
+            self.runner.run("bot.py", "placeholder", application_id=APP_ID)
             popen.assert_not_called()
 
 
 class DiscordUITests(unittest.TestCase):
     def setUp(self):
+        # Release Tk objects of previous tests here, never in the worker thread.
+        gc.collect()
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -147,12 +157,152 @@ class DiscordUITests(unittest.TestCase):
         self.addCleanup(root.destroy)
         self.app = SelfImprovementInterfaceMixin()
         self.app.root = root
-        self.app.config = {"ollama_url": "http://localhost:11434"}
+        self.app.config = {"ollama_url": "http://localhost:11434", "ollama_model": "qwen3:8b"}
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch("discord_studio.DATA_DIR", self.base))
         self.view = DiscordStudio(self.app, ttk.Frame(root))
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.base = Path(folder.name)
-        self.view.load(BotProject.create(self.base, "Sample"))
+        self.assertIsNone(self.view.project)
+        self.assertEqual(list(self.base.iterdir()), [])
+        self.view.id_input.insert(0, APP_ID)
+        self.view.bind_bot()
+
+    def connect(self):
+        runner = self.view.runner = Mock(cancelled=threading.Event())
+        runner.send.return_value = True
+        self.view._event(READY)
+        return runner
+
+    def test_program_reopens_only_its_own_bot_without_starting_or_restoring_token(self):
+        view = self.view
+        view.token.insert(0, "placeholder")
+        view.editor.insert("end", "# changed")
+        self.assertTrue(view.save())
+        other = DiscordStudio(self.app, ttk.Frame(self.app.root))
+        self.assertEqual(other.project.root, self.base / "DiscordBot")
+        self.assertEqual(other.application_id, APP_ID)
+        self.assertEqual(other.text(), view.text())
+        self.assertEqual(other.token.get(), "")
+        self.assertIsNone(other.runner)
+        self.assertEqual(other.tabs.select(), str(other.link_tab))
+        self.assertTrue(other.send_button.instate(["disabled"]))
+
+    def test_rebinding_requires_confirmation_clears_session_and_keeps_code(self):
+        view = self.view
+        view.token.insert(0, "placeholder")
+        view.outgoing.insert(0, "private")
+        old_code = view.text()
+        with patch("discord_studio.simpledialog.askstring", return_value="987654321098765432"), \
+                patch("discord_studio.messagebox.askyesno", side_effect=[False, True]):
+            view.change_id()
+            self.assertEqual(view.application_id, APP_ID)
+            view.change_id()
+        self.assertEqual(view.application_id, "987654321098765432")
+        self.assertEqual(view.token.get(), "")
+        self.assertEqual(view.outgoing.get(), "")
+        self.assertEqual(view.text(), old_code)
+
+    def test_owner_dm_waits_for_matching_ack_and_preserves_input_on_failure(self):
+        view = self.view
+        view.outgoing.insert(0, "Привет")
+        view.send_dm()
+        runner = self.connect()
+        runner.send.assert_not_called()
+        view.send_dm()
+        view.send_dm()
+        runner.send.assert_called_once()
+        message = runner.send.call_args.args[0]
+        self.assertEqual(message, dict(type="send", text="Привет", id=message["id"]))
+        view._event(dict(type="sent", id="incorrect"))
+        self.assertTrue(view.send_button.instate(["disabled"]))
+        self.assertNotIn("Привет", view.chat.get("1.0", "end"))
+        view._event(dict(type="failed", id=message["id"]))
+        self.assertIn("Не удалось", view.status.get())
+        self.assertEqual(view.outgoing.get(), "Привет")
+        view.send_dm()
+        view._event(dict(type="sent", id=runner.send.call_args.args[0]["id"]))
+        self.assertIn("Привет", view.chat.get("1.0", "end"))
+        self.assertEqual(view.outgoing.get(), "")
+
+    def test_status_uses_current_app_state_and_ask_does_not_use_remote_models(self):
+        view = self.view
+        runner = self.connect()
+        self.app.busy = True
+        self.app._call_ollama = Mock()
+        view._event(dict(type="status", id="1", text=""))
+        answer = runner.send.call_args.args[0]
+        self.assertEqual((answer["type"], answer["id"]), ("answer", "1"))
+        for text in (APP_VERSION, "занята", "qwen3:8b"):
+            self.assertIn(text, answer["text"])
+        self.app.busy = False
+        self.app.config["ollama_url"] = "https://example.org"
+        view._event(dict(type="ask", id="2", text="hello"))
+        self.assertIn("Ollama", runner.send.call_args.args[0]["text"])
+        self.app._call_ollama.assert_not_called()
+
+    def test_disconnect_cancels_pending_job_and_discards_late_replies(self):
+        view = self.view
+        runner = self.connect()
+        called, release = threading.Event(), threading.Event()
+
+        def slow_model(settings, messages):
+            called.set()
+            release.wait(5)
+            return "old reply"
+
+        self.app._call_ollama = slow_model
+        try:
+            view._event(dict(type="ask", id="asked", text="вопрос"))
+            job = view.answer_job
+            self.assertTrue(called.wait(3))
+            view._event(dict(type="offline"))
+            self.assertTrue(job.cancel.is_set())
+            self.assertTrue(view.send_button.instate(["disabled"]))
+        finally:
+            release.set()
+        other = self.connect()
+        view.messages.put(("answer", (job, "old reply")))
+        view.messages.put(("event", (runner, dict(type="status", id="old", text=""))))
+        view._poll()
+        runner.send.assert_not_called()
+        other.send.assert_not_called()
+        self.assertNotIn("old reply", view.chat.get("1.0", "end"))
+
+    def test_end_to_end_local_child_to_ollama_and_back_with_no_network(self):
+        view = self.view
+        before = view.project.read("bot.py")
+        view.project.save("bot.py", f"""
+import json, os, sys
+assert os.environ["ISH_DISCORD_APPLICATION_ID"] == {APP_ID!r}
+print("ISH_EVENT " + json.dumps({READY!r}))
+print("ISH_EVENT " + json.dumps(dict(type="ask", id="question", text="вопрос")))
+assert json.loads(sys.stdin.readline()) == dict(type="answer", id="question", text="ответ")
+print("Успех")
+""", before)
+
+        def runner(*args, **kwargs):
+            instance = BotRunner(*args, **kwargs)
+            instance.python = Path(sys.executable)
+            return instance
+
+        self.app._call_ollama = Mock(return_value="ответ")
+        view.token.insert(0, "test-placeholder")
+        with patch("discord_studio.BotRunner", side_effect=runner), \
+                patch("discord_studio.messagebox.askyesno", return_value=True):
+            view.start()
+        self.assertIsNotNone(view.runner)
+        deadline = time.monotonic() + 10
+        while view.runner and time.monotonic() < deadline:
+            self.app.root.update()
+            time.sleep(0.01)
+        self.assertIsNone(view.runner)
+        self.app._call_ollama.assert_called_once()
+        self.assertEqual(self.app._call_ollama.call_args.args[1][-1]["content"], "вопрос")
+        log = view.output.get("1.0", "end")
+        self.assertIn("Успех", log)
+        for text in ("вопрос", "ответ"):
+            self.assertIn(text, view.chat.get("1.0", "end"))
+            self.assertNotIn(text, log)
+        self.assertTrue(view.send_button.instate(["disabled"]))
 
     def test_new_extension_starts_with_a_loadable_setup_hook(self):
         with patch("discord_studio.simpledialog.askstring", return_value="extensions/games.py"):
@@ -173,7 +323,7 @@ class DiscordUITests(unittest.TestCase):
             view.remove_command()
         self.assertEqual(view.project.commands(), DEFAULT_COMMANDS)
 
-    def test_cancel_file_switch_and_clear_token_on_import(self):
+    def test_cancel_file_switch_keeps_edits(self):
         view = self.view
         view.editor.insert("end", "# changed")
         view.files.set("extensions/example.py")
@@ -181,26 +331,55 @@ class DiscordUITests(unittest.TestCase):
             view.switch_file()
         self.assertEqual(view.active, "bot.py")
         self.assertTrue(view.text().endswith("# changed"))
-        view.token.insert(0, "placeholder")
-        imported = self.base / "Existing"
-        imported.mkdir()
-        (imported / "main.py").write_text("print(1)")
-        view.load(BotProject(imported))
-        self.assertEqual(view.token.get(), "")
-        self.assertEqual(view.entry.get(), "main.py")
-        self.assertEqual(str(view.tabs.tab(view.commands, "state")), "disabled")
-        self.assertEqual(list(imported.iterdir()), [imported / "main.py"])
+
+    def _suggest(self, replies):
+        self.app._call_ollama = Mock(side_effect=replies)
+        with patch("discord_studio.simpledialog.askstring", return_value="Измени make_command"), \
+                patch("discord_studio.text_dialog", return_value="yes") as preview:
+            self.view.suggest()
+            deadline = time.monotonic() + 5
+            while self.view.ai_busy and time.monotonic() < deadline:
+                self.app.root.update()
+                time.sleep(0.01)
+            self.assertFalse(self.view.ai_busy)
+        return preview
 
     def test_ai_edits_are_reviewed_and_never_save_or_run_automatically(self):
         view = self.view
         path, before = view.active, view.text()
-        with patch("discord_studio.text_dialog", return_value="yes") as preview:
-            view._offer_edit(view.project, path, before, "# proposed\n", "")
-            self.assertEqual(view.text(), "# proposed\n")
-            self.assertEqual(view.project.read(path), before)
-            view._offer_edit(view.project, path, before, "# stale\n", "")
-            preview.assert_called_once()
+        old, new = "Личные сообщения", "Личный чат"
+        result = json.dumps({"edits": [dict(path=path, old=old, new=new)]})
+        preview = self._suggest(["--- a/bot.py\n+++ b/bot.py\n@@ -1 +1 @@\n-original\n+wrong", result])
+        self.assertEqual(self.app._call_ollama.call_count, 2)
+        for call in self.app._call_ollama.call_args_list:
+            settings, messages = call.args
+            self.assertTrue(settings["local_only"])
+            self.assertIn('"edits"', messages[0]["content"])
+            self.assertIn(old, messages[1]["content"])
+            self.assertLess(len(messages[1]["content"]), len(before))
+            self.assertNotIn("wrong", str(messages))
+        preview.assert_called_once()
+        diff = preview.call_args.args[2]
+        self.assertTrue(diff.startswith("--- a/bot.py\n+++ b/bot.py\n@@"))
+        self.assertIn(new, diff)
+        self.assertFalse(preview.call_args.kwargs["editable"])
+        self.assertEqual(view.text(), before.replace(old, new))
+        self.assertEqual(view.project.read(path), before)
+        with patch("discord_studio.text_dialog") as stale:
+            view._offer_edit(view.project, path, before, diff, "")
+            stale.assert_not_called()
         self.assertIsNone(view.runner)
+
+    def test_cross_file_or_ambiguous_edits_do_not_reach_editor(self):
+        view = self.view
+        before = view.text()
+        replies = [json.dumps({"edits": [dict(path=path, old="import", new="from")]})
+                   for path in ("extensions/example.py", "bot.py")]
+        preview = self._suggest(replies)
+        self.assertEqual(self.app._call_ollama.call_count, 2)
+        preview.assert_not_called()
+        self.assertEqual(view.text(), before)
+        self.assertIn("Не удалось", view.status.get())
 
     def test_offline_mode_blocks_both_network_actions(self):
         self.app.config["offline_mode"] = True
