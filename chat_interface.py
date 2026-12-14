@@ -1349,6 +1349,10 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self.cloud_sync_busy = False
                     self.cloud_status_var.set(f"Облако временно недоступно: {payload}. Локальные данные сохранены; повтор будет выполнен позже.")
                     self._schedule_cloud_sync_periodic()
+                elif event == "ollama_storage_progress":
+                    self.storage_status_var.set(payload)
+                elif event == "ollama_storage_done":
+                    self._finish_storage(payload)
                 elif event == "ollama_profile_status":
                     self.profile_status_var.set(payload)
                 elif event == "ollama_profile_done":

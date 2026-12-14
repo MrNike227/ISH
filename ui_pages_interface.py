@@ -14,6 +14,7 @@ from autonomy_interface import AutonomyController
 from development_roles import MODEL_ROLES
 from improvement_delivery import default_install_root
 from ollama_profile import PROFILE_BUTTON
+from ollama_storage import configured_folder
 from resource_governor import PROFILES
 from secure_storage import unprotect_github_pr_token
 from self_improvement import editable_project_files, project_dir
@@ -636,6 +637,27 @@ class UIPageMixin:
         controls.pack(fill="x", pady=(8, 0))
         ttk.Button(controls, text="Проверить Ollama", command=self.test_ollama)
         ttk.Button(controls, text="Скопировать команду загрузки модели", command=self.copy_ollama_command)
+        if sys.platform == "win32":
+            ttk.Separator(local).pack(fill="x", pady=(12, 8))
+            ttk.Label(local, text="Папка моделей Ollama", style="Panel.TLabel").pack(anchor="w")
+            ttk.Label(local, text="Выбери папку на другом диске до загрузки. Чтобы сохранить доступ к уже скачанным "
+                      "моделям, скопируй их в пустую папку. ИШ оставит оригиналы на старом диске.",
+                      style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=4)
+            self.storage_status_var = tk.StringVar()
+            try:
+                self.storage_status_var.set(f"Выбрано · {configured_folder()}")
+            except OSError:
+                self.storage_status_var.set("Не удалось прочитать настройки Windows.")
+            storage_actions = WrappingRow(local)
+            storage_actions.pack(fill="x", pady=(4, 4))
+            self.storage_choose = ttk.Button(storage_actions, text="Выбрать папку…", width=0,
+                                             command=lambda: self.storage_action(False))
+            self.storage_copy = ttk.Button(storage_actions, text="Скопировать и переключить…", width=0,
+                                           command=lambda: self.storage_action(True))
+            self.storage_check = ttk.Button(storage_actions, text="Проверить папку", width=0,
+                                            command=self.storage_action)
+            ttk.Label(local, textvariable=self.storage_status_var, style="MutedPanel.TLabel",
+                      wraplength=880).pack(anchor="w", pady=(0, 4))
         ttk.Separator(local).pack(fill="x", pady=(12, 8))
         ttk.Label(local, text="Автоподбор для этого ПК", style="Panel.TLabel").pack(anchor="w")
         ttk.Label(local, text="ИШ подберёт модели для чата и разработки, затем загрузит недостающие через Ollama. "

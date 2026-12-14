@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 import offline
 from development_roles import message_role, role_model
+from ollama_storage import check_download
 from resource_governor import gpu_stats, psutil
 
 # Minimum RAM and dedicated VRAM in MiB, allowing for hardware reservations.
@@ -240,8 +241,11 @@ def prepare(base, large, offline_mode, cancelled, notify):
     notify(description)
     available = installed(base)
     missing = [name for name in dict.fromkeys(models.values()) if name not in available]
-    for name in missing:
+    if not missing:
+        check_download(base, missing, notify)
+    for index, name in enumerate(missing):
         check()
+        check_download(base, missing[index:], notify)
         notify(f"Загружаю {name}…")
         _pull(base, name, notify, check)
     if missing and not set(models.values()).issubset(installed(base)):

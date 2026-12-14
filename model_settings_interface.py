@@ -5,14 +5,85 @@ from __future__ import annotations
 import json
 import threading
 import urllib.request
+from pathlib import Path
+from tkinter import filedialog
 
 from app_configuration import APP_VERSION, CONFIG_PATH
 from app_helpers import atomic_json_save, normalize_url
+from offline import local_url
 from ollama_profile import LARGE, PROFILE_BUTTON, active_profile, prepare
+from ollama_storage import RESTART, inspect_folder, source_folder, switch_folder
 from ui_dialogs import messagebox
 
 
 class ModelSettingsMixin:
+    def storage_action(self, copy=None):
+        """Inspect, switch, or copy and switch. Only Tk asks for user consent."""
+        if getattr(self, "_storage_cancel", None):
+            self._storage_cancel.set()
+            self.storage_check.configure(state="disabled")
+            self.storage_status_var.set("Отменяю копирование…")
+            return
+        if getattr(self, "_profile_cancel", None):
+            self.storage_status_var.set("Сначала заверши или отмени загрузку моделей.")
+            return
+        base = normalize_url(self.ollama_url_var.get())
+        if not local_url(base):
+            self.storage_status_var.set("Смена папки доступна только для локальной Ollama.")
+            return
+        if copy is not None:
+            try:
+                source = source_folder(base)
+            except OSError as exc:
+                self.storage_status_var.set(f"Не удалось прочитать настройки Windows. {exc}")
+                return
+            chosen = filedialog.askdirectory(title="Выбери папку для моделей Ollama", parent=self.root)
+            if not chosen:
+                return
+            target = Path(chosen)
+            details = ("ИШ скопирует готовые модели в пустую папку. Сначала заверши загрузки в Ollama."
+                       if copy else "Прежние модели останутся в исходной папке и не появятся в новой автоматически.")
+            if not messagebox.askokcancel(
+                "Изменить папку Ollama",
+                f"Текущая папка\n{source}\n\nНовая папка\n{target}\n\n{details}\n\n"
+                "ИШ изменит OLLAMA_MODELS для всех программ текущего пользователя Windows. "
+                "Потребуется перезапустить Ollama. Исходные файлы сохранятся.", parent=self.root
+            ):
+                return
+
+        self._storage_cancel = stop = threading.Event()
+        self.storage_status_var.set("Проверяю папку и свободное место…")
+        self.storage_check.configure(text="Отменить копирование" if copy else "Проверяю…",
+                                     state="normal" if copy else "disabled")
+        for button in (self.storage_choose, self.storage_copy, self.profile_setup):
+            button.configure(state="disabled")
+
+        def worker():
+            try:
+                if copy is None:
+                    message = inspect_folder(base)
+                else:
+                    switch_folder(source, target, copy, stop,
+                                  lambda text: self.events.put(("ollama_storage_progress", text)), base=base)
+                    message = f"Выбрано · {target}\n" + RESTART
+                    if copy:
+                        message += f"\nКопия готова. Оригиналы остались в {source}."
+            except InterruptedError:
+                message = "Копирование отменено. Прежняя папка сохранена."
+            except Exception as exc:
+                message = f"Не удалось настроить папку моделей. {str(exc)[:400]}"
+            self.events.put(("ollama_storage_done", message))
+
+        # Allow cancellation to finish cleaning the temporary copy on normal app exit.
+        threading.Thread(target=worker, daemon=False, name="ISH-Ollama-Storage").start()
+
+    def _finish_storage(self, message):
+        self._storage_cancel = None
+        self.storage_status_var.set(message)
+        self.storage_check.configure(text="Проверить папку", state="normal")
+        for button in (self.storage_choose, self.storage_copy, self.profile_setup):
+            button.configure(state="normal")
+
     def _refresh_profile(self):
         profile = active_profile(self.config)
         self.profile_restore.configure(state="normal" if profile else "disabled")
@@ -29,6 +100,8 @@ class ModelSettingsMixin:
 
     def setup_profile(self):
         """One explicit action. Do not change settings until all downloads are verified."""
+        if getattr(self, "_storage_cancel", None):
+            return
         if getattr(self, "_profile_cancel", None):
             self._profile_cancel.set()
             self.profile_setup.configure(state="disabled")
