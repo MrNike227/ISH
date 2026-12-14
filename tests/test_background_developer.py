@@ -5,8 +5,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from background_developer import run_background_development, _load_recent_development_lessons, _has_explicit_reviewer_approval
+from background_developer import (
+    generate_test_patch, run_background_development, _load_recent_development_lessons, _has_explicit_reviewer_approval,
+)
+from development_roles import evaluate
 
 
 def test_executor(project_dir: Path, result_dir: Path, timeout_seconds: int) -> dict:
@@ -39,6 +43,7 @@ class BackgroundDeveloperTests(unittest.TestCase):
         self.assertFalse(_has_explicit_reviewer_approval({"approved": True, "findings": ["Проблема"]}))
         self.assertFalse(_has_explicit_reviewer_approval({"approved": True, "findings": "нет"}))
         self.assertFalse(_has_explicit_reviewer_approval([]))
+
     def make_project(self, root: Path) -> None:
         (root / "tests").mkdir(parents=True)
         (root / "feature.py").write_text("VALUE = 1\n", encoding="utf-8")
@@ -49,6 +54,86 @@ class BackgroundDeveloperTests(unittest.TestCase):
             "    def test_old_value(self): self.assertEqual(feature.VALUE, 1)\n",
             encoding="utf-8",
         )
+
+    def test_architect_can_stop_work_before_generation_or_testing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.make_project(root)
+            suggestion = json.dumps(dict(suggestions=[dict(title="x", current="VALUE = 1", proposed="VALUE = 2")]))
+            with patch("background_developer.test_change_bundle") as test:
+                model = Mock(side_effect=[suggestion, '{"proceed":false}'])
+                result = run_background_development(root, "feature.py", root / "Updates", model)
+                self.assertEqual(result["status"], "no_suggestions")
+                self.assertIn("Архитектор", result["message"])
+                self.assertEqual(model.call_count, 2)
+                for invalid in ('{"proceed":"true"}', '{}', '[]', '{"proceed":true,"contract":"x"}'):
+                    model = Mock(side_effect=[suggestion, invalid])
+                    with self.assertRaisesRegex(ValueError, "Архитектор"):
+                        run_background_development(root, "feature.py", root / "Updates", model)
+                    self.assertEqual(model.call_count, 2)
+                test.assert_not_called()
+
+    def test_cancellation_between_roles_stops_without_recording_a_result(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.make_project(root)
+            model = Mock(return_value='{"suggestions":[]}')
+            with self.assertRaises(InterruptedError):
+                run_background_development(root, "feature.py", root / "Updates", model,
+                                           cancelled=lambda: model.called)
+            self.assertEqual(model.call_count, 1)
+            self.assertFalse((root / "Updates/Analysis/background_development_history.json").exists())
+
+    def test_tester_cannot_change_program_even_on_retry(self):
+        model = Mock(return_value="--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n")
+        with self.assertRaises(ValueError):
+            generate_test_patch({"tests/test_feature.py": None}, "feature.py", "contract", "original", "", model)
+        self.assertEqual(model.call_count, 3)
+        for call in model.call_args_list:
+            self.assertTrue(call.args[0][0]["content"].startswith("РОЛЬ: ТЕСТИРОВЩИК."))
+
+    def test_evaluator_rejects_lost_tests_and_requires_comparison_for_autonomy(self):
+        report = dict(passed=True, tests_run=3, tests_exit_code=0, failures=0, errors=0,
+                      baseline=dict(passed=True, tests_run=4))
+        self.assertFalse(evaluate(report, autonomous=False)[0])
+        report.pop("baseline")
+        self.assertTrue(evaluate(report, autonomous=False)[0])
+        self.assertFalse(evaluate(report, autonomous=True)[0])
+        for bad in [dict(tests_run=0), dict(failures=1), dict(errors=2), dict(tests_exit_code=1)]:
+            self.assertFalse(evaluate(dict(report, **bad), autonomous=False)[0])
+
+    def test_manual_generation_separates_developer_and_tester_and_creates_new_test(self):
+        from self_improvement_interface import SelfImprovementInterfaceMixin
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "tests").mkdir()
+            (root / "feature.py").write_text("VALUE = 1\n")
+            app = SelfImprovementInterfaceMixin()
+            app._updates_directory = lambda: root / "Updates"
+            app.improve_target_var = Mock()
+            app.improve_target_var.get.return_value = "feature.py"
+            app.improve_prompt_box = Mock()
+            app.improve_prompt_box.get.return_value = "VALUE должна стать равной двум"
+            app.improve_status_var, app.patch_preview, app.events = Mock(), Mock(), Mock()
+            app.busy = False
+            app._current_model_call = Mock(side_effect=[
+                "--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n",
+                "--- /dev/null\n+++ b/tests/test_feature.py\n@@ -0,0 +1,2 @@\n+import feature\n+assert feature.VALUE == 2\n",
+            ])
+            with patch("self_improvement_interface.project_dir", return_value=root), \
+                    patch("self_improvement_interface.threading.Thread") as thread, \
+                    patch("self_improvement_interface.messagebox.showerror") as error:
+                app.generate_improvement_patch()
+                error.assert_not_called()
+                thread.call_args.kwargs["target"]()
+            event, payload = app.events.put.call_args.args[0]
+            self.assertEqual(event, "patch_generated", payload)
+            self.assertIn("--- /dev/null", payload[0])
+            self.assertIn("+VALUE = 2", payload[0])
+            code, tests = [call.args[0] for call in app._current_model_call.call_args_list]
+            self.assertTrue(code[0]["content"].startswith("РОЛЬ: РАЗРАБОТЧИК."))
+            self.assertTrue(tests[0]["content"].startswith("РОЛЬ: ТЕСТИРОВЩИК."))
+            self.assertNotIn("+VALUE = 2", tests[1]["content"])
 
     def test_background_developer_reuses_lessons_from_failed_attempts(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -83,9 +168,12 @@ class BackgroundDeveloperTests(unittest.TestCase):
                         "benefit": "Проверка нового поведения",
                     }]
                 }, ensure_ascii=False),
+                json.dumps(dict(proceed=True, plan="Сменить значение", contract="feature.VALUE должна быть равна 2")),
                 (
                     "--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n"
                     "-VALUE = 1\n+VALUE = 2\n"
+                ),
+                (
                     "--- a/tests/test_feature.py\n+++ b/tests/test_feature.py\n"
                     "@@ -4,2 +4,2 @@\n"
                     " class FeatureTests(unittest.TestCase):\n"
@@ -99,6 +187,7 @@ class BackgroundDeveloperTests(unittest.TestCase):
                 }, ensure_ascii=False),
             ]
             calls = []
+            progress = []
 
             def model_call(messages, attempt):
                 calls.append(messages)
@@ -110,7 +199,7 @@ class BackgroundDeveloperTests(unittest.TestCase):
                 Path(temp) / "Updates",
                 model_call,
                 version="4.2.6",
-                sandbox_executor=test_executor,
+                sandbox_executor=test_executor, progress=progress.append,
             )
 
             self.assertTrue(result["passed"], result)
@@ -118,7 +207,21 @@ class BackgroundDeveloperTests(unittest.TestCase):
             self.assertIn("API сохранён", result["review_summary"])
             self.assertEqual(result["files"], ["feature.py", "tests/test_feature.py"])
             self.assertEqual(result["tests_run"], 1)
-            self.assertIn("tests/test_feature.py", calls[1][-1]["content"])
+            self.assertEqual([call[0]["content"].split(".")[0] for call in calls],
+                             ["РОЛЬ: АНАЛИТИК", "РОЛЬ: АРХИТЕКТОР", "РОЛЬ: РАЗРАБОТЧИК",
+                              "РОЛЬ: ТЕСТИРОВЩИК", "РОЛЬ: КРИТИК"])
+            self.assertEqual(set(result["stages"]), {"Координатор", "Аналитик", "Архитектор",
+                                                     "Разработчик", "Тестировщик", "Критик", "Оценщик"})
+            self.assertEqual([item.split(" · ")[0] for item in progress], result["stages"])
+            history = json.loads(Path(result["history_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(history["items"][-1]["stages"], result["stages"])
+            self.assertIn("Тестов 1 → 1", result["evaluation"])
+            test_input = json.loads(calls[3][-1]["content"])
+            self.assertEqual(test_input["allowed"], ["tests/test_feature.py"])
+            self.assertNotIn("+VALUE = 2", calls[3][-1]["content"])
+            self.assertIn("feature.VALUE должна быть равна 2", calls[2][-1]["content"])
+            self.assertIn("feature.VALUE должна быть равна 2", test_input["contract"])
+            self.assertIn("+VALUE = 2", json.loads(calls[4][-1]["content"])["patch"])
             self.assertIn("consumer.py", calls[0][-1]["content"])
             self.assertIn("consumer.py", calls[1][-1]["content"])
             self.assertIn("consumer.py", result["dependency_report"])
@@ -130,6 +233,17 @@ class BackgroundDeveloperTests(unittest.TestCase):
             bundle = Path(result["bundle_path"])
             self.assertTrue((bundle / "files" / "tests" / "test_feature.py").is_file())
             self.assertTrue((bundle / "test_report.json").is_file())
+
+            # An approving critic cannot override the measured automatic build limits.
+            sink = Mock()
+            report = dict(sandboxed=True, passed=True, tests_run=2, tests_exit_code=0, failures=0, errors=0,
+                          baseline=dict(passed=True, tests_run=2), performance=dict(count=1, percent=21))
+            with patch("background_developer.test_change_bundle", return_value=report):
+                blocked = run_background_development(root, "feature.py", Path(temp) / "Rejected",
+                                                     Mock(side_effect=responses), candidate_sink=sink)
+            self.assertTrue(blocked["review_approved"])
+            self.assertFalse(blocked["passed"])
+            sink.assert_not_called()
 
 
 if __name__ == "__main__":

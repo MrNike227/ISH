@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
-import math
 import re
 import shutil
 import sys
@@ -16,6 +15,7 @@ from urllib.parse import urlsplit
 from app_configuration import APP_VERSION
 from app_helpers import resource_path
 from background_developer import run_background_development
+from development_roles import quality_gate, role_model
 from improvement_testing import _ignore_sandbox_copy
 from offline import loopback
 from self_improvement import related_test_path
@@ -36,7 +36,7 @@ class BuildRejected(ValueError):
 def local_model(settings: dict, messages: list, attempt: int = 0, *, structured=False) -> str:
     """Direct loopback connection without system proxies, redirects or cloud fallback."""
     url = urlsplit(settings["ollama_url"])
-    name = settings["ollama_model"].strip()
+    name = role_model(settings, messages) or settings["ollama_model"].strip()
     if (url.scheme not in ("http", "https") or not loopback(url.hostname or "")
             or url.username or url.password or url.path.strip("/") or url.query or url.fragment
             or not name or name.lower().endswith((":cloud", "-cloud"))):
@@ -78,18 +78,6 @@ def restore_overlay(project: Path, folder: Path, digest: str) -> None:
                 (project / name).write_bytes(source.read(name))
 
 
-def quality_gate(report: dict) -> bool:
-    base = report.get("baseline", {})
-    timing = report.get("performance", {})
-    percent = timing.get("percent")
-    return bool(report.get("sandboxed") is True and base.get("passed") is True
-                and report.get("passed") is True and report.get("tests_exit_code") == 0
-                and report.get("failures") == report.get("errors") == 0
-                and report["tests_run"] >= base.get("tests_run", 0) > 0
-                and timing.get("count", 0) > 0 and type(percent) in (float, int)
-                and math.isfinite(percent) and -100 <= percent <= 20)
-
-
 def rebuild(project: Path, folder: Path, target: str, changes: dict) -> str:
     if target not in TARGETS or set(changes) != {target, related_test_path(target)}:
         raise ValueError("Выбран защищённый файл.")
@@ -111,7 +99,8 @@ def rebuild(project: Path, folder: Path, target: str, changes: dict) -> str:
     return digest
 
 
-def develop(folder: Path, previous: str, updates: Path, target: str, goal: str, settings: dict, cancelled) -> tuple[str, str]:
+def develop(folder: Path, previous: str, updates: Path, target: str, goal: str, settings: dict,
+            cancelled, *, progress=None) -> tuple[str, str]:
     if target not in TARGETS:
         raise ValueError("Цель не входит в список изменяемых модулей.")
     if not getattr(sys, "frozen", False) or not get_windows_sandbox_status().get("ready"):
@@ -135,12 +124,12 @@ def develop(folder: Path, previous: str, updates: Path, target: str, goal: str, 
 
         result = run_background_development(
             project, target, updates, ask, version=APP_VERSION, development_goal=goal,
-            candidate_sink=receive, cancelled=cancelled,
+            candidate_sink=receive, cancelled=cancelled, progress=progress,
         )
         if cancelled():
             raise InterruptedError()
         if result["status"] == "no_suggestions":
-            return "", "Анализ завершён. Модель не нашла обоснованного улучшения."
+            return "", result["message"]
         if result.get("tests_passed") is False:
             raise BuildRejected("tests")
         if not result.get("review_approved"):

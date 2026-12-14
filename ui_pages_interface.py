@@ -11,6 +11,7 @@ from typing import Any
 from ai_router import STRATEGIES
 from app_configuration import APP_VERSION
 from autonomy_interface import AutonomyController
+from development_roles import MODEL_ROLES
 from improvement_delivery import default_install_root
 from resource_governor import PROFILES
 from secure_storage import unprotect_github_pr_token
@@ -1121,17 +1122,18 @@ class UIPageMixin:
         prompt_actions.pack(fill="x", pady=(0, 8))
         ttk.Button(prompt_actions, text="Копировать задание", command=self.copy_improvement_task)
         ttk.Button(prompt_actions, text="Вставить из буфера", command=self.paste_improvement_task)
-        developer_models = self._make_section(self_dev, text="Модели по ролям (необязательно)", padding=8)
+        developer_models = self._make_section(self_dev, text="Роли саморазвития", padding=8)
         developer_models.pack(fill="x", pady=(0, 8))
-        ttk.Label(developer_models, text="Оставь поле пустым, чтобы использовать основную модель. Указывай имя модели для текущего режима (Ollama или онлайн).", style="MutedPanel.TLabel", wraplength=860).pack(anchor="w")
+        ttk.Label(developer_models, text="Координатор ведёт задачу от анализа до проверки. Разработчик пишет код, "
+                  "тестировщик отдельно готовит тесты. Критик проверяет оба изменения, оценщик сравнивает результаты.",
+                  style="MutedPanel.TLabel", wraplength=860).pack(anchor="w")
+        ttk.Label(developer_models, text="Пустое поле оставляет основную модель. У каждой роли свой запрос. "
+                  "Автономное развитие использует только локальные модели Ollama.",
+                  style="MutedPanel.TLabel", wraplength=860).pack(anchor="w", pady=(3, 0))
         self.developer_model_vars = {}
         role_row = WrappingRow(developer_models)
         role_row.pack(fill="x", pady=(6, 0))
-        for role_key, role_label in (
-            ("architect", "Архитектор"),
-            ("coder", "Программист"),
-            ("reviewer", "Ревизор"),
-        ):
+        for role_key, role_label in MODEL_ROLES.items():
             role_field = role_row.field(role_label)
             variable = tk.StringVar(value=str(self.config.get(f"developer_{role_key}_model", "")))
             self.developer_model_vars[role_key] = variable
@@ -1145,6 +1147,8 @@ class UIPageMixin:
         ttk.Button(analysis_actions, text="Копировать текст улучшения", command=self.copy_selected_improvement)
         ttk.Button(analysis_actions, text="Подготовить diff выбранного предложения", style="Accent.TButton", command=self.prepare_selected_improvement)
         self.background_developer_button = ttk.Button(analysis_actions, text="Фоновый разработчик: создать и проверить", command=self.run_background_developer)
+        self.improve_status_var = tk.StringVar(value="Изменение кода требует подключения онлайн- или локальной модели.")
+        ttk.Label(self_dev, textvariable=self.improve_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(0, 6))
         improvement_panel = ttk.Frame(self_dev, style="Panel.TFrame")
         improvement_panel.pack(fill="both", expand=True, pady=(0, 6))
         improvement_panel.columnconfigure(0, weight=1, uniform="improvements")
@@ -1255,8 +1259,6 @@ class UIPageMixin:
             text="Нужен Fine-grained Personal Access Token: Contents — Read and write, Pull requests — Read and write, Metadata — Read-only. Токен защищается DPAPI. Создаётся отдельная ветка и Draft PR; main не изменяется, релиз не создаётся.",
             style="MutedPanel.TLabel", wraplength=860,
         ).pack(anchor="w", pady=(4, 0))
-        self.improve_status_var = tk.StringVar(value="Изменение кода требует подключения онлайн- или локальной модели.")
-        ttk.Label(self_dev, textvariable=self.improve_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
 
         updates = self._make_section(content, text="Автоматические обновления", padding=12)
         updates.pack(fill="x", pady=(0, 10))

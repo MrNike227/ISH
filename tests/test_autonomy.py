@@ -105,9 +105,10 @@ class AutonomyTests(unittest.TestCase):
 
     def test_model_gets_only_same_task_lessons_and_checks_stay_blind(self):
         goal = "Заглавные символы"
-        proposal = dict(title="тест", steps=["lower"], contract="Все буквы заглавные")
+        proposal = dict(title="тест", contract="Все буквы заглавные")
         checks = json.dumps(dict(checks=[["b", "B"], ["c", "C"], ["", ""]]))
-        with patch("autonomous_development.local_model", side_effect=[json.dumps(proposal), checks]):
+        with patch("autonomous_development.local_model", side_effect=[
+                json.dumps(proposal), '{"steps":["lower"]}', checks]):
             self.cycle(goal=goal, model=True)
         event = self.state["attempts"][0]
         self.assertEqual((event["result"], event["steps"]), ("mismatch", ["lower"]))
@@ -116,11 +117,13 @@ class AutonomyTests(unittest.TestCase):
         self.state = dev.load_state(self.path)
         with patch("autonomous_development.time.time", return_value=self.state["next_run"]), \
                 patch("autonomous_development.local_model", side_effect=[
-                    json.dumps(dict(proposal, steps=["upper"])), checks]) as model:
+                    json.dumps(proposal), '{"steps":["upper"]}', checks, '{"approved":true,"findings":[]}']) as model:
             self.cycle(goal=goal, model=True)
-        draft, blind = [json.loads(call.args[1][-1]["content"]) for call in model.call_args_list]
+        draft, implementation, blind, review = [json.loads(call.args[1][-1]["content"]) for call in model.call_args_list]
         self.assertEqual(len(draft["previous"]), 1)
         self.assertIn("lower", draft["previous"][0])
+        self.assertEqual(implementation["previous"], draft["previous"])
+        self.assertEqual(review["steps"], ["upper"])
         self.assertEqual(set(blind), {"goal", "description"})
         self.assertEqual(memory.lessons(self.state, event["key"]), [])
         self.assertNotIn(event["key"], self.state["failures"])
@@ -259,19 +262,63 @@ class AutonomyTests(unittest.TestCase):
         self.assertEqual(next(iter(self.state["skills"].values()))["program"]["steps"], ["upper"])
 
     def test_model_invents_new_skill_with_separate_blind_checks(self):
-        proposal = json.dumps(dict(title="Список слов", steps=["words", "upper", "sort"],
-                                   contract="Слова по алфавиту заглавными буквами"))
+        proposal = json.dumps(dict(title="Список слов", contract="Слова по алфавиту заглавными буквами"))
+        code = json.dumps(dict(steps=["words", "upper", "sort"]))
         checks = json.dumps(dict(checks=[["b a", "A\nB"], ["abc", "ABC"], ["", ""]]))
-        with patch("autonomous_development.local_model", side_effect=[proposal, checks]) as model:
+        with patch("autonomous_development.local_model", side_effect=[
+                proposal, code, checks, '{"approved":true,"findings":[]}']) as model:
             self.cycle(goal="Слова заглавными буквами по алфавиту", model=True)
-            self.assertNotIn("steps", model.call_args.args[1][-1]["content"])
+            self.assertNotIn("steps", model.call_args_list[2].args[1][-1]["content"])
+            self.assertEqual([call.args[1][0]["content"].split(".")[0] for call in model.call_args_list],
+                             ["РОЛЬ: АРХИТЕКТОР", "РОЛЬ: РАЗРАБОТЧИК", "РОЛЬ: ТЕСТИРОВЩИК", "РОЛЬ: КРИТИК"])
         key = next(iter(self.state["skills"]))
         self.assertEqual(dev.use_skill(self.state, key, "lime apple"), "APPLE\nLIME")
         with patch("autonomous_development.local_model", side_effect=[
-                proposal.replace('"upper"', '"lower"'), checks]):
+                proposal, code.replace('"upper"', '"lower"'), checks]):
             self.cycle(goal="Ещё один навык", model=True)
         self.assertEqual(len(self.state["skills"]), 1)
         self.assertTrue(self.state["failures"])
+
+    def test_reviewer_must_explicitly_approve_a_model_designed_skill(self):
+        replies = [json.dumps(dict(title="Регистр", contract="Все буквы заглавные")),
+                   '{"steps":["upper"]}', '{"checks":[["a","A"],["b","B"],["",""]]}',
+                   '{"approved":"true","findings":[]}']
+        with patch("autonomous_development.local_model", side_effect=replies):
+            self.cycle(goal="Заглавные символы", model=True)
+        self.assertEqual(self.state["skills"], {})
+        self.assertEqual(self.state["attempts"][0]["result"], "critic")
+
+    def test_role_models_selected_only_by_system_header_and_local_restrictions_preserved(self):
+        from development_roles import MODEL_ROLES, role_prompt
+        from self_improvement_interface import SelfImprovementInterfaceMixin
+        app = SelfImprovementInterfaceMixin()
+        app.api_key = ""
+        app.config = dict(mode="Только локально", ollama_model="base", ollama_url="http://localhost:11434")
+        app.resource_governor, app.improve_status_var, app._call_ollama = Mock(), Mock(), Mock()
+        app.developer_model_vars = {key: Mock() for key in MODEL_ROLES}
+        for key, var in app.developer_model_vars.items():
+            var.get.return_value = key + "-model"
+        with patch("self_improvement_interface.CONFIG_PATH", self.root / "settings.json"):
+            app.save_developer_models()
+        for key in MODEL_ROLES:
+            messages = [dict(role="system", content=role_prompt(key, "Задача"))]
+            app._current_model_call(messages)
+            self.assertEqual(app._call_ollama.call_args.args[0]["ollama_model"], key + "-model")
+        app._current_model_call([dict(role="user", content=role_prompt("coder", "Текст"))])
+        self.assertEqual(app._call_ollama.call_args.args[0]["ollama_model"], "base")
+        messages = [dict(role="system", content=role_prompt("tester", "Проверка"))]
+        with patch("autonomous_build.http.client.HTTPConnection") as conn:
+            conn.return_value.getresponse.return_value.status = 200
+            conn.return_value.getresponse.return_value.read.return_value = b'{"message":{"content":"ok"}}'
+            for model, expected in [("tester-model", "tester-model"), ("", "base")]:
+                app.config["developer_tester_model"] = model
+                builds.local_model(app.config, messages)
+                body = conn.return_value.request.call_args.args[2]
+                self.assertEqual(json.loads(body)["model"], expected)
+            app.config["developer_tester_model"] = "remote:cloud"
+            with self.assertRaises(ValueError):
+                builds.local_model(app.config, messages)
+            self.assertEqual(conn.call_count, 2)
 
     def test_docs_fixed_url_cached_and_offline_override(self):
         with patch("autonomous_development.fetch_page", return_value={"content": "dict.fromkeys"}) as fetch:
@@ -437,16 +484,17 @@ class AutonomyTests(unittest.TestCase):
         (source / "main.py").write_text("from context_engine import VALUE\n")
         proposal = json.dumps(dict(suggestions=[dict(title="Скорректировать значение", problem="Неверная константа",
                                                       current="VALUE = 1", proposed="VALUE = 2", benefit="Верный результат")]))
-        diff = ("--- a/context_engine.py\n+++ b/context_engine.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
-                "--- a/tests/test_context_engine.py\n+++ b/tests/test_context_engine.py\n@@ -1 +1 @@\n"
-                "-EXPECTED = 1\n+EXPECTED = 2\n")
+        plan = json.dumps(dict(proceed=True, plan="Обновить константу", contract="VALUE равна 2"))
+        code = "--- a/context_engine.py\n+++ b/context_engine.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
+        tests = ("--- a/tests/test_context_engine.py\n+++ b/tests/test_context_engine.py\n@@ -1 +1 @@\n"
+                 "-EXPECTED = 1\n+EXPECTED = 2\n")
         review = json.dumps(dict(approved=True, findings=[], summary="ok"))
         report = dict(sandboxed=True, passed=True, tests_run=3, tests_exit_code=0, failures=0, errors=0,
                       baseline=dict(passed=True, tests_run=3), performance=dict(count=2, percent=4, summary="ok"))
         folder = self.root / "Builds"
         with patch.object(sys, "frozen", True, create=True), patch.object(builds, "resource_path", return_value=source), \
                 patch.object(builds, "get_windows_sandbox_status", return_value={"ready": True}), \
-                patch.object(builds, "local_model", side_effect=[proposal, diff, review]) as model, \
+                patch.object(builds, "local_model", side_effect=[proposal, plan, code, tests, review]) as model, \
                 patch("background_developer.test_change_bundle", return_value=report) as test:
             result, _ = builds.develop(folder, "", self.root / "Updates", target, "Проверить константу", {}, lambda: False)
         self.assertIn("Проверить константу", model.call_args_list[0].args[1][-1]["content"])

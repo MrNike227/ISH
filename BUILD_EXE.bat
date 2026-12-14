@@ -107,6 +107,7 @@ if errorlevel 1 goto failed
   --add-data "windows_sandbox.py;source_project" ^
   --add-data "background_developer.py;source_project" ^
   --add-data "module_dependency_analyzer.py;source_project" ^
+  --add-data "development_roles.py;source_project" ^
   --add-data "evolution_memory.py;source_project" ^
   --add-data "autonomous_skills.py;source_project" ^
   --add-data "autonomous_development.py;source_project" ^

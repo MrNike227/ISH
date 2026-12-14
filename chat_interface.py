@@ -1032,6 +1032,8 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self.improve_status_var.set(str(error_text))
                     if not automatic:
                         messagebox.showerror("Саморазвитие", str(error_text))
+                elif event == "development_progress":
+                    self.improve_status_var.set(payload)
                 elif event == "background_development_complete":
                     self.background_development_busy = False
                     if hasattr(self, "background_developer_button"):
@@ -1050,7 +1052,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
                         bundle = str(result.get("bundle_path") or "не сохранён")
                         self.improve_status_var.set(f"{message} {tests}. Пакет: {bundle}")
                         architecture = (f"Архитектура проекта: {int(result.get('architecture_module_count', 0) or 0)} модулей, {int(result.get('architecture_symbol_count', 0) or 0)} классов и функций.")
-                        details = f"{message}\n\n{architecture}\n\nНезависимый ревизор: {review}\n\n{tests}\n\nПакет изменений: {bundle}"
+                        details = f"{message}\n\n{architecture}\n\nКритик · {review}\n\n{tests}\n\nПакет изменений: {bundle}"
+                        if result.get("evaluation"):
+                            details += "\n\nОценщик · " + result["evaluation"]
                         if result.get("performance"):
                             details += "\n\n" + result["performance"]
                         findings = result.get("review_findings") or []
