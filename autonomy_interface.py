@@ -19,6 +19,8 @@ from autonomous_development import (
     record, reschedule, retire_archives, rollback, use_skill, weekly_text,
 )
 from autonomous_skills import MAX_FILE
+from development_roles import MODEL_ROLES
+from evolution_memory import memory_text
 from self_improvement import project_dir
 from ui_components import WrappingRow
 
@@ -59,6 +61,7 @@ class AutonomyController:
         self.closed = False
         self.demand_dirty = False
         self.results = queue.Queue()
+        self.progress = queue.SimpleQueue()
         self.timer = None
         self.stage = ""
         self.options = {}
@@ -123,6 +126,7 @@ class AutonomyController:
         ttk.Button(row, text="Запустить навык", command=self.invoke)
         ttk.Button(row, text="Откатить выбранное", command=self.undo)
         ttk.Button(row, text="План и журнал", command=self.journal)
+        ttk.Button(row, text="Память попыток", command=lambda: self.show(memory_text(self.state)))
         ttk.Button(row, text="Справка", command=self.knowledge)
         panel = ttk.Frame(self.section, style="Panel.TFrame")
         panel.pack(fill="x", pady=4)
@@ -269,9 +273,13 @@ class AutonomyController:
             return
         settings = {k: self.app.config.get(k) for k in
                     ("ollama_url", "ollama_model", "web_search_enabled", "offline_mode")}
+        for role in MODEL_ROLES:
+            key = f"developer_{role}_model"
+            settings[key] = self.app.config.get(key, "")
         settings.update(self.options)
         root, updates = project_dir(), self.app._updates_directory()
-        self.background(lambda snapshot, stop: cycle(snapshot, settings, root, self.folder, updates, stop),
+        self.background(lambda snapshot, stop: cycle(snapshot, settings, root, self.folder, updates, stop,
+                                                     progress=self.progress.put),
                         "Анализирую проект и проверяю изменения…", development=True)
 
     def background(self, task, message, development=False):
@@ -296,6 +304,8 @@ class AutonomyController:
             return
         if self.app._database_restore_in_progress or (development and self.app.resource_governor.gaming):
             self.cancel.set()
+        while not self.progress.empty():
+            self.status.set(self.progress.get_nowait())
         if self.results.empty():
             self.app.root.after(150, self.poll, development)
             return

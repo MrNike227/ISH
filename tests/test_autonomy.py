@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 import autonomous_build as builds
 import autonomous_development as dev
 import autonomous_skills as skills
+import evolution_memory as memory
 from autonomy_interface import AutonomyController, busy, interval_label
 from update_interface import UpdateInterfaceMixin
 from workspace_store import Workspace
@@ -40,6 +41,120 @@ class AutonomyTests(unittest.TestCase):
     def cycle(self, **kwargs):
         options = dict(self.options, **kwargs)
         dev.cycle(self.state, options, self.root, self.root / "Builds", self.root / "Updates", lambda: False)
+
+    def test_attempts_ignore_old_journal_text_and_only_keep_recent_events(self):
+        old = dict(self.state, history=["Старое сообщение"])
+        del old["attempts"]
+        self.path.write_text(json.dumps(old), encoding="utf-8")
+        self.state = dev.load_state(self.path)
+        self.assertIn("пока пуста", memory.memory_text(self.state))
+        self.assertEqual(self.state["history"], old["history"])
+        memory.remember(self.state, "csv", "manual")
+        for _ in range(memory.LIMIT):
+            memory.remember(self.state, "excel", "skill", steps=["excel"])
+        dev.commit(self.path, self.state, lambda: False)
+        loaded = dev.load_state(self.path)
+        self.assertEqual(len(loaded["attempts"]), memory.LIMIT)
+        self.assertTrue(all(e["key"] == "excel" for e in loaded["attempts"]))
+
+    def test_invalid_attempts_rejected_before_use(self):
+        memory.remember(self.state, "слова", "skill", steps=["frequency"])
+        event = self.state["attempts"][0]
+        for invalid in [dict(steps=["exec"]), dict(result="unknown"), dict(key="внешний текст"),
+                        dict(text="unexpected"), dict(time=True), dict(digest="not a hash")]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.path.write_text(json.dumps(dict(self.state, attempts=[dict(event, **invalid)])), encoding="utf-8")
+                dev.load_state(self.path)
+
+    def test_lessons_are_bounded_distinct_and_exclude_exception_text(self):
+        with patch("autonomous_development.develop", side_effect=RuntimeError("private details")):
+            self.cycle(code=True)
+        target = "context_engine.py"
+        self.assertEqual(memory.lessons(self.state, target), [memory.FAILURE["error"]])
+        self.assertNotIn("private details", json.dumps(self.state["attempts"]))
+        for reason in ["quality", "review", "tests", "review"]:
+            memory.remember(self.state, target, reason)
+        self.assertEqual(memory.lessons(self.state, target),
+                         [memory.FAILURE[k] for k in ("review", "tests", "quality")])
+
+    def test_exhausted_local_search_waits_for_change_or_explicit_retry(self):
+        goal = "секрет => xyz"
+        self.cycle(goal=goal)
+        event = self.state["attempts"][0]
+        self.assertEqual(event["result"], "examples")
+        self.assertNotIn("секрет", json.dumps(self.state["attempts"], ensure_ascii=False))
+        dev.commit(self.path, self.state, lambda: False)
+        self.state = dev.load_state(self.path)
+        key = event["key"]
+        now = self.state["failures"][key]["retry"]
+
+        def first(**kwargs):
+            return dev.plan(self.state, dict(self.options, **kwargs), REVIEW, now)[0][1]
+
+        self.assertNotEqual(first(goal=goal), key)
+        self.assertTrue(first(goal="a => A").startswith("текст-"))
+        self.assertEqual(first(goal=goal, model=True), key)
+        controller = AutonomyController.__new__(AutonomyController)
+        controller.running = False
+        controller.state, controller.path = self.state, self.path
+        controller.refresh = Mock()
+        controller.retry()
+        self.state = dev.load_state(self.path)
+        self.assertEqual(first(goal=goal), key)
+        self.assertEqual(self.state["attempts"], [event])
+
+    def test_model_gets_only_same_task_lessons_and_checks_stay_blind(self):
+        goal = "Заглавные символы"
+        proposal = dict(title="тест", contract="Все буквы заглавные")
+        checks = json.dumps(dict(checks=[["b", "B"], ["c", "C"], ["", ""]]))
+        with patch("autonomous_development.local_model", side_effect=[
+                json.dumps(proposal), '{"steps":["lower"]}', checks]):
+            self.cycle(goal=goal, model=True)
+        event = self.state["attempts"][0]
+        self.assertEqual((event["result"], event["steps"]), ("mismatch", ["lower"]))
+        memory.remember(self.state, "excel", "slow")
+        dev.commit(self.path, self.state, lambda: False)
+        self.state = dev.load_state(self.path)
+        with patch("autonomous_development.time.time", return_value=self.state["next_run"]), \
+                patch("autonomous_development.local_model", side_effect=[
+                    json.dumps(proposal), '{"steps":["upper"]}', checks, '{"approved":true,"findings":[]}']) as model:
+            self.cycle(goal=goal, model=True)
+        draft, implementation, blind, review = [json.loads(call.args[1][-1]["content"]) for call in model.call_args_list]
+        self.assertEqual(len(draft["previous"]), 1)
+        self.assertIn("lower", draft["previous"][0])
+        self.assertEqual(implementation["previous"], draft["previous"])
+        self.assertEqual(review["steps"], ["upper"])
+        self.assertEqual(set(blind), {"goal", "description"})
+        self.assertEqual(memory.lessons(self.state, event["key"]), [])
+        self.assertNotIn(event["key"], self.state["failures"])
+        self.assertEqual(self.state["attempts"][0]["steps"], ["upper"])
+        self.assertNotIn(goal, memory.memory_text(self.state))
+
+    def test_no_attempt_for_cancellation_or_idle_cycle(self):
+        self.state["blocked"] = list(skills.GOALS)
+        self.cycle()
+        self.assertFalse(self.state["attempts"])
+        self.state["blocked"] = []
+        with patch("autonomous_development.develop", return_value=("b" * 64, "ok")):
+            cancelled = Mock(side_effect=[False, False, False, True])
+            dev.cycle(self.state, dict(self.options, code=True), self.root, self.root, self.root, cancelled)
+        self.assertFalse(self.state["attempts"])
+        self.assertFalse(self.state["builds"])
+
+    def test_sandbox_memory_distinguishes_rejection_no_change_and_rollback(self):
+        digest = "d" * 64
+        with patch("autonomous_development.develop", side_effect=[
+                builds.BuildRejected("review"), ("", "нет"), (digest, "готово")]) as develop:
+            for n in range(3):
+                with patch("autonomous_development.time.time", return_value=1_800_000_000 + n * 86400):
+                    self.cycle(code=True)
+            self.assertIn(memory.FAILURE["review"], develop.call_args_list[1].args[4])
+        dev.rollback(self.state, "Python")
+        events = self.state["attempts"]
+        self.assertEqual([e["result"] for e in events], ["manual", "build", "unchanged", "review"])
+        self.assertEqual(events[0]["key"], "context_engine.py")
+        self.assertEqual(events[0]["digest"], digest)
+        self.assertIn("Успешно 1 · ошибок 1 · без изменений 1 · откатов 1", memory.memory_text(self.state))
 
     def test_schedule_range_and_default(self):
         self.assertEqual(list(dev.INTERVALS_MINUTES), list(range(30, 1441, 30)))
@@ -147,19 +262,63 @@ class AutonomyTests(unittest.TestCase):
         self.assertEqual(next(iter(self.state["skills"].values()))["program"]["steps"], ["upper"])
 
     def test_model_invents_new_skill_with_separate_blind_checks(self):
-        proposal = json.dumps(dict(title="Список слов", steps=["words", "upper", "sort"],
-                                   contract="Слова по алфавиту заглавными буквами"))
+        proposal = json.dumps(dict(title="Список слов", contract="Слова по алфавиту заглавными буквами"))
+        code = json.dumps(dict(steps=["words", "upper", "sort"]))
         checks = json.dumps(dict(checks=[["b a", "A\nB"], ["abc", "ABC"], ["", ""]]))
-        with patch("autonomous_development.local_model", side_effect=[proposal, checks]) as model:
+        with patch("autonomous_development.local_model", side_effect=[
+                proposal, code, checks, '{"approved":true,"findings":[]}']) as model:
             self.cycle(goal="Слова заглавными буквами по алфавиту", model=True)
-            self.assertNotIn("steps", model.call_args.args[1][-1]["content"])
+            self.assertNotIn("steps", model.call_args_list[2].args[1][-1]["content"])
+            self.assertEqual([call.args[1][0]["content"].split(".")[0] for call in model.call_args_list],
+                             ["РОЛЬ: АРХИТЕКТОР", "РОЛЬ: РАЗРАБОТЧИК", "РОЛЬ: ТЕСТИРОВЩИК", "РОЛЬ: КРИТИК"])
         key = next(iter(self.state["skills"]))
         self.assertEqual(dev.use_skill(self.state, key, "lime apple"), "APPLE\nLIME")
         with patch("autonomous_development.local_model", side_effect=[
-                proposal.replace('"upper"', '"lower"'), checks]):
+                proposal, code.replace('"upper"', '"lower"'), checks]):
             self.cycle(goal="Ещё один навык", model=True)
         self.assertEqual(len(self.state["skills"]), 1)
         self.assertTrue(self.state["failures"])
+
+    def test_reviewer_must_explicitly_approve_a_model_designed_skill(self):
+        replies = [json.dumps(dict(title="Регистр", contract="Все буквы заглавные")),
+                   '{"steps":["upper"]}', '{"checks":[["a","A"],["b","B"],["",""]]}',
+                   '{"approved":"true","findings":[]}']
+        with patch("autonomous_development.local_model", side_effect=replies):
+            self.cycle(goal="Заглавные символы", model=True)
+        self.assertEqual(self.state["skills"], {})
+        self.assertEqual(self.state["attempts"][0]["result"], "critic")
+
+    def test_role_models_selected_only_by_system_header_and_local_restrictions_preserved(self):
+        from development_roles import MODEL_ROLES, role_prompt
+        from self_improvement_interface import SelfImprovementInterfaceMixin
+        app = SelfImprovementInterfaceMixin()
+        app.api_key = ""
+        app.config = dict(mode="Только локально", ollama_model="base", ollama_url="http://localhost:11434")
+        app.resource_governor, app.improve_status_var, app._call_ollama = Mock(), Mock(), Mock()
+        app.developer_model_vars = {key: Mock() for key in MODEL_ROLES}
+        for key, var in app.developer_model_vars.items():
+            var.get.return_value = key + "-model"
+        with patch("self_improvement_interface.CONFIG_PATH", self.root / "settings.json"):
+            app.save_developer_models()
+        for key in MODEL_ROLES:
+            messages = [dict(role="system", content=role_prompt(key, "Задача"))]
+            app._current_model_call(messages)
+            self.assertEqual(app._call_ollama.call_args.args[0]["ollama_model"], key + "-model")
+        app._current_model_call([dict(role="user", content=role_prompt("coder", "Текст"))])
+        self.assertEqual(app._call_ollama.call_args.args[0]["ollama_model"], "base")
+        messages = [dict(role="system", content=role_prompt("tester", "Проверка"))]
+        with patch("autonomous_build.http.client.HTTPConnection") as conn:
+            conn.return_value.getresponse.return_value.status = 200
+            conn.return_value.getresponse.return_value.read.return_value = b'{"message":{"content":"ok"}}'
+            for model, expected in [("tester-model", "tester-model"), ("", "base")]:
+                app.config["developer_tester_model"] = model
+                builds.local_model(app.config, messages)
+                body = conn.return_value.request.call_args.args[2]
+                self.assertEqual(json.loads(body)["model"], expected)
+            app.config["developer_tester_model"] = "remote:cloud"
+            with self.assertRaises(ValueError):
+                builds.local_model(app.config, messages)
+            self.assertEqual(conn.call_count, 2)
 
     def test_docs_fixed_url_cached_and_offline_override(self):
         with patch("autonomous_development.fetch_page", return_value={"content": "dict.fromkeys"}) as fetch:
@@ -179,6 +338,8 @@ class AutonomyTests(unittest.TestCase):
         self.state = dev.load_state(self.path)
         self.assertEqual(list(self.state["skills"]), ["список"])
         self.assertIn("Автооткат", self.state["history"][0])
+        self.assertEqual(self.state["attempts"][0]["result"], "verification")
+        self.assertNotIn("open", memory.memory_text(self.state))
         dev.rollback(self.state, "список")
         self.cycle(goal="Excel")
         self.assertEqual(list(self.state["skills"]), ["csv"])
@@ -193,6 +354,7 @@ class AutonomyTests(unittest.TestCase):
             for _ in range(3):
                 dev.use_skill(self.state, "csv", "x\n1")
         self.assertNotIn("csv", self.state["skills"])
+        self.assertEqual([e["result"] for e in self.state["attempts"]], ["slow", "skill", "skill"])
         self.assertIn("excel", self.state["skills"])
 
     def test_excel_shared_strings_sparse_columns_no_formulas_or_dtd(self):
@@ -286,12 +448,12 @@ class AutonomyTests(unittest.TestCase):
         app._apply_staged_update = Mock()
         app.on_close = Mock()
         app.staged_update_path = self.root / "staging" / "ISH.exe"
-        app.staged_update_version = "4.3.9"
+        app.staged_update_version = "4.3.10"
         app.staged_update_path.parent.mkdir()
         manifest = app.staged_update_path.parent / "build_manifest.json"
         manifest.write_bytes(b"ok")
-        url = "https://github.com/MrNike227/ISH/releases/download/v4.3.9/ISH.zip"
-        info = dict(version="4.3.9", package_url=url, checksum_url=url + ".sha256")
+        url = "https://github.com/MrNike227/ISH/releases/download/v4.3.10/ISH.zip"
+        info = dict(version="4.3.10", package_url=url, checksum_url=url + ".sha256")
         self.assertTrue(app._official_package(info))
         self.assertFalse(app._official_package(dict(info, package_url=url.replace("MrNike227", "Unknown"))))
         pending = app.staged_update_path, app.staged_update_version, hashlib.sha256(b"ok").hexdigest()
@@ -322,16 +484,17 @@ class AutonomyTests(unittest.TestCase):
         (source / "main.py").write_text("from context_engine import VALUE\n")
         proposal = json.dumps(dict(suggestions=[dict(title="Скорректировать значение", problem="Неверная константа",
                                                       current="VALUE = 1", proposed="VALUE = 2", benefit="Верный результат")]))
-        diff = ("--- a/context_engine.py\n+++ b/context_engine.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
-                "--- a/tests/test_context_engine.py\n+++ b/tests/test_context_engine.py\n@@ -1 +1 @@\n"
-                "-EXPECTED = 1\n+EXPECTED = 2\n")
+        plan = json.dumps(dict(proceed=True, plan="Обновить константу", contract="VALUE равна 2"))
+        code = "--- a/context_engine.py\n+++ b/context_engine.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
+        tests = ("--- a/tests/test_context_engine.py\n+++ b/tests/test_context_engine.py\n@@ -1 +1 @@\n"
+                 "-EXPECTED = 1\n+EXPECTED = 2\n")
         review = json.dumps(dict(approved=True, findings=[], summary="ok"))
         report = dict(sandboxed=True, passed=True, tests_run=3, tests_exit_code=0, failures=0, errors=0,
                       baseline=dict(passed=True, tests_run=3), performance=dict(count=2, percent=4, summary="ok"))
         folder = self.root / "Builds"
         with patch.object(sys, "frozen", True, create=True), patch.object(builds, "resource_path", return_value=source), \
                 patch.object(builds, "get_windows_sandbox_status", return_value={"ready": True}), \
-                patch.object(builds, "local_model", side_effect=[proposal, diff, review]) as model, \
+                patch.object(builds, "local_model", side_effect=[proposal, plan, code, tests, review]) as model, \
                 patch("background_developer.test_change_bundle", return_value=report) as test:
             result, _ = builds.develop(folder, "", self.root / "Updates", target, "Проверить константу", {}, lambda: False)
         self.assertIn("Проверить константу", model.call_args_list[0].args[1][-1]["content"])
@@ -348,14 +511,14 @@ class AutonomyTests(unittest.TestCase):
         app.config = dict(auto_update_check=True, install_root_dir=str(self.root), update_repo="MrNike227/ISH")
         app.autonomy = SimpleNamespace(options=dict(enabled=True, updates=True), running=False)
         app.update_status_var = Mock()
-        url = "https://github.com/MrNike227/ISH/releases/download/v4.3.9/ISH.zip"
-        info = dict(available=True, version="4.3.9", package_url=url, checksum_url=url + ".sha256")
+        url = "https://github.com/MrNike227/ISH/releases/download/v4.3.10/ISH.zip"
+        info = dict(available=True, version="4.3.10", package_url=url, checksum_url=url + ".sha256")
         with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(self.root / "App/ISH.exe")), \
                 patch("update_interface.threading.Thread") as thread:
             app._on_update_check(info)
             self.assertTrue(thread.call_args.kwargs["args"][0]["install_on_exit"])
             app._on_update_downloaded(dict(path=str(self.root / "staging" / "ISH.exe"),
-                                           version="4.3.9", manifest_digest="c" * 64))
+                                           version="4.3.10", manifest_digest="c" * 64))
             self.assertTrue(app._install_on_exit)
             app._update_window.display.call_args.kwargs["command"]()
             self.assertIsNone(app._install_on_exit)

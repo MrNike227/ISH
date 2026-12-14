@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import queue
 import tkinter as tk
 from tkinter import ttk
 import unittest
@@ -473,9 +474,9 @@ class InterfaceModuleTests(unittest.TestCase):
                 self.assertNotIn("from tkinter import messagebox", source)
                 self.assertNotIn("from tkinter import simpledialog", source)
         version = (root / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 3, 8, 0)", version)
-        self.assertIn("prodvers=(4, 3, 8, 0)", version)
-        self.assertIn("APP_VERSION = \"4.3.8\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
+        self.assertIn("filevers=(4, 3, 9, 0)", version)
+        self.assertIn("prodvers=(4, 3, 9, 0)", version)
+        self.assertIn("APP_VERSION = \"4.3.9\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
@@ -554,6 +555,14 @@ class InterfaceModuleTests(unittest.TestCase):
         app._refresh_research_list.assert_not_called()
         app.root.after.assert_not_called()
         app.style.configure.assert_not_called()
+
+    def test_ready_sandbox_does_not_offer_installation(self):
+        app = unittest.mock.Mock(_database_restore_in_progress=False, windows_sandbox_install_busy=False)
+        app.events = queue.Queue()
+        app.events.put(("windows_sandbox_status", dict(supported=True, installed=True, ready=True)))
+        chat_interface.ChatInterfaceMixin._process_events(app)
+        self.assertIn("Windows Sandbox готова", app.windows_sandbox_status_var.set.call_args.args[0])
+        app.sandbox_install_button.configure.assert_any_call(text="Проверить / восстановить Windows Sandbox")
 
     def test_section_titles_and_controls_fit_after_resizing(self):
         try:

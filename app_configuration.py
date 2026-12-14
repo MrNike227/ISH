@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "ISH"
-APP_VERSION = "4.3.8"
+APP_VERSION = "4.3.9"
 MAX_CONTEXT_MESSAGES = 32
 MAX_ATTACHMENT_CHARS = 40_000
 
@@ -169,8 +169,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "background_ram_limit_mb": 5120,
     "background_min_available_ram_mb": 8192,
     "background_cpu_limit_percent": 85,
+    "developer_analyst_model": "",
     "developer_architect_model": "",
     "developer_coder_model": "",
+    "developer_tester_model": "",
     "developer_reviewer_model": "",
 }
 

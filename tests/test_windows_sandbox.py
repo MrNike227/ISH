@@ -60,6 +60,54 @@ class WindowsSandboxTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "только в Windows"):
             request_windows_sandbox_install()
 
+    def _status(self, hypervisor="True", firmware="False", *, installed=True, marker=None, memory=8192, cores=4):
+        # Exercise the actual CIM output parser, without requiring Windows or elevation.
+        with tempfile.TemporaryDirectory() as temp:
+            system = Path(temp) / "System32"
+            system.mkdir()
+            powershell = system / "powershell.exe"
+            powershell.touch()
+            if installed:
+                (system / "WindowsSandbox.exe").touch()
+            output = (f"MOYA_HYPERVISOR={hypervisor}\nMOYA_MEM_MB={memory}\nMOYA_CORES={cores}\n"
+                      "MOYA_BOOT_TIME=2026-11-27T06:00:00Z\n")
+            if firmware is not None:
+                output += f"MOYA_VIRT={firmware}\n"
+            with patch.dict(os.environ, {"WINDIR": temp}), \
+                    patch("windows_sandbox._host_details", return_value={"supported": True, "disk_free_gb": 10}), \
+                    patch("windows_sandbox._powershell_path", return_value=powershell), \
+                    patch("windows_sandbox._read_install_state", return_value=marker), \
+                    patch("windows_sandbox.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=output)):
+                return get_windows_sandbox_status()
+
+    def test_running_hypervisor_takes_precedence_over_masked_firmware_flag(self):
+        for firmware in ("False", "", None, "True"):
+            with self.subTest(firmware=firmware):
+                status = self._status(firmware=firmware)
+                self.assertTrue(status["ready"], status["reason"])
+                self.assertTrue(status["virtualization_ready"])
+                self.assertNotIn("BIOS", status["reason"])
+
+    def test_bios_advice_requires_explicit_negative_signals(self):
+        for hypervisor, firmware, bios in [
+            ("False", "False", True), ("False", "True", False), ("False", "", False),
+            ("False", None, False), ("", "False", False), ("Unknown", "True", False),
+        ]:
+            with self.subTest(hypervisor=hypervisor, firmware=firmware):
+                status = self._status(hypervisor, firmware)
+                self.assertFalse(status["ready"])
+                self.assertEqual("BIOS" in status["reason"], bios, status["reason"])
+
+    def test_running_hypervisor_does_not_override_other_sandbox_requirements(self):
+        pending = dict(restart_required=True, boot_time="2026-11-27T06:00:00Z", state="EnablePending")
+        for options, message in [
+            (dict(installed=False), "не установлена"), (dict(marker=pending), "перезагружалась"),
+            (dict(memory=2048), "4 ГБ"), (dict(cores=1), "двух физических ядер"),
+        ]:
+            with self.subTest(options=options):
+                status = self._status(**options)
+                self.assertFalse(status["ready"])
+                self.assertIn(message, status["reason"])
 
     def test_status_check_does_not_call_admin_only_optional_feature_cmdlets(self):
         source = inspect.getsource(get_windows_sandbox_status)
