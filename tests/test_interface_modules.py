@@ -354,6 +354,83 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertIs(result["value"], False)
         dialog.destroy.assert_called_once_with()
 
+    def test_update_window_keeps_original_import_and_close_behavior(self):
+        from update_window import UpdateWindow
+        self.assertIs(update_interface.UpdateWindow, UpdateWindow)
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.root, app._update_window = root, None
+        window = app._get_update_window()
+        window.display("ИШ", "Загрузка", busy=True)
+        window.progress("download", 1, 4)
+        self.assertEqual(float(window.bar.cget("value")), 25)
+        window.close()
+        self.assertEqual(window.window.state(), "withdrawn")
+        self.assertIs(app._get_update_window(), window)
+        install = unittest.mock.Mock()
+        window.display("ИШ", "Готово", action="Установить", command=install)
+        window.primary.invoke()
+        install.assert_called_once_with()
+        window.close()
+        self.assertFalse(window.window.winfo_exists())
+        self.assertIsNone(app._update_window)
+
+    def test_workshop_has_one_task_field_and_separate_readonly_results(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        root.geometry("780x600")
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.root = root
+        app.pages = {"workshop": ttk.Frame(root)}
+        app.pages["workshop"].pack(fill="both", expand=True)
+        app._section_cards, app.purple_checkboxes = [], []
+        app.config = dict(app_configuration.DEFAULT_CONFIG)
+        app.colors = app._palette_for_name("Тёмная")
+        app.font_family = "Segoe UI"
+        app._refresh_skill_list = unittest.mock.Mock()
+        with unittest.mock.patch("ui_pages_interface.AutonomyController"):
+            app._build_workshop_page()
+        root.update()
+
+        def visible_fields(parent):
+            for child in parent.winfo_children():
+                if child.winfo_ismapped():
+                    if isinstance(child, (tk.Text, tk.Entry, ttk.Entry)) and str(child.cget("state")) == "normal":
+                        yield child
+                    yield from visible_fields(child)
+
+        self.assertEqual(list(visible_fields(root)), [app.improve_prompt_box])
+        self.assertEqual(app.improve_prompt_box.get("1.0", "end-1c"), "")
+        self.assertEqual(app.improve_file_mode.get(), "Авто")
+        self.assertFalse(app.improve_target_var.get())
+        app._assign_workshop_task("update_interface.py", "Проверь совместимость с main.py")
+        for tab in ("analysis", "changes"):
+            app.workshop_buttons[tab].invoke()
+            root.update()
+            self.assertFalse(list(visible_fields(root)))
+        self.assertFalse(app.patch_preview.winfo_ismapped())
+        app._set_patch_preview("diff", "update_interface.py")
+        root.update()
+        self.assertTrue(app.patch_preview.winfo_ismapped())
+        self.assertEqual(str(app.patch_preview.cget("state")), "disabled")
+        app.patch_edit.set(True)
+        app._toggle_patch_editor()
+        self.assertEqual(list(visible_fields(root)), [app.patch_preview])
+        app.workshop_buttons["task"].invoke()
+        root.update()
+        self.assertEqual(app.improve_target_var.get(), "update_interface.py")
+        self.assertIn("main.py", app.improve_prompt_box.get("1.0", "end"))
+        app.improve_file_mode.set("main.py")
+        app._file_mode_changed()
+        self.assertEqual(app.improve_target_var.get(), "main.py")
+
     def test_tab_groups_remember_edits_and_scroll_independently(self):
         try:
             root = tk.Tk()
@@ -584,7 +661,7 @@ class InterfaceModuleTests(unittest.TestCase):
         }
         self.assertEqual(
             owners,
-            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "project_review_ui.py", "ui_dialogs.py", "update_interface.py"},
+            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "project_review_ui.py", "ui_dialogs.py", "update_interface.py", "update_window.py"},
         )
         theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
         self.assertIn("def _apply_theme_to_open_windows(", theme)
@@ -614,7 +691,7 @@ class InterfaceModuleTests(unittest.TestCase):
             "ui_pages_interface.py", "chat_interface.py", "backup_interface.py",
             "cloud_interface.py", "memory_interface.py", "model_settings_interface.py",
             "plugin_interface.py", "research_interface.py", "self_improvement_interface.py",
-            "settings_interface.py", "update_interface.py", "voice_interface.py",
+            "settings_interface.py", "update_interface.py", "update_window.py", "voice_interface.py",
         )
         for name in ui_sources:
             source = (root / name).read_text(encoding="utf-8")

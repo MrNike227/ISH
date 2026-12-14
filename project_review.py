@@ -176,11 +176,23 @@ def check_dependencies(root: Path, warnings: list[str], inventory: dict | None =
 def review_project(project: Path, *, inventory: dict | None = None) -> dict[str, Any]:
     groups = defaultdict(list)
     sizes = {}
+    focus = {}
 
     def inspect_module(path: str, tree: ast.Module) -> None:
         if path.startswith("tests/") or Path(path).name.startswith("test_"):
             return
         sizes[path] = max((node.end_lineno for node in tree.body), default=0)
+        # A workshop diff may change one existing module and its paired test.
+        # Start with a concrete function containing several separable steps.
+        functions = []
+        for parent in tree.body:
+            members = parent.body if isinstance(parent, ast.ClassDef) else [parent]
+            for member in members:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and len(member.body) >= 3:
+                    owner = parent.name + "." if isinstance(parent, ast.ClassDef) else ""
+                    functions.append((len(member.body), owner + member.name))
+        if functions:
+            focus[path] = max(functions)[1]
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 key = _body_key(node)
@@ -208,10 +220,11 @@ def review_project(project: Path, *, inventory: dict | None = None) -> dict[str,
     for path in sorted(sizes, key=lambda p: (-sizes[p], p)):
         dependencies = graph.edges[path]
         consumers = graph.reverse.get(path, set())
-        if len(dependencies) >= 12 or sizes[path] >= 800:
+        if (len(dependencies) >= 12 or sizes[path] >= 800) and path in focus:
             suggest(path, "Разделение обязанностей",
                     f"В {path} около {sizes[path]} строк и {len(dependencies)} локальных импортов. "
-                    "Выдели одну группу связанных операций в модуль с узким интерфейсом. "
+                    f"Начни с {focus[path]}. Выдели одну группу связанных операций "
+                    "во вспомогательную функцию или метод в этом же файле. Сохрани внешний интерфейс. "
                     f"Проверь совместимость для прямых потребителей ({len(consumers)}).")
         if len(consumers) >= 4 and not any(p.startswith("tests/") for p in consumers):
             suggest(path, "Защита общего API",

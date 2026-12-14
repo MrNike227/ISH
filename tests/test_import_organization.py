@@ -62,6 +62,7 @@ class ImportOrganizationTests(unittest.TestCase):
         "settings_interface.py",
         "ui_components.py",
         "update_interface.py",
+        "update_window.py",
         "voice_interface.py",
         "app_configuration.py",
         "app_helpers.py",

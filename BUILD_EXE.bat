@@ -78,6 +78,7 @@ if errorlevel 1 goto failed
   --add-data "ui_components.py;source_project" ^
   --add-data "ui_dialogs.py;source_project" ^
   --add-data "update_interface.py;source_project" ^
+  --add-data "update_window.py;source_project" ^
   --add-data "voice_interface.py;source_project" ^
   --add-data "app_configuration.py;source_project" ^
   --add-data "app_helpers.py;source_project" ^
@@ -115,6 +116,7 @@ if errorlevel 1 goto failed
   --add-data "autonomous_development.py;source_project" ^
   --add-data "autonomous_build.py;source_project" ^
   --add-data "autonomy_interface.py;source_project" ^
+  --add-data "improvement_target.py;source_project" ^
   --add-data "project_review.py;source_project" ^
   --add-data "project_review_ui.py;source_project" ^
   --add-data "change_history.py;source_project" ^

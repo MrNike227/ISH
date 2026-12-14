@@ -1087,77 +1087,73 @@ class UIPageMixin:
         ttk.Label(voice, textvariable=self.voice_status_var, style="MutedPanel.TLabel", wraplength=740).grid(row=4, column=0, sticky="w", pady=(7, 0))
         ttk.Label(page, text="Распознавание речи отправляет аудиофрагмент в сервис Google Speech Recognition через интернет. Голоса Piper скачиваются один раз и озвучивают ответы локально. Системный голос Windows не требует загрузки. Микрофон остаётся выключенным, пока ты явно не разрешишь доступ.", style="Muted.TLabel", wraplength=740).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
+    def open_workshop_skills(self) -> None:
+        self.show_page("workshop")
+        self._show_workshop_tab("skills")
+
+    def _show_workshop_tab(self, key: str) -> None:
+        for name, host in self.workshop_tabs.items():
+            if name == key:
+                host.pack(fill="x")
+            else:
+                host.pack_forget()
+            style = "SectionNav.Active.TButton" if name == key else "SectionNav.TButton"
+            self.workshop_buttons[name].configure(style=style)
+        self.workshop_page_canvas.yview_moveto(0)
+
     def _build_workshop_page(self) -> None:
         page = self.pages["workshop"]
         page.columnconfigure(0, weight=1)
-        page.rowconfigure(1, weight=1)
+        page.rowconfigure(2, weight=1)
         ttk.Label(page, text="Навыки, плагины и развитие", style="PageTitle.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        navigation = WrappingRow(page, style="Main.TFrame", stretch=True)
+        navigation.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         canvas = ScrollCanvas(page, highlightthickness=0, borderwidth=0)
         scroll = ttk.Scrollbar(page, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
-        canvas.grid(row=1, column=0, sticky="nsew")
-        scroll.grid(row=1, column=1, sticky="ns")
+        canvas.grid(row=2, column=0, sticky="nsew")
+        scroll.grid(row=2, column=1, sticky="ns")
         self.workshop_page_canvas = canvas
         content = ttk.Frame(canvas, padding=(2, 2, 12, 18))
         window_id = canvas.create_window((0, 0), window=content, anchor="nw")
         content.bind("<Configure>", canvas.sync_region)
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window_id, width=e.width))
 
-        skills = self._make_section(content, text="Мои навыки", padding=12)
-        skills.pack(fill="x", pady=(0, 10))
-        ttk.Label(skills, text="Навык — это сохранённая инструкция, которую ИИ будет учитывать в будущих ответах.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
-        skill_list_frame = ttk.Frame(skills, style="Panel.TFrame")
-        skill_list_frame.pack(fill="x", pady=(8, 8))
-        skill_list_frame.columnconfigure(0, weight=1)
-        self.skill_list = tk.Listbox(
-            skill_list_frame, height=6, relief="flat", borderwidth=0,
-            highlightthickness=0, activestyle="none", font=(self.font_family, 10),
+        self.workshop_tabs = {}
+        self.workshop_buttons = {}
+        for key, label in (
+            ("task", "Задание"), ("analysis", "Анализ"), ("changes", "Изменения"),
+            ("roles", "Роли"), ("github", "GitHub"), ("skills", "Навыки и плагины"),
+            ("autonomy", "Автономия"), ("updates", "Обновления"),
+        ):
+            self.workshop_tabs[key] = ttk.Frame(content, style="Main.TFrame")
+            self.workshop_buttons[key] = ttk.Button(
+                navigation, text=label, width=0, command=lambda target=key: self._show_workshop_tab(target),
+            )
+        self.improve_status_var = tk.StringVar()
+        ttk.Label(page, textvariable=self.improve_status_var, style="Muted.TLabel", wraplength=860).grid(
+            row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0),
         )
-        skill_scroll = ttk.Scrollbar(skill_list_frame, orient="vertical", command=self.skill_list.yview)
-        self.skill_list.configure(yscrollcommand=skill_scroll.set)
-        self.skill_list.grid(row=0, column=0, sticky="nsew")
-        skill_scroll.grid(row=0, column=1, sticky="ns")
-        self._bind_nested_text_scrolling(self.skill_list, canvas)
-        self._bind_nested_text_scrolling(skill_scroll, canvas, text_widget=self.skill_list)
-        skill_actions = WrappingRow(skills)
-        skill_actions.pack(fill="x")
-        ttk.Button(skill_actions, text="＋ Создать навык", style="Accent.TButton", command=self.create_skill)
-        ttk.Button(skill_actions, text="Включить / выключить", command=self.toggle_selected_skill)
-        ttk.Button(skill_actions, text="Удалить", command=self.delete_selected_skill)
-        ttk.Button(skill_actions, text="Открыть папку навыков", command=lambda: self._open_local_folder(self.plugin_manager.skills_dir))
-
-        plugins = self._make_section(content, text="Python-плагины", padding=12)
-        plugins.pack(fill="x", pady=(0, 10))
-        ttk.Label(plugins, text="Плагины могут добавлять новые команды. Включай только код, который сам написал или внимательно проверил: Python-плагин не изолирован и получает права твоей учётной записи Windows.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
-        self.python_plugins_var = tk.BooleanVar(value=bool(self.config.get("plugins_enabled", False)))
-        self._make_checkbox(plugins, "Разрешить выполнение моих Python-плагинов", self.python_plugins_var, self._toggle_python_plugins, background_key="panel").pack(anchor="w", pady=(8, 4))
-        plugin_actions = WrappingRow(plugins)
-        plugin_actions.pack(fill="x")
-        ttk.Button(plugin_actions, text="Создать шаблон плагина", command=self.create_python_plugin)
-        ttk.Button(plugin_actions, text="Открыть папку плагинов", command=lambda: self._open_local_folder(self.plugin_manager.plugins_dir))
-        self.plugin_list_var = tk.StringVar(value="")
-        ttk.Label(plugins, textvariable=self.plugin_list_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
-
-        autonomous = self._make_section(content, text="Автономное развитие", padding=12)
-        autonomous.pack(fill="x", pady=(0, 10))
+        self._build_task_panel(self.workshop_tabs["task"], canvas)
+        self._build_analysis_panel(self.workshop_tabs["analysis"], canvas)
+        self._build_changes_panel(self.workshop_tabs["changes"], canvas)
+        self._build_development_settings()
+        self._build_skills_panel(self.workshop_tabs["skills"], canvas)
+        autonomous = self._make_section(self.workshop_tabs["autonomy"], text="Автономное развитие", padding=12)
+        autonomous.pack(fill="x")
         self.autonomy = AutonomyController(self, autonomous, canvas)
+        self._build_updates_panel(self.workshop_tabs["updates"])
+        self._show_workshop_tab("task")
+        self._refresh_skill_list()
 
-        self_dev = self._make_section(content, text="Саморазвитие и изменение собственного кода", padding=12)
-        self_dev.pack(fill="x", pady=(0, 10))
-        ttk.Label(self_dev, text="Опиши улучшение. Модель подготовит единый diff для выбранного Python-модуля и соответствующего tests/test_*.py. Пакет сохраняется вместе с тестами и проверяется в Windows Sandbox; изменения не применяются автоматически.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
-        self.improve_target_var = tk.StringVar(value="main.py")
-        target_row = ttk.Frame(self_dev, style="Panel.TFrame")
-        target_row.pack(fill="x", pady=(8, 4))
-        ttk.Label(target_row, text="Файл проекта", style="Panel.TLabel").pack(side="left", padx=(0, 8))
-        ttk.Combobox(target_row, textvariable=self.improve_target_var, state="readonly", values=editable_project_files(), width=38).pack(side="left")
-        review_actions = WrappingRow(self_dev)
-        review_actions.pack(fill="x", pady=(2, 4))
-        for label, section in (("Обзор проекта", "Связи модулей"), ("Поиск дубликатов", "Дубликаты"),
-                               ("Зависимости", "Зависимости"), ("Архитектура", "Архитектура"),
-                               ("Регрессионные тесты", "Регрессионные тесты"), ("История и откат", "История")):
-            ttk.Button(review_actions, text=label, command=lambda key=section: self.open_project_review(key))
-        self.improve_dependency_var = tk.StringVar(value="Связи модулей: будут проверены перед анализом.")
-        ttk.Label(self_dev, textvariable=self.improve_dependency_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(2, 6))
+    def _build_task_panel(self, host, canvas) -> None:
+        self_dev = self._make_section(host, text="Что нужно изменить?", padding=14)
+        self_dev.pack(fill="x")
+        ttk.Label(
+            self_dev, text="Опиши задачу своими словами. Можно указать имя функции или текст кнопки. "
+            "ИШ подберёт файл и подготовит изменения с тестами. Применение требует подтверждения.",
+            style="MutedPanel.TLabel", wraplength=860,
+        ).pack(anchor="w", pady=(0, 8))
         prompt_frame = ttk.Frame(self_dev, style="Panel.TFrame")
         prompt_frame.pack(fill="x", pady=(4, 2))
         self.improve_prompt_box = tk.Text(prompt_frame, height=4, wrap="word", relief="flat", borderwidth=0, highlightthickness=0, padx=9, pady=8, font=(self.font_family, 9))
@@ -1165,41 +1161,53 @@ class UIPageMixin:
         self.improve_prompt_box.configure(yscrollcommand=prompt_scroll.set)
         self.improve_prompt_box.pack(side="left", fill="both", expand=True)
         prompt_scroll.pack(side="right", fill="y")
-        self.improve_prompt_box.insert("1.0", "Например: добавь кнопку, которая экспортирует память в JSON.")
         self._install_text_clipboard_menu(self.improve_prompt_box)
         self._bind_nested_text_scrolling(self.improve_prompt_box, canvas)
         self._bind_nested_text_scrolling(prompt_scroll, canvas, text_widget=self.improve_prompt_box)
         prompt_actions = WrappingRow(self_dev)
         prompt_actions.pack(fill="x", pady=(0, 8))
+        ttk.Button(prompt_actions, text="Подготовить изменения", style="Accent.TButton",
+                   command=self.generate_improvement_patch)
         ttk.Button(prompt_actions, text="Копировать задание", command=self.copy_improvement_task)
         ttk.Button(prompt_actions, text="Вставить из буфера", command=self.paste_improvement_task)
-        developer_models = self._make_section(self_dev, text="Роли саморазвития", padding=8)
-        developer_models.pack(fill="x", pady=(0, 8))
-        ttk.Label(developer_models, text="Координатор ведёт задачу от анализа до проверки. Разработчик пишет код, "
-                  "тестировщик отдельно готовит тесты. Критик проверяет оба изменения, оценщик сравнивает результаты.",
-                  style="MutedPanel.TLabel", wraplength=860).pack(anchor="w")
-        ttk.Label(developer_models, text="Пустое поле использует модель из автоподбора или основную, если автоподбор выключен. "
-                  "Автономное развитие использует только локальные модели Ollama.",
-                  style="MutedPanel.TLabel", wraplength=860).pack(anchor="w", pady=(3, 0))
-        self.developer_model_vars = {}
-        role_row = WrappingRow(developer_models)
-        role_row.pack(fill="x", pady=(6, 0))
-        for role_key, role_label in MODEL_ROLES.items():
-            role_field = role_row.field(role_label)
-            variable = tk.StringVar(value=str(self.config.get(f"developer_{role_key}_model", "")))
-            self.developer_model_vars[role_key] = variable
-            ttk.Entry(role_field, textvariable=variable, width=17).pack(side="left", expand=True, fill="x")
-        ttk.Button(role_row, text="Сохранить модели", command=self.save_developer_models)
+
+        self.improve_target_var = tk.StringVar()
+        self.improve_file_mode = tk.StringVar(value="Авто")
+        self.improve_target_hint = tk.StringVar(value="ИШ найдёт файл по описанию задачи.")
+        self._build_target_selector(self_dev)
+        self.improve_prompt_box.edit_modified(False)
+        self.improve_prompt_box.bind("<<Modified>>", self._task_edited, add="+")
+
+    def _build_target_selector(self, host) -> None:
+        row = WrappingRow(host)
+        row.pack(fill="x", pady=(4, 2))
+        group = row.field("Файл проекта")
+        selector = ttk.Combobox(group, textvariable=self.improve_file_mode, state="readonly",
+                                values=["Авто", *editable_project_files()], width=30)
+        selector.pack(side="left")
+        selector.bind("<<ComboboxSelected>>", self._file_mode_changed)
+        ttk.Label(host, textvariable=self.improve_target_hint, style="MutedPanel.TLabel",
+                  wraplength=860).pack(anchor="w", pady=(2, 8))
+
+    def _build_analysis_panel(self, host, canvas) -> None:
+        self_dev = self._make_section(host, text="Анализ проекта", padding=12)
+        self_dev.pack(fill="x")
+        self._build_target_selector(self_dev)
+        review_actions = WrappingRow(self_dev)
+        review_actions.pack(fill="x", pady=(2, 4))
+        for label, section in (("Обзор проекта", "Связи модулей"), ("Поиск дубликатов", "Дубликаты"),
+                               ("Зависимости", "Зависимости"), ("Архитектура", "Архитектура"),
+                               ("Регрессионные тесты", "Регрессионные тесты"), ("История и откат", "История")):
+            ttk.Button(review_actions, text=label, command=lambda key=section: self.open_project_review(key))
+        self.improve_dependency_var = tk.StringVar(value="Связи модулей: будут проверены перед анализом.")
         self.improve_auto_var = tk.BooleanVar(value=bool(self.config.get("self_improve_auto_enabled", False)))
         self._make_checkbox(self_dev, "Автоанализ выбранного файла раз в сутки (без автоматического изменения кода)", self.improve_auto_var, self._toggle_auto_improvement, background_key="panel").pack(anchor="w", pady=(0, 6))
         analysis_actions = WrappingRow(self_dev)
         analysis_actions.pack(fill="x", pady=(0, 6))
-        ttk.Button(analysis_actions, text="Автоанализ выбранного файла", command=self.analyze_improvements)
+        ttk.Button(analysis_actions, text="Проверить файл", command=self.analyze_improvements)
         ttk.Button(analysis_actions, text="Копировать текст улучшения", command=self.copy_selected_improvement)
-        ttk.Button(analysis_actions, text="Подготовить diff выбранного предложения", style="Accent.TButton", command=self.prepare_selected_improvement)
+        ttk.Button(analysis_actions, text="Подготовить по предложению", style="Accent.TButton", command=self.prepare_selected_improvement)
         self.background_developer_button = ttk.Button(analysis_actions, text="Фоновый разработчик: создать и проверить", command=self.run_background_developer)
-        self.improve_status_var = tk.StringVar(value="Изменение кода требует подключения онлайн- или локальной модели.")
-        ttk.Label(self_dev, textvariable=self.improve_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(0, 6))
         improvement_panel = ttk.Frame(self_dev, style="Panel.TFrame")
         improvement_panel.pack(fill="both", expand=True, pady=(0, 6))
         improvement_panel.columnconfigure(0, weight=1, uniform="improvements")
@@ -1240,9 +1248,16 @@ class UIPageMixin:
         self._install_text_clipboard_menu(self.improvement_preview, readonly=True)
         self._bind_nested_text_scrolling(self.improvement_preview, canvas)
         self._bind_nested_text_scrolling(preview_scroll, canvas, text_widget=self.improvement_preview)
-        ttk.Button(self_dev, text="Подготовить diff по моему описанию", style="Accent.TButton", command=self.generate_improvement_patch).pack(anchor="w")
+        ttk.Label(self_dev, textvariable=self.improve_dependency_var, style="MutedPanel.TLabel",
+                  wraplength=860).pack(anchor="w", pady=(8, 0))
+
+    def _build_changes_panel(self, host, canvas) -> None:
+        self_dev = self._make_section(host, text="Предпросмотр изменений", padding=12)
+        self_dev.pack(fill="x")
+        self.patch_note = tk.StringVar(value="Здесь появится diff после подготовки изменений на вкладке «Задание».")
+        ttk.Label(self_dev, textvariable=self.patch_note, style="MutedPanel.TLabel",
+                  wraplength=860).pack(anchor="w")
         patch_frame = ttk.Frame(self_dev, style="Panel.TFrame")
-        patch_frame.pack(fill="both", expand=True, pady=(8, 6))
         patch_frame.rowconfigure(0, weight=1)
         patch_frame.columnconfigure(0, weight=1)
         self.patch_preview = tk.Text(patch_frame, height=12, wrap="none", relief="flat", borderwidth=0, highlightthickness=0, padx=9, pady=8, font=("Consolas", 9))
@@ -1254,6 +1269,12 @@ class UIPageMixin:
         patch_x.grid(row=1, column=0, sticky="ew")
         self._bind_nested_text_scrolling(self.patch_preview, canvas)
         self._bind_nested_text_scrolling(patch_y, canvas, text_widget=self.patch_preview)
+        self.patch_preview.configure(state="disabled")
+        self.patch_edit = tk.BooleanVar(value=False)
+        self.patch_edit_button = self._make_checkbox(
+            self_dev, "Редактировать diff вручную", self.patch_edit, self._toggle_patch_editor,
+        )
+        self.patch_edit_button.pack(anchor="w", pady=6)
         patch_actions = WrappingRow(self_dev)
         patch_actions.pack(fill="x")
         ttk.Button(patch_actions, text="Сохранить diff", command=self.save_patch_file)
@@ -1286,7 +1307,26 @@ class UIPageMixin:
         ttk.Button(delivery_actions, text="Создать Draft PR на GitHub", style="Accent.TButton", command=self.create_improvement_pr)
         ttk.Button(delivery_actions, text="Открыть Updates", command=self.open_updates_folder)
 
-        github_frame = self._make_section(self_dev, text="GitHub Draft PR — настройки", padding=8)
+    def _build_development_settings(self) -> None:
+        developer_models = self._make_section(self.workshop_tabs["roles"], text="Роли саморазвития", padding=8)
+        developer_models.pack(fill="x", pady=(0, 8))
+        ttk.Label(developer_models, text="Координатор ведёт задачу от анализа до проверки. Разработчик пишет код, "
+                  "тестировщик отдельно готовит тесты. Критик проверяет оба изменения, оценщик сравнивает результаты.",
+                  style="MutedPanel.TLabel", wraplength=860).pack(anchor="w")
+        ttk.Label(developer_models, text="Пустое поле использует модель из автоподбора или основную, если автоподбор выключен. "
+                  "Автономное развитие использует только локальные модели Ollama.",
+                  style="MutedPanel.TLabel", wraplength=860).pack(anchor="w", pady=(3, 0))
+        self.developer_model_vars = {}
+        role_row = WrappingRow(developer_models)
+        role_row.pack(fill="x", pady=(6, 0))
+        for role_key, role_label in MODEL_ROLES.items():
+            role_field = role_row.field(role_label)
+            variable = tk.StringVar(value=str(self.config.get(f"developer_{role_key}_model", "")))
+            self.developer_model_vars[role_key] = variable
+            ttk.Entry(role_field, textvariable=variable, width=17).pack(side="left", expand=True, fill="x")
+        ttk.Button(role_row, text="Сохранить модели", command=self.save_developer_models)
+
+        github_frame = self._make_section(self.workshop_tabs["github"], text="GitHub Draft PR — настройки", padding=8)
         github_frame.pack(fill="x", pady=(6, 6))
         github_row = ttk.Frame(github_frame, style="Panel.TFrame")
         github_row.pack(fill="x", pady=2)
@@ -1311,6 +1351,43 @@ class UIPageMixin:
             style="MutedPanel.TLabel", wraplength=860,
         ).pack(anchor="w", pady=(4, 0))
 
+    def _build_skills_panel(self, content, canvas) -> None:
+        skills = self._make_section(content, text="Мои навыки", padding=12)
+        skills.pack(fill="x", pady=(0, 10))
+        ttk.Label(skills, text="Навык — это сохранённая инструкция, которую ИИ будет учитывать в будущих ответах.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
+        skill_list_frame = ttk.Frame(skills, style="Panel.TFrame")
+        skill_list_frame.pack(fill="x", pady=(8, 8))
+        skill_list_frame.columnconfigure(0, weight=1)
+        self.skill_list = tk.Listbox(
+            skill_list_frame, height=6, relief="flat", borderwidth=0,
+            highlightthickness=0, activestyle="none", font=(self.font_family, 10),
+        )
+        skill_scroll = ttk.Scrollbar(skill_list_frame, orient="vertical", command=self.skill_list.yview)
+        self.skill_list.configure(yscrollcommand=skill_scroll.set)
+        self.skill_list.grid(row=0, column=0, sticky="nsew")
+        skill_scroll.grid(row=0, column=1, sticky="ns")
+        self._bind_nested_text_scrolling(self.skill_list, canvas)
+        self._bind_nested_text_scrolling(skill_scroll, canvas, text_widget=self.skill_list)
+        skill_actions = WrappingRow(skills)
+        skill_actions.pack(fill="x")
+        ttk.Button(skill_actions, text="＋ Создать навык", style="Accent.TButton", command=self.create_skill)
+        ttk.Button(skill_actions, text="Включить / выключить", command=self.toggle_selected_skill)
+        ttk.Button(skill_actions, text="Удалить", command=self.delete_selected_skill)
+        ttk.Button(skill_actions, text="Открыть папку навыков", command=lambda: self._open_local_folder(self.plugin_manager.skills_dir))
+
+        plugins = self._make_section(content, text="Python-плагины", padding=12)
+        plugins.pack(fill="x", pady=(0, 10))
+        ttk.Label(plugins, text="Плагины могут добавлять новые команды. Включай только код, который сам написал или внимательно проверил: Python-плагин не изолирован и получает права твоей учётной записи Windows.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
+        self.python_plugins_var = tk.BooleanVar(value=bool(self.config.get("plugins_enabled", False)))
+        self._make_checkbox(plugins, "Разрешить выполнение моих Python-плагинов", self.python_plugins_var, self._toggle_python_plugins, background_key="panel").pack(anchor="w", pady=(8, 4))
+        plugin_actions = WrappingRow(plugins)
+        plugin_actions.pack(fill="x")
+        ttk.Button(plugin_actions, text="Создать шаблон плагина", command=self.create_python_plugin)
+        ttk.Button(plugin_actions, text="Открыть папку плагинов", command=lambda: self._open_local_folder(self.plugin_manager.plugins_dir))
+        self.plugin_list_var = tk.StringVar(value="")
+        ttk.Label(plugins, textvariable=self.plugin_list_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
+
+    def _build_updates_panel(self, content) -> None:
         updates = self._make_section(content, text="Автоматические обновления", padding=12)
         updates.pack(fill="x", pady=(0, 10))
         ttk.Label(updates, text="Выбери корневую папку контейнера. Внутри будут две независимые папки: App — установленная программа, Updates — предложения самоанализа и подготовленные изменения. Обновлятор заменяет только App и не затрагивает Updates.", style="MutedPanel.TLabel", wraplength=880).pack(anchor="w")
@@ -1363,7 +1440,6 @@ class UIPageMixin:
             else "Укажи GitHub-репозиторий и сохрани настройки."
         ))
         ttk.Label(updates, textvariable=self.update_status_var, style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=(8, 0))
-        self._refresh_skill_list()
 
     def _build_research_page(self) -> None:
         page = self.pages["research"]

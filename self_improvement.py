@@ -20,7 +20,6 @@ EDITABLE_SUFFIXES = {".py"}
 
 MAX_MODEL_CONTEXT_CHARS = 90_000
 MAX_SELF_IMPROVEMENT_CONTEXT_CHARS = 22_000
-MAX_SINGLE_DEFINITION_CHARS = 36_000
 
 _PROMPT_STOP_WORDS = {
     "добавь", "добавить", "сделай", "сделать", "измени", "изменить", "улучши",
@@ -68,82 +67,36 @@ def build_model_source_context(
         # A project-wide review should not collapse to the one function whose
         # name happens to match a review keyword. Use the bounded symbol index.
         terms.clear()
-    symbol_rows: list[tuple[int, str]] = []
-    candidates: list[tuple[int, int, int, str, str]] = []
-    ui_request = any(
-        term in prompt.casefold()
-        for term in (
-            "кноп", "интерф", "страниц", "окно", "меню", "виджет",
-            "button", "widget", "page", "screen",
-        )
-    )
-
-    class_parents: dict[int, str] = {}
-    nested_function_ids: set[int] = set()
-    for parent in ast.walk(tree):
-        for child in ast.iter_child_nodes(parent):
-            if isinstance(parent, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                class_parents[id(child)] = parent.name
-            elif isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                nested_function_ids.add(id(child))
-
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        start = min([node.lineno] + [
-            decorator.lineno for decorator in getattr(node, "decorator_list", [])
-        ])
-        end = getattr(node, "end_lineno", None) or node.lineno
-        header = lines[node.lineno - 1].strip() if node.lineno <= len(lines) else node.name
-        owner = class_parents.get(id(node), "")
-        symbol_rows.append((
-            start,
-            f"{owner + '.' if owner else ''}{node.name} — {header[:180]}",
-        ))
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if id(node) in nested_function_ids or end - start > 1200:
-            continue
-        body = "".join(lines[start - 1:end])
-        lowered = body.casefold()
-        score = sum(1 for term in terms if term in lowered)
-        if node.name.casefold() in terms:
-            score += 5
-        if score:
-            candidates.append((score, start, end, node.name, body))
-
-    if not candidates and ui_request:
-        for node in ast.walk(tree):
+    # Prioritise named definitions over references, including names with underscores.
+    identifiers = set(re.findall(r"\b\w+(?:\.\w+)?\b", prompt.casefold()))
+    review = general_review or any(marker in prompt.casefold() for marker in (
+        "анализ", "аудит", "review", "саморазвит", "улучшен", "локальных импортов",
+        "unit-тест", "оцени влияние",
+    ))
+    ui_request = any(term in prompt.casefold() for term in (
+        "кноп", "интерф", "страниц", "окно", "меню", "виджет", "button", "widget", "page", "screen",
+    ))
+    index, candidates = [], []
+    for parent in tree.body:
+        members = parent.body if isinstance(parent, ast.ClassDef) else [parent]
+        owner = parent.name + "." if isinstance(parent, ast.ClassDef) else ""
+        for node in members:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            start = min([node.lineno] + [
-                decorator.lineno for decorator in getattr(node, "decorator_list", [])
-            ])
-            end = getattr(node, "end_lineno", None) or node.lineno
-            if id(node) in nested_function_ids:
-                continue
-            if node.name.startswith("_build_") or node.name in {"show_page", "refresh_ui"}:
-                body = "".join(lines[start - 1:end])
-                if len(body) <= MAX_SINGLE_DEFINITION_CHARS:
-                    candidates.append((1, start, end, node.name, body))
-
-    if not candidates and any(
-        marker in prompt.casefold()
-        for marker in ("анализ", "аудит", "review", "саморазвит", "улучшен")
-    ):
-        # General reviews have no single search keyword: select bounded functions.
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            if id(node) in nested_function_ids:
-                continue
-            start = min([node.lineno] + [
-                decorator.lineno for decorator in getattr(node, "decorator_list", [])
-            ])
-            end = getattr(node, "end_lineno", None) or node.lineno
+            start = min([node.lineno] + [decorator.lineno for decorator in node.decorator_list])
+            end = node.end_lineno or node.lineno
+            name = owner + node.name
+            index.append(f"{start}: {name} — {lines[node.lineno - 1].strip()[:180]}")
             body = "".join(lines[start - 1:end])
-            if body and len(body) <= MAX_SINGLE_DEFINITION_CHARS:
-                candidates.append((0, start, end, node.name, body))
+            lowered = body.casefold()
+            score = sum(1 for term in terms if term in lowered)
+            named = name.casefold() in identifiers or node.name.casefold() in identifiers
+            if named:
+                score += len(terms) + 1
+            if not score and ui_request and (node.name.startswith("_build_") or node.name in {"show_page", "refresh_ui"}):
+                score = 1
+            if score or review:
+                candidates.append((score, start, end, name, body, node))
 
     if not candidates:
         raise ValueError(
@@ -151,55 +104,77 @@ def build_model_source_context(
             "Опиши, на какой странице или в какой функции нужно сделать изменение."
         )
 
-    symbol_index = "\n".join(
-        f"{line}: {name}" for line, name in sorted(symbol_rows, key=lambda row: row[0])
+    fence = chr(96) * 3
+
+    def fragment(label, start, end):
+        text = "".join(lines[start - 1:end])
+        newline = "" if text.endswith("\n") else "\n"
+        return f"\n{label}, исходные строки {start}-{end}:\n{fence}python\n{text}{newline}{fence}"
+
+    header = (
+        "Файл больше лимита полного контекста. Ниже — точные фрагменты исходника.\n"
+        "Меняй только показанные фрагменты. В заголовках @@ используй исходные номера строк."
     )
-    symbol_index_limit = min(18_000, max(1_200, max_chars // 5))
-    if len(symbol_index) > symbol_index_limit:
-        symbol_index = symbol_index[:symbol_index_limit - 300] + "\n… список сокращён"
-    parts = [
-        "Файл больше лимита полного контекста. Ниже — индекс и точные фрагменты исходника.",
-        "Номера строк в заголовках диапазонов — реальные номера строк файла; не добавляй их в сам diff.",
-        "Меняй только показанные фрагменты. В заголовках @@ используй исходные номера строк.",
-        "\nИндекс функций и методов:\n" + symbol_index,
-    ]
-
-    for node in tree.body:
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            start = node.lineno
-            end = getattr(node, "end_lineno", None) or start
-            import_text = "".join(lines[start - 1:end])
-            parts.append(
-                f"\nИмпорт, исходные строки {start}-{end}:\n@@FENCE@@python\n"
-                + import_text
-                + ("" if import_text.endswith("\n") else "\n")
-                + "@@FENCE@@"
-            )
-
-    used = sum(len(part) for part in parts)
-    selected = 0
-    for _score, start, end, name, body in sorted(
+    # Reserve space for the actual code first. Long import lists and the symbol
+    # index are optional, and each separator counts towards the same limit.
+    remaining = max_chars - len(header)
+    metadata_reserve = min(3_000, max_chars // 5)
+    blocks = []
+    for score, start, end, name, body, node in sorted(
         candidates, key=lambda item: (-item[0], len(item[4]), item[1])
     ):
-        block = (
-            f"\nФрагмент {name}, исходные строки {start}-{end}:\n"
-            f"@@FENCE@@python\n{body}"
-            + ("" if body.endswith("\n") else "\n")
-            + "@@FENCE@@"
-        )
-        if used + len(block) > max_chars:
-            continue
-        parts.append(block)
-        used += len(block)
-        selected += 1
-    if not selected:
-        raise ValueError(
-            "Нужный раздел файла слишком большой для безопасной отправки. "
-            "Выбери более узкий модуль или уточни, какую функцию изменить."
-        )
-    fence = chr(96) * 3
-    return "\n".join(parts).replace("@@FENCE@@", fence)
+        block = fragment("Фрагмент " + name, start, end)
+        if len(block) + 1 > remaining and not blocks:
+            # Show only complete adjacent statements in a very large method.
+            # Anchor on the best matching statement (first for general review).
+            spans = [(item.lineno, item.end_lineno or item.lineno) for item in node.body]
 
+            def relevance(span):
+                text = "".join(lines[span[0] - 1:span[1]]).casefold()
+                return sum(1 for term in terms if term in text)
+
+            anchor = max(range(len(spans)), key=lambda i: relevance(spans[i]))
+            first, last = spans[anchor]
+            limit = remaining - len(name) - 120
+            space = limit - sum(map(len, lines[first - 1:last]))
+            if space < 0:
+                if score > len(terms):
+                    break
+                continue
+            for lower, _ in reversed(spans[:anchor]):
+                cost = sum(map(len, lines[lower - 1:first - 1]))
+                if cost > space:
+                    break
+                first, space = lower, space - cost
+            if first == spans[0][0] and sum(map(len, lines[start - 1:first - 1])) <= space:
+                space -= sum(map(len, lines[start - 1:first - 1]))
+                first = start
+            for _, upper in spans[anchor + 1:]:
+                cost = sum(map(len, lines[last:upper]))
+                if cost > space:
+                    break
+                last, space = upper, space - cost
+            block = fragment("Часть функции " + name, first, last)
+        if len(block) + 1 <= remaining - (metadata_reserve if blocks else 0):
+            blocks.append(block)
+            remaining -= len(block) + 1
+    if not blocks:
+        raise ValueError(
+            "Даже одна подходящая операция слишком велика для безопасной отправки. "
+            "Уточни имя функции или выбери более узкий модуль."
+        )
+
+    parts = [header]
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            block = fragment("Импорт", node.lineno, node.end_lineno or node.lineno)
+            if len(block) + 1 <= remaining:
+                parts.append(block)
+                remaining -= len(block) + 1
+    if remaining > 80:
+        symbols = "\nИндекс функций и методов:\n" + "\n".join(index)
+        parts.append(symbols[:min(18_000, max_chars // 5, remaining - 1)])
+    return "\n".join(parts + blocks)
 
 
 def project_dir() -> Path:

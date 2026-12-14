@@ -951,6 +951,12 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self.voice_start_button.configure(state="normal" if bool(self.config.get("microphone_enabled", False)) else "disabled")
                     self.voice_status_var.set(str(payload))
                     self._set_status("Голосовой ввод остановлен или не выполнен")
+                elif event == "improvement_target":
+                    self._target_found(*payload)
+                elif event == "improvement_dependencies":
+                    target, report = payload
+                    if self.improve_target_var.get() == target:
+                        self.improve_dependency_var.set(report)
                 elif event == "improvement_analysis":
                     self.improvement_analysis_busy = False
                     if len(payload) >= 4:
@@ -1053,8 +1059,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
                         patch_value, patch_target = payload, str(self.improve_target_var.get()).strip()
                     self.pending_patch_text = str(patch_value)
                     self.pending_patch_target = patch_target
-                    self.patch_preview.delete("1.0", "end")
-                    self.patch_preview.insert("1.0", self.pending_patch_text)
+                    self._set_patch_preview(self.pending_patch_text, patch_target)
+                    if any(self.workshop_tabs[key].winfo_ismapped() for key in ("task", "analysis")):
+                        self._show_workshop_tab("changes")
                     if patch_target and patch_target != str(self.improve_target_var.get()).strip():
                         self.improve_status_var.set(
                             f"Diff подготовлен для {patch_target}. Выбери этот файл перед сохранением или отправкой."
@@ -1065,6 +1072,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     self.improvement_patch_busy = False
                     error_value = payload[0] if isinstance(payload, (tuple, list)) and payload else payload
                     self.improve_status_var.set(str(error_value))
+                    self.patch_note.set("Не удалось подготовить изменения. Проверь задание и выбранный файл.")
                     messagebox.showerror("Саморазвитие", str(error_value))
                 elif event == "windows_sandbox_status":
                     self.windows_sandbox_status_busy = False

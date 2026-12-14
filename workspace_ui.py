@@ -105,7 +105,7 @@ class WorkspaceView:
         bar = row(plugins)
         button(bar, "Создать навык", self.app.create_skill)
         button(bar, "Шаблон Python", self.app.create_python_plugin)
-        button(bar, "Управление", lambda: app.show_page("workshop"))
+        button(bar, "Управление", lambda: app.open_workshop_skills())
         ttk.Label(plugins, text="Расширения Python требуют общего разрешения в «Навыках». "
             "Включай только проверенные файлы.", wraplength=500).pack(anchor="w", pady=6)
         self.refresh()

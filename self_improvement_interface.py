@@ -21,6 +21,7 @@ from github_pr import (
     find_matching_tested_proposal_bundle,
 )
 from improvement_delivery import load_chat_improvement_ideas, save_multi_change_bundle
+from improvement_target import TargetChoice, find_improvement_target
 from improvement_testing import test_change_bundle
 from improvement_verification import (
     parse_model_change_proposals,
@@ -45,6 +46,7 @@ from self_improvement import (
     apply_multi_file_unified_diff,
     build_model_source_context,
     build_multi_file_repair_context,
+    editable_project_files,
     editable_test_files,
     generate_validated_multi_file_unified_diff,
     MAX_SELF_IMPROVEMENT_CONTEXT_CHARS,
@@ -65,7 +67,110 @@ from windows_sandbox import (
 
 class SelfImprovementInterfaceMixin:
     # Review-first self-improvement. The model only proposes a patch; user approves it.
+    def _file_mode_changed(self, _event=None) -> None:
+        self._target_request = None
+        self._generate_after_search = False
+        mode = self.improve_file_mode.get()
+        self.improve_target_var.set("" if mode == "Авто" else mode)
+        self.improve_dependency_var.set("Связи модулей будут проверены перед анализом.")
+        if mode == "Авто":
+            self._schedule_target_search()
+        else:
+            self.improve_target_hint.set(f"Выбран вручную · {mode}")
+
+    def _assign_workshop_task(self, path: str, prompt: str) -> None:
+        """Keep the original owner when a verified finding also names consumers."""
+        self._target_request = None
+        self._generate_after_search = False
+        self.improve_file_mode.set("Авто")
+        self.improve_target_var.set(path)
+        self._resolved_prompt = prompt.strip()
+        self.improve_target_hint.set(f"{path} · Файл указан в предложении ИШ.")
+        self.improve_dependency_var.set("Связи модулей будут проверены перед анализом.")
+        self.improve_prompt_box.delete("1.0", "end")
+        self.improve_prompt_box.insert("1.0", prompt)
+
+    def _task_edited(self, _event=None) -> None:
+        if not self.improve_prompt_box.edit_modified():
+            return
+        self.improve_prompt_box.edit_modified(False)
+        if self.improve_file_mode.get() != "Авто":
+            return
+        prompt = self.improve_prompt_box.get("1.0", "end-1c").strip()
+        if prompt != getattr(self, "_resolved_prompt", None) and prompt != getattr(self, "_target_request", None):
+            self._schedule_target_search()
+
+    def _schedule_target_search(self, *, generate=False) -> None:
+        prompt = self.improve_prompt_box.get("1.0", "end-1c").strip()
+        if prompt and prompt == getattr(self, "_target_request", None):
+            self._generate_after_search |= generate
+            return
+        self._generate_after_search = generate
+        if getattr(self, "_target_timer", None):
+            self.root.after_cancel(self._target_timer)
+            self._target_timer = None
+        self._resolved_prompt = None
+        self._target_request = prompt
+        self.improve_target_var.set("")
+        self.improve_dependency_var.set("Связи модулей будут проверены перед анализом.")
+        if not prompt:
+            self.improve_target_hint.set("Опиши задачу или выбери файл вручную.")
+            return
+        self.improve_target_hint.set("Ищу файл в исходниках проекта…")
+
+        def search():
+            try:
+                choice = find_improvement_target(prompt)
+            except (OSError, ValueError, RuntimeError):
+                choice = TargetChoice("", "Не удалось прочитать проект. Выбери файл вручную.")
+            self.events.put(("improvement_target", (prompt, choice)))
+
+        def start():
+            self._target_timer = None
+            if self._target_request == prompt:
+                threading.Thread(target=search, daemon=True, name="ISHFileSearch").start()
+
+        self._target_timer = self.root.after(0 if generate else 450, start)
+
+    def _target_found(self, prompt, choice: TargetChoice) -> None:
+        if (prompt != getattr(self, "_target_request", None) or self.improve_file_mode.get() != "Авто"
+                or prompt != self.improve_prompt_box.get("1.0", "end-1c").strip()):
+            return
+        self._target_request = None
+        self._resolved_prompt = prompt
+        self.improve_target_var.set(choice.path)
+        hint = f"{choice.path} · {choice.reason}" if choice.path else choice.reason
+        if choice.alternatives:
+            hint += " " + ", ".join(choice.alternatives)
+        self.improve_target_hint.set(hint)
+        generate = self._generate_after_search
+        self._generate_after_search = False
+        if generate and choice.path:
+            self.generate_improvement_patch()
+
+    def _set_patch_preview(self, text: str, target: str) -> None:
+        self.patch_preview.configure(state="normal")
+        self.patch_preview.delete("1.0", "end")
+        self.patch_preview.insert("1.0", text)
+        self.patch_preview.configure(state="disabled")
+        if hasattr(self, "patch_edit"):
+            self.patch_edit.set(False)
+            self._toggle_patch_editor()
+            self.patch_note.set(f"Файл · {target}" if text else f"Подготовка изменений · {target}")
+
+    def _toggle_patch_editor(self) -> None:
+        edit = self.patch_edit.get()
+        self.patch_preview.configure(state="normal" if edit else "disabled")
+        frame = self.patch_preview.master
+        if edit or self.patch_preview.get("1.0", "end-1c").strip():
+            frame.pack(fill="both", expand=True, pady=(8, 6), before=self.patch_edit_button)
+        else:
+            frame.pack_forget()
+
     def open_project_review(self, section: str = "Связи модулей") -> None:
+        if section == "Регрессионные тесты" and not self.improve_target_var.get():
+            self.improve_status_var.set("Для регрессионных тестов выбери файл или опиши задачу на вкладке «Задание».")
+            return
         review = getattr(self, "_project_review", None)
         if review and review.window.winfo_exists():
             review.window.lift()
@@ -340,6 +445,8 @@ class SelfImprovementInterfaceMixin:
         relative = self.improve_target_var.get().strip()
         project = project_dir()
         target = (project / relative).resolve()
+        if not relative and silent:
+            return
         if not relative or project not in target.parents or not target.is_file() or target.suffix.lower() != ".py":
             error = "Выбери Python-файл проекта."
             self.improve_status_var.set(error)
@@ -714,8 +821,7 @@ class SelfImprovementInterfaceMixin:
             "Сделай минимальное изменение, обязательно реализуй регрессионный тест "
             "для указанного сценария и сохрани совместимость."
         )
-        self.improve_prompt_box.delete("1.0", "end")
-        self.improve_prompt_box.insert("1.0", prompt)
+        self._assign_workshop_task(selected_target, prompt)
         self.generate_improvement_patch()
 
     def _proposal_sources_for_target(self, project: Path, relative: str) -> dict[str, str | None]:
@@ -744,8 +850,15 @@ class SelfImprovementInterfaceMixin:
     def generate_improvement_patch(self) -> None:
         relative = self.improve_target_var.get().strip()
         prompt_text = self.improve_prompt_box.get("1.0", "end").strip()
-        if not relative or not prompt_text:
-            messagebox.showwarning("Саморазвитие", "Выбери файл проекта и опиши желаемое улучшение.")
+        if not prompt_text:
+            messagebox.showwarning("Саморазвитие", "Опиши, что нужно изменить.")
+            return
+        mode = getattr(self, "improve_file_mode", None)
+        if mode is not None and mode.get() == "Авто" and prompt_text != getattr(self, "_resolved_prompt", None):
+            self._schedule_target_search(generate=True)
+            return
+        if not relative:
+            self.improve_status_var.set("Уточни описание или выбери файл в списке «Файл проекта».")
             return
         if (
             bool(getattr(self, "improvement_analysis_busy", False))
@@ -760,6 +873,8 @@ class SelfImprovementInterfaceMixin:
             return
         project = project_dir()
         try:
+            if mode is not None and relative not in editable_project_files():
+                raise ValueError(f"{relative} недоступен для изменения. Выбери другой файл проекта.")
             sources = self._proposal_sources_for_target(project, relative)
             pending_verified = getattr(self, "_pending_verified_suggestion", None)
             if isinstance(pending_verified, dict):
@@ -775,70 +890,94 @@ class SelfImprovementInterfaceMixin:
                         "Исходник изменился после проверки. Diff не будет создан. "
                         + verification_reason + " Запусти анализ заново."
                     )
-            dependency_analysis = analyze_module_dependencies(project, relative)
-            dependency_report = format_dependency_report(dependency_analysis)
-            architecture_index = build_project_architecture_index(project)
-            architecture_context = format_project_architecture_index(
-                architecture_index, max_chars=6500,
-            )
-            architecture_intelligence = build_architecture_intelligence_context(
-                project, relative, max_chars=5200,
-            )
-            try:
-                knowledge_status = refresh_architecture_knowledge(
-                    self._updates_directory(), project, architecture_index,
-                )
-                knowledge_lessons = format_recent_architecture_lessons(
-                    self._updates_directory(), limit=5,
-                )
-            except (OSError, ValueError):
-                knowledge_status = {}
-                knowledge_lessons = ""
-            changed_files = (
-                list(knowledge_status.get("added_files", []))
-                + list(knowledge_status.get("changed_files", []))
-                + list(knowledge_status.get("removed_files", []))
-            )
-            if changed_files:
-                architecture_context += (
-                    "\n\nИЗМЕНЕНИЯ СТРУКТУРЫ С ПРЕДЫДУЩЕГО СКАНИРОВАНИЯ: "
-                    + ", ".join(str(item) for item in changed_files[:20])
-                )
-            architecture_context += "\n\n" + architecture_intelligence
-            if knowledge_lessons:
-                architecture_context += "\n\n" + knowledge_lessons
-            dependency_context = build_dependency_context(
-                project, dependency_analysis, prompt=prompt_text,
-                max_chars=int(MAX_SELF_IMPROVEMENT_CONTEXT_CHARS * 0.20),
-            )
-            if hasattr(self, "improve_dependency_var"):
-                self.improve_dependency_var.set(dependency_report)
-            source_context = build_model_source_context(
-                sources[relative] or "", prompt_text,
-                max_chars=int(MAX_SELF_IMPROVEMENT_CONTEXT_CHARS * 0.54),
-            )
-            test_relative = related_test_path(relative)
-            test_source = sources[test_relative]
-            if test_source is None:
-                test_context = (
-                    f"Файл тестов {test_relative} пока не существует. "
-                    "Создай его новым файлом через заголовок --- /dev/null и +++ b/путь."
-                )
-            else:
-                test_context = build_model_source_context(
-                    test_source,
-                    f"Подготовь/обнови unit-тесты для изменения {relative}",
-                    max_chars=int(MAX_SELF_IMPROVEMENT_CONTEXT_CHARS * 0.20),
-                )
         except (OSError, UnicodeError, ValueError) as exc:
-            messagebox.showerror("Саморазвитие", f"Не удалось подготовить исходники и тесты: {exc}")
+            messagebox.showerror("Саморазвитие", f"Не удалось подготовить {relative} и тесты. {exc}")
             return
 
         self.improvement_patch_busy = True
         self.pending_patch_text = ""
         self.pending_patch_target = relative
-        self.improve_status_var.set("Разработчик · готовлю изменение программы…")
-        self.patch_preview.delete("1.0", "end")
+        self.improve_status_var.set(f"Разработчик · готовлю изменения для {relative}…")
+        self._set_patch_preview("", relative)
+
+        def worker() -> None:
+            try:
+                messages, source_context, test_context = self._patch_context(project, relative, sources, prompt_text)
+                test_relative = related_test_path(relative)
+                test_source = sources[test_relative]
+
+                def ask(prompt_messages, attempt):
+                    return self._current_model_call(prompt_messages, generation_attempt=attempt)
+
+                code_patch = generate_validated_multi_file_unified_diff(
+                    {relative: sources[relative]}, messages, ask, max_attempts=3,
+                )
+                self.events.put(("development_progress", "Тестировщик · готовлю независимые проверки…"))
+                test_patch = generate_test_patch(
+                    {test_relative: test_source}, relative, prompt_text, source_context, test_context, ask,
+                )
+                diff = add_regression_tests(sources, code_patch + test_patch, relative)
+                self.events.put(("patch_generated", (diff, relative)))
+            except Exception as exc:
+                self.events.put(("patch_error", (f"{relative} · {exc}", relative)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _patch_context(self, project: Path, relative: str, sources: dict, prompt_text: str):
+        """Read the architecture and build both prompts off the Tk thread."""
+        dependency_analysis = analyze_module_dependencies(project, relative)
+        dependency_report = format_dependency_report(dependency_analysis)
+        architecture_index = build_project_architecture_index(project)
+        architecture_context = format_project_architecture_index(
+            architecture_index, max_chars=6500,
+        )
+        architecture_intelligence = build_architecture_intelligence_context(
+            project, relative, max_chars=5200,
+        )
+        try:
+            knowledge_status = refresh_architecture_knowledge(
+                self._updates_directory(), project, architecture_index,
+            )
+            knowledge_lessons = format_recent_architecture_lessons(
+                self._updates_directory(), limit=5,
+            )
+        except (OSError, ValueError):
+            knowledge_status = {}
+            knowledge_lessons = ""
+        changed_files = (
+            list(knowledge_status.get("added_files", []))
+            + list(knowledge_status.get("changed_files", []))
+            + list(knowledge_status.get("removed_files", []))
+        )
+        if changed_files:
+            architecture_context += (
+                "\n\nИЗМЕНЕНИЯ СТРУКТУРЫ С ПРЕДЫДУЩЕГО СКАНИРОВАНИЯ: "
+                + ", ".join(str(item) for item in changed_files[:20])
+            )
+        architecture_context += "\n\n" + architecture_intelligence
+        if knowledge_lessons:
+            architecture_context += "\n\n" + knowledge_lessons
+        dependency_context = build_dependency_context(
+            project, dependency_analysis, prompt=prompt_text,
+            max_chars=int(MAX_SELF_IMPROVEMENT_CONTEXT_CHARS * 0.20),
+        )
+        self.events.put(("improvement_dependencies", (relative, dependency_report)))
+        source_context = build_model_source_context(
+            sources[relative] or "", prompt_text,
+            max_chars=int(MAX_SELF_IMPROVEMENT_CONTEXT_CHARS * 0.54),
+        )
+        test_relative = related_test_path(relative)
+        test_source = sources[test_relative]
+        if test_source is None:
+            test_context = (
+                f"Файл тестов {test_relative} пока не существует. "
+                "Создай его новым файлом через заголовок --- /dev/null и +++ b/путь."
+            )
+        else:
+            test_context = build_model_source_context(
+                test_source,
+                f"Подготовь/обнови unit-тесты для изменения {relative}",
+                max_chars=int(MAX_SELF_IMPROVEMENT_CONTEXT_CHARS * 0.20),
+            )
         system = role_prompt("coder",
             "Подготовь unified diff только для выбранного Python-модуля. Тесты пишет отдельный тестировщик. "
             "Проверь параметры, возвраты, чтение и запись состояния, побочные эффекты и вызывающие места. "
@@ -870,24 +1009,7 @@ class SelfImprovementInterfaceMixin:
             "Верни только diff выбранного модуля."
         )
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-
-        def worker() -> None:
-            try:
-                def ask(prompt_messages, attempt):
-                    return self._current_model_call(prompt_messages, generation_attempt=attempt)
-
-                code_patch = generate_validated_multi_file_unified_diff(
-                    {relative: sources[relative]}, messages, ask, max_attempts=3,
-                )
-                self.events.put(("development_progress", "Тестировщик · готовлю независимые проверки…"))
-                test_patch = generate_test_patch(
-                    {test_relative: test_source}, relative, prompt_text, source_context, test_context, ask,
-                )
-                diff = add_regression_tests(sources, code_patch + test_patch, relative)
-                self.events.put(("patch_generated", (diff, relative)))
-            except Exception as exc:
-                self.events.put(("patch_error", (str(exc), relative)))
-        threading.Thread(target=worker, daemon=True).start()
+        return messages, source_context, test_context
 
     def save_patch_file(self) -> None:
         patch = self.patch_preview.get("1.0", "end").strip()
@@ -930,7 +1052,7 @@ class SelfImprovementInterfaceMixin:
                 }
                 for path in sources
             ]
-            title = self.improve_prompt_box.get("1.0", "end").strip().splitlines()[0][:180] or "Предложение саморазвития"
+            title = self.improve_prompt_box.get("1.0", "end").strip().partition("\n")[0][:180] or "Предложение саморазвития"
             bundle = save_multi_change_bundle(
                 self._updates_directory(), changes, patch,
                 title=title, version=APP_VERSION,
