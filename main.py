@@ -412,7 +412,8 @@ def _packaged_startup_smoke_test() -> int:
         workspace = prepare_source_workspace()
         for module in ("main.py", "ai_router.py", "architecture_knowledge.py", "workspace_store.py", "chat_tools.py",
                        "autonomous_skills.py", "autonomous_build.py", "autonomous_development.py", "autonomy_interface.py",
-                       "development_roles.py", "evolution_memory.py", "ollama_profile.py", "ollama_storage.py"):
+                       "development_roles.py", "evolution_memory.py", "ollama_profile.py", "ollama_storage.py",
+                       "improvement_target.py", "update_window.py"):
             if not (workspace / module).is_file():
                 raise RuntimeError(f"Missing packaged source file: {module}")
 

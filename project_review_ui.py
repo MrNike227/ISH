@@ -269,9 +269,11 @@ class ProjectReviewWindow:
                         "Задание", "Заменить текущее описание выбранным предложением?", parent=self.window,
                     ):
                         return
-                    prompt.delete("1.0", "end")
-                    prompt.insert("1.0", entry.detail)
-                self.app.improve_target_var.set(entry.target)
+                    self.app._assign_workshop_task(entry.target, entry.detail)
+                else:
+                    self.app.improve_file_mode.set(entry.target)
+                    self.app._file_mode_changed()
+                self.app._show_workshop_tab("task")
                 self.app._pending_verified_suggestion = None
                 self.window.destroy()
         except (OSError, ValueError, RuntimeError) as exc:

@@ -377,6 +377,7 @@ class AutonomyController:
 
     def command(self, prompt):
         self.app.show_page("workshop")
+        self.app._show_workshop_tab("autonomy")
         self.app.root.update_idletasks()
         offset = max(self.section.winfo_y(), self.output.winfo_rooty() - self.section.master.winfo_rooty() - 150)
         self.canvas.yview_moveto(offset / max(1, self.section.master.winfo_height()))

@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-echo Building ISH 4.4.0 onedir Windows application...
+echo Building ISH 4.4.1 onedir Windows application...
 
 if defined MOYA_BUILD_PYTHON (
   set "PY=%MOYA_BUILD_PYTHON%"
@@ -78,6 +78,7 @@ if errorlevel 1 goto failed
   --add-data "ui_components.py;source_project" ^
   --add-data "ui_dialogs.py;source_project" ^
   --add-data "update_interface.py;source_project" ^
+  --add-data "update_window.py;source_project" ^
   --add-data "voice_interface.py;source_project" ^
   --add-data "app_configuration.py;source_project" ^
   --add-data "app_helpers.py;source_project" ^
@@ -115,6 +116,7 @@ if errorlevel 1 goto failed
   --add-data "autonomous_development.py;source_project" ^
   --add-data "autonomous_build.py;source_project" ^
   --add-data "autonomy_interface.py;source_project" ^
+  --add-data "improvement_target.py;source_project" ^
   --add-data "project_review.py;source_project" ^
   --add-data "project_review_ui.py;source_project" ^
   --add-data "change_history.py;source_project" ^
@@ -156,6 +158,7 @@ if errorlevel 1 goto failed
   --add-data "PLAN_4.3.8_RU.md;source_project" ^
   --add-data "PLAN_4.3.9_RU.md;source_project" ^
   --add-data "PLAN_4.4.0_RU.md;source_project" ^
+  --add-data "PLAN_4.4.1_RU.md;source_project" ^
   --add-data "licenses\APACHE-2.0.txt;source_project\licenses" ^
   --add-data "LICENSE.txt;source_project" ^
   --add-data "THIRD_PARTY_NOTICES.md;source_project" ^
@@ -195,9 +198,9 @@ if errorlevel 1 goto dependency_failed
 if errorlevel 1 goto crypto_bundle_failed
 %PY% -c "import shutil; shutil.copy2('TEST_WINDOWS10.ps1', 'dist/ISH/TEST_WINDOWS10.ps1')"
 if errorlevel 1 goto failed
-%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.4.0
+%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.4.1
 if errorlevel 1 goto failed
-%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.4.0')"
+%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.4.1')"
 if errorlevel 1 goto failed
 
 echo.

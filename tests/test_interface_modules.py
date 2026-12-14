@@ -273,6 +273,164 @@ class InterfaceModuleTests(unittest.TestCase):
         self.assertEqual(app._on_global_mousewheel(event), "break")
         canvas.scroll_wheel.assert_called_once_with(event)
 
+    def test_clipboard_menu_keeps_field_commands_and_pointer_position(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        app = main.ISHApp.__new__(main.ISHApp)
+        app._form_entry(root, "Модель", tk.StringVar(master=root))
+        entry = next(child for child in root.winfo_children() if isinstance(child, ttk.Entry))
+        prompt, preview = tk.Text(root, height=2), tk.Text(root, height=2, state="disabled")
+        for field in (prompt, preview):
+            field.pack()
+            app._install_text_clipboard_menu(field, readonly=field is preview)
+        root.update()
+        for field in (entry, prompt, preview):
+            with self.subTest(field=str(field)):
+                menu = field._moya_clipboard_menu
+                labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)
+                          if menu.type(i) == "command"]
+                expected = ["Копировать", "Выделить всё"] if field is preview else [
+                    "Вырезать", "Копировать", "Вставить", "Выделить всё",
+                ]
+                self.assertEqual(labels, expected)
+                with (
+                    unittest.mock.patch.object(menu, "tk_popup") as popup,
+                    unittest.mock.patch.object(menu, "grab_release") as release,
+                    unittest.mock.patch.object(field, "focus_set") as focus,
+                ):
+                    field.event_generate("<Button-3>", x=5, y=8)
+                    focus.assert_called_once_with()
+                    popup.assert_called_once_with(field.winfo_rootx() + 5, field.winfo_rooty() + 8)
+                    release.assert_called_once_with()
+
+    def test_clipboard_menu_releases_grab_if_popup_fails(self):
+        field, menu = unittest.mock.Mock(), unittest.mock.Mock()
+        ui_components.bind_clipboard_menu(field, menu)
+        show = field.bind.call_args.args[1]
+        event = types.SimpleNamespace(widget=field, x_root=17, y_root=25)
+        menu.tk_popup.side_effect = tk.TclError("menu unavailable")
+        with self.assertRaises(tk.TclError):
+            show(event)
+        menu.grab_release.assert_called_once_with()
+
+    def test_dialog_buttons_and_window_close_return_the_right_value(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        root.update()
+
+        def buttons(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Button):
+                    yield child
+                else:
+                    yield from buttons(child)
+
+        def respond(dialog):
+            if choice is None:
+                dialog.tk.call(dialog.protocol("WM_DELETE_WINDOW"))
+            else:
+                next(btn for btn in buttons(dialog) if btn.cget("text") == choice).invoke()
+            self.assertFalse(dialog.winfo_exists())
+            self.assertIsNone(root.grab_current())
+
+        with unittest.mock.patch.object(root, "wait_window", side_effect=respond):
+            for choice, expected in (("Да", True), ("Нет", False), (None, None)):
+                self.assertIs(ui_dialogs.messagebox.askyesnocancel("ИШ", "Продолжить?", parent=root), expected)
+            for choice, expected in (("Сохранить", "текст"), ("Отмена", None), (None, None)):
+                value = ui_dialogs.simpledialog.askstring("ИШ", "Название", initialvalue="текст", parent=root)
+                self.assertEqual(value, expected)
+
+    def test_dialog_still_closes_if_releasing_the_grab_fails(self):
+        dialog = unittest.mock.Mock()
+        dialog.grab_release.side_effect = tk.TclError("grab already released")
+        result = {}
+        ui_dialogs._close_modal(dialog, result, False)
+        self.assertIs(result["value"], False)
+        dialog.destroy.assert_called_once_with()
+
+    def test_update_window_keeps_original_import_and_close_behavior(self):
+        from update_window import UpdateWindow
+        self.assertIs(update_interface.UpdateWindow, UpdateWindow)
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.root, app._update_window = root, None
+        window = app._get_update_window()
+        window.display("ИШ", "Загрузка", busy=True)
+        window.progress("download", 1, 4)
+        self.assertEqual(float(window.bar.cget("value")), 25)
+        window.close()
+        self.assertEqual(window.window.state(), "withdrawn")
+        self.assertIs(app._get_update_window(), window)
+        install = unittest.mock.Mock()
+        window.display("ИШ", "Готово", action="Установить", command=install)
+        window.primary.invoke()
+        install.assert_called_once_with()
+        window.close()
+        self.assertFalse(window.window.winfo_exists())
+        self.assertIsNone(app._update_window)
+
+    def test_workshop_has_one_task_field_and_separate_readonly_results(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        root.geometry("780x600")
+        app = main.ISHApp.__new__(main.ISHApp)
+        app.root = root
+        app.pages = {"workshop": ttk.Frame(root)}
+        app.pages["workshop"].pack(fill="both", expand=True)
+        app._section_cards, app.purple_checkboxes = [], []
+        app.config = dict(app_configuration.DEFAULT_CONFIG)
+        app.colors = app._palette_for_name("Тёмная")
+        app.font_family = "Segoe UI"
+        app._refresh_skill_list = unittest.mock.Mock()
+        with unittest.mock.patch("ui_pages_interface.AutonomyController"):
+            app._build_workshop_page()
+        root.update()
+
+        def visible_fields(parent):
+            for child in parent.winfo_children():
+                if child.winfo_ismapped():
+                    if isinstance(child, (tk.Text, tk.Entry, ttk.Entry)) and str(child.cget("state")) == "normal":
+                        yield child
+                    yield from visible_fields(child)
+
+        self.assertEqual(list(visible_fields(root)), [app.improve_prompt_box])
+        self.assertEqual(app.improve_prompt_box.get("1.0", "end-1c"), "")
+        self.assertEqual(app.improve_file_mode.get(), "Авто")
+        self.assertFalse(app.improve_target_var.get())
+        app._assign_workshop_task("update_interface.py", "Проверь совместимость с main.py")
+        for tab in ("analysis", "changes"):
+            app.workshop_buttons[tab].invoke()
+            root.update()
+            self.assertFalse(list(visible_fields(root)))
+        self.assertFalse(app.patch_preview.winfo_ismapped())
+        app._set_patch_preview("diff", "update_interface.py")
+        root.update()
+        self.assertTrue(app.patch_preview.winfo_ismapped())
+        self.assertEqual(str(app.patch_preview.cget("state")), "disabled")
+        app.patch_edit.set(True)
+        app._toggle_patch_editor()
+        self.assertEqual(list(visible_fields(root)), [app.patch_preview])
+        app.workshop_buttons["task"].invoke()
+        root.update()
+        self.assertEqual(app.improve_target_var.get(), "update_interface.py")
+        self.assertIn("main.py", app.improve_prompt_box.get("1.0", "end"))
+        app.improve_file_mode.set("main.py")
+        app._file_mode_changed()
+        self.assertEqual(app.improve_target_var.get(), "main.py")
+
     def test_tab_groups_remember_edits_and_scroll_independently(self):
         try:
             root = tk.Tk()
@@ -503,7 +661,7 @@ class InterfaceModuleTests(unittest.TestCase):
         }
         self.assertEqual(
             owners,
-            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "project_review_ui.py", "ui_dialogs.py", "update_interface.py"},
+            {"attachments.py", "avatar_widget.py", "backup_interface.py", "chat_tools.py", "project_review_ui.py", "ui_dialogs.py", "update_interface.py", "update_window.py"},
         )
         theme = Path(ui_theme_interface.__file__).read_text(encoding="utf-8")
         self.assertIn("def _apply_theme_to_open_windows(", theme)
@@ -533,7 +691,7 @@ class InterfaceModuleTests(unittest.TestCase):
             "ui_pages_interface.py", "chat_interface.py", "backup_interface.py",
             "cloud_interface.py", "memory_interface.py", "model_settings_interface.py",
             "plugin_interface.py", "research_interface.py", "self_improvement_interface.py",
-            "settings_interface.py", "update_interface.py", "voice_interface.py",
+            "settings_interface.py", "update_interface.py", "update_window.py", "voice_interface.py",
         )
         for name in ui_sources:
             source = (root / name).read_text(encoding="utf-8")
@@ -542,9 +700,9 @@ class InterfaceModuleTests(unittest.TestCase):
                 self.assertNotIn("from tkinter import messagebox", source)
                 self.assertNotIn("from tkinter import simpledialog", source)
         version = (root / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 4, 0, 0)", version)
-        self.assertIn("prodvers=(4, 4, 0, 0)", version)
-        self.assertIn("APP_VERSION = \"4.4.0\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
+        self.assertIn("filevers=(4, 4, 1, 0)", version)
+        self.assertIn("prodvers=(4, 4, 1, 0)", version)
+        self.assertIn("APP_VERSION = \"4.4.1\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")
