@@ -255,7 +255,7 @@ def switch_folder(source, target, copy, stop, notify, *, base=""):
         pass
     if copy:
         if not source.is_dir():
-            raise ValueError("Исходной папки пока нет. Нажми «Выбрать папку…» для новой установки.")
+            raise ValueError("Исходной папки пока нет. Для новой установки нажми «Папка моделей Ollama».")
         _copy_models(source, target, stop, notify)
     if stop.is_set():
         raise InterruptedError()

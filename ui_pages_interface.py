@@ -517,7 +517,7 @@ class UIPageMixin:
         settings_nav.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         self.settings_nav_buttons: dict[str, ttk.Button] = {}
         nav_items = (
-            ("profile", "Профиль"), ("models", "Модели"), ("cloud", "Облако"),
+            ("profile", "Профиль"), ("models", "Модели"), ("ollama", "Ollama"), ("cloud", "Облако"),
             ("resources", "Ресурсы"), ("appearance", "Внешний вид"),
             ("backups", "Резервные копии"),
         )
@@ -635,13 +635,15 @@ class UIPageMixin:
         self._form_entry(local, "Имя установленной модели", self.ollama_model_var)
         controls = WrappingRow(local)
         controls.pack(fill="x", pady=(8, 0))
-        ttk.Button(controls, text="Проверить Ollama", command=self.test_ollama)
-        ttk.Button(controls, text="Скопировать команду загрузки модели", command=self.copy_ollama_command)
+        ttk.Button(controls, text="Проверить Ollama", width=0, command=self.test_ollama)
+        if sys.platform == "win32":
+            self.storage_choose = ttk.Button(controls, text="Папка моделей Ollama", width=0,
+                                             style="Accent.TButton", command=lambda: self.storage_action(False))
+        ttk.Button(controls, text="Скопировать команду загрузки модели", width=0, command=self.copy_ollama_command)
         if sys.platform == "win32":
             ttk.Separator(local).pack(fill="x", pady=(12, 8))
-            ttk.Label(local, text="Папка моделей Ollama", style="Panel.TLabel").pack(anchor="w")
-            ttk.Label(local, text="Выбери папку на другом диске до загрузки. Чтобы сохранить доступ к уже скачанным "
-                      "моделям, скопируй их в пустую папку. ИШ оставит оригиналы на старом диске.",
+            ttk.Label(local, text="Для новой загрузки выбери папку на нужном диске. Если модели уже скачаны, "
+                      "нажми «Скопировать и переключить…». Оригиналы останутся на старом диске.",
                       style="MutedPanel.TLabel", wraplength=880).pack(anchor="w", pady=4)
             self.storage_status_var = tk.StringVar()
             try:
@@ -650,8 +652,6 @@ class UIPageMixin:
                 self.storage_status_var.set("Не удалось прочитать настройки Windows.")
             storage_actions = WrappingRow(local)
             storage_actions.pack(fill="x", pady=(4, 4))
-            self.storage_choose = ttk.Button(storage_actions, text="Выбрать папку…", width=0,
-                                             command=lambda: self.storage_action(False))
             self.storage_copy = ttk.Button(storage_actions, text="Скопировать и переключить…", width=0,
                                            command=lambda: self.storage_action(True))
             self.storage_check = ttk.Button(storage_actions, text="Проверить папку", width=0,
@@ -863,7 +863,7 @@ class UIPageMixin:
         ttk.Label(backups, textvariable=self.backup_status_var, style="MutedPanel.TLabel", wraplength=900).pack(anchor="w", pady=(6, 0))
 
         self.settings_targets = {
-            "profile": identity, "models": online, "cloud": drive,
+            "profile": identity, "models": online, "ollama": local, "cloud": drive,
             "resources": resources, "appearance": appearance, "backups": backups,
         }
 

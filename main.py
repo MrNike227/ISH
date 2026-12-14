@@ -423,6 +423,22 @@ def _packaged_startup_smoke_test() -> int:
             root.tk.call("package", "present", "tkdnd")
         _handle_update_confirmation_args(root)
         root.update_idletasks()
+        if sys.platform == "win32":
+            # Check the button in the running Windows build, including the settings shortcut.
+            app.show_page("settings")
+            root.update_idletasks()
+            app.settings_nav_buttons["ollama"].invoke()
+            root.update_idletasks()
+            button = app.storage_choose
+            canvas = app.settings_page_canvas
+            x = button.winfo_rootx() - canvas.winfo_rootx()
+            y = button.winfo_rooty() - canvas.winfo_rooty()
+            if (button.cget("text") != "Папка моделей Ollama" or not button.winfo_ismapped()
+                    or not button.instate(["!disabled"]) or not button.cget("command")
+                    or not 0 <= x <= canvas.winfo_width() - button.winfo_width()
+                    or not 0 <= y <= canvas.winfo_height() - button.winfo_height()):
+                raise RuntimeError("Ollama model folder button is missing or inaccessible in Settings.")
+            app.show_page("chat")
         # Exercise the normal Tk event queue, map/configure handlers and delayed
         # title-bar/icon initialization before exiting the test process.
         root.after(1200, root.quit)
