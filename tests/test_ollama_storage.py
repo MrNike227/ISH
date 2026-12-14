@@ -185,6 +185,21 @@ class WindowsSettingsTests(unittest.TestCase):
             dlls.user32.SendMessageTimeoutW.assert_called_once()
             self.assertEqual(storage.configured_folder(), path)
 
+    def test_cancel_folder_picker_has_no_effect(self):
+        ui = ModelSettingsMixin()
+        ui.root = Mock()
+        ui.ollama_url_var = Mock()
+        ui.ollama_url_var.get.return_value = URL
+        with patch("model_settings_interface.source_folder", return_value=Path.home()), \
+                patch("model_settings_interface.filedialog.askdirectory", return_value="") as choose, \
+                patch("model_settings_interface.messagebox.askokcancel") as confirm, \
+                patch("model_settings_interface.switch_folder") as switch:
+            ui.storage_action(False)
+            choose.assert_called_once()
+            confirm.assert_not_called()
+            switch.assert_not_called()
+        self.assertIsNone(getattr(ui, "_storage_cancel", None))
+
     def test_declined_change_and_busy_download(self):
         ui = ModelSettingsMixin()
         ui.root = Mock()
