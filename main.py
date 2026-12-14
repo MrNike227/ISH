@@ -413,7 +413,8 @@ def _packaged_startup_smoke_test() -> int:
         for module in ("main.py", "ai_router.py", "architecture_knowledge.py", "workspace_store.py", "chat_tools.py",
                        "autonomous_skills.py", "autonomous_build.py", "autonomous_development.py", "autonomy_interface.py",
                        "development_roles.py", "evolution_memory.py", "ollama_profile.py", "ollama_storage.py",
-                       "improvement_target.py", "update_window.py"):
+                       "improvement_target.py", "update_window.py",
+                       "discord_project.py", "discord_runtime.py", "discord_studio.py"):
             if not (workspace / module).is_file():
                 raise RuntimeError(f"Missing packaged source file: {module}")
 
@@ -444,6 +445,13 @@ def _packaged_startup_smoke_test() -> int:
                     or not 0 <= x <= canvas.winfo_width() - button.winfo_width()
                     or not 0 <= y <= canvas.winfo_height() - button.winfo_height()):
                 raise RuntimeError("Ollama model folder button is missing or inaccessible in Settings.")
+            app.show_page("workspace")
+            studio = app.workspace.discord
+            app.workspace.tabs.select(studio.host)
+            root.update()
+            if not studio.intro.winfo_ismapped() or studio.runner is not None:
+                raise RuntimeError("Discord studio did not open in its initial state.")
+            app.workspace.tabs.select(0)
             app.show_page("chat")
         # Exercise the normal Tk event queue, map/configure handlers and delayed
         # title-bar/icon initialization before exiting the test process.

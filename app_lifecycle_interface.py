@@ -26,6 +26,11 @@ class AppLifecycleMixin:
         self.search_entry.focus_set()
 
     def on_close(self) -> None:
+        studio = getattr(getattr(self, "workspace", None), "discord", None)
+        if studio is not None:
+            if not studio.confirm_edits():
+                return
+            studio.stop()
         try:
             if getattr(self, "_storage_cancel", None):
                 self._storage_cancel.set()
