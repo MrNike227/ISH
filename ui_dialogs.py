@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import tkinter as tk
+from contextlib import suppress
+from functools import partial
 from tkinter import messagebox as _native_messagebox
 from tkinter import simpledialog as _native_simpledialog
 
@@ -67,6 +69,14 @@ def _make_window(title: str, parent=None, *, width: int = 480):
     shell.pack(fill="both", expand=True, padx=10, pady=10)
     _place_dialog(dialog, owner, width)
     return dialog, shell, colors
+
+
+def _close_modal(dialog: tk.Toplevel, result: dict, value) -> None:
+    result["value"] = value
+    with suppress(tk.TclError):
+        dialog.grab_release()
+    with suppress(tk.TclError):
+        dialog.destroy()
 
 
 def _finish_modal(dialog: tk.Toplevel, owner, result: dict, cancel):
@@ -146,13 +156,7 @@ def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value
     actions = tk.Frame(shell, bg=colors["panel"])
     actions.pack(fill="x", padx=18, pady=(0, 16))
 
-    def close(value):
-        result["value"] = value
-        try:
-            dialog.grab_release()
-            dialog.destroy()
-        except tk.TclError:
-            pass
+    close = partial(_close_modal, dialog, result)
 
     default_button = None
     for index, (label, value, role) in enumerate(choices):
@@ -225,13 +229,7 @@ def _run_input_dialog(title, prompt, initialvalue=None, parent=None, show=None):
     actions = tk.Frame(shell, bg=colors["panel"])
     actions.pack(fill="x", padx=18, pady=(0, 16))
 
-    def close(value):
-        result["value"] = value
-        try:
-            dialog.grab_release()
-            dialog.destroy()
-        except tk.TclError:
-            pass
+    close = partial(_close_modal, dialog, result)
 
     cancel = tk.Button(
         actions, text="Отмена", command=lambda: close(None),
@@ -250,15 +248,13 @@ def _run_input_dialog(title, prompt, initialvalue=None, parent=None, show=None):
     accept._ish_keep_colors = True
     accept.pack(side="right")
     dialog.bind("<Return>", lambda _event: (accept.invoke(), "break")[1])
-    dialog.bind("<Escape>", lambda _event: (cancel.invoke(), "break")[1])
     dialog.update_idletasks()
     _place_dialog(dialog, owner, 500)
     try:
         entry.focus_set()
     except tk.TclError:
         pass
-    _finish_modal(dialog, owner, result, lambda: close(None))
-    return result["value"]
+    return _finish_modal(dialog, owner, result, lambda: close(None))
 
 
 class ThemedMessageBox:

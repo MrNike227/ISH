@@ -7,6 +7,20 @@ import tkinter as tk
 from tkinter import ttk
 
 
+def bind_clipboard_menu(widget: tk.Widget, menu: tk.Menu) -> None:
+    """Open the field's own clipboard menu at the pointer on right-click."""
+    def show(event: tk.Event) -> str:
+        event.widget.focus_set()
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    widget.bind("<Button-3>", show, add="+")
+    widget._moya_clipboard_menu = menu
+
+
 def wheel_delta(event: tk.Event) -> int:
     """Preserve sub-notch Windows touchpad input and X11 button directions."""
     button = getattr(event, "num", None)

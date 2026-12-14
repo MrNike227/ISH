@@ -53,7 +53,7 @@ from self_improvement import (
     related_test_path,
     split_multi_file_unified_diff,
 )
-from ui_components import ScrollCanvas, wheel_delta, wheel_steps
+from ui_components import ScrollCanvas, bind_clipboard_menu, wheel_delta, wheel_steps
 from ui_dialogs import messagebox
 from windows_sandbox import (
     get_windows_sandbox_status,
@@ -167,11 +167,7 @@ class SelfImprovementInterfaceMixin:
             menu.add_command(label="Вставить", command=lambda field=widget: self._paste_text_widget_clipboard(field))
         menu.add_separator()
         menu.add_command(label="Выделить всё", command=lambda field=widget: field.tag_add("sel", "1.0", "end-1c"))
-        widget.bind(
-            "<Button-3>",
-            lambda event, popup=menu: self._show_text_widget_clipboard_menu(event, popup),
-            add="+",
-        )
+        bind_clipboard_menu(widget, menu)
         widget.bind("<Control-c>", lambda _event, field=widget: self._copy_text_widget_selection(field), add="+")
         widget.bind("<Control-C>", lambda _event, field=widget: self._copy_text_widget_selection(field), add="+")
         widget.bind("<Control-a>", lambda _event, field=widget: self._select_all_text_widget(field), add="+")
@@ -182,16 +178,6 @@ class SelfImprovementInterfaceMixin:
             widget.bind("<Control-v>", lambda _event, field=widget: self._paste_text_widget_clipboard(field), add="+")
             widget.bind("<Control-V>", lambda _event, field=widget: self._paste_text_widget_clipboard(field), add="+")
             widget.bind("<Shift-Insert>", lambda _event, field=widget: self._paste_text_widget_clipboard(field), add="+")
-        widget._moya_clipboard_menu = menu
-
-    @staticmethod
-    def _show_text_widget_clipboard_menu(event: tk.Event, menu: tk.Menu) -> str:
-        event.widget.focus_set()
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
-        return "break"
 
     @staticmethod
     def _select_all_text_widget(widget: tk.Text) -> str:

@@ -18,7 +18,7 @@ from ollama_storage import configured_folder
 from resource_governor import PROFILES
 from secure_storage import unprotect_github_pr_token
 from self_improvement import editable_project_files, project_dir
-from ui_components import ModernSection, RoundedCard, ScrollCanvas, WrappingRow, fit_page_labels, wheel_steps
+from ui_components import ModernSection, RoundedCard, ScrollCanvas, WrappingRow, bind_clipboard_menu, fit_page_labels, wheel_steps
 from workspace_ui import WorkspaceView
 
 
@@ -910,12 +910,7 @@ class UIPageMixin:
         menu.add_command(label="Вставить", command=lambda field=entry: self._paste_entry_clipboard(field))
         menu.add_separator()
         menu.add_command(label="Выделить всё", command=lambda field=entry: field.selection_range(0, tk.END))
-        entry.bind(
-            "<Button-3>",
-            lambda event, popup=menu: self._show_entry_clipboard_menu(event, popup),
-            add="+",
-        )
-        entry._moya_clipboard_menu = menu
+        bind_clipboard_menu(entry, menu)
 
     @staticmethod
     def _paste_entry_clipboard(entry: ttk.Entry) -> None:
@@ -936,15 +931,6 @@ class UIPageMixin:
 
     def _paste_entry_shortcut(self, event: tk.Event) -> str:
         self._paste_entry_clipboard(event.widget)
-        return "break"
-
-    @staticmethod
-    def _show_entry_clipboard_menu(event: tk.Event, menu: tk.Menu) -> str:
-        event.widget.focus_set()
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
         return "break"
 
     def _build_memory_page(self) -> None:
