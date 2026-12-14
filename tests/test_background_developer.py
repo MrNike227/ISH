@@ -13,6 +13,10 @@ from background_developer import (
 from development_roles import evaluate
 
 
+def replacement(path, old, new):
+    return json.dumps({"edits": [{"path": path, "old": old, "new": new}]})
+
+
 def test_executor(project_dir: Path, result_dir: Path, timeout_seconds: int) -> dict:
     process = subprocess.run(
         [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"],
@@ -85,12 +89,88 @@ class BackgroundDeveloperTests(unittest.TestCase):
             self.assertFalse((root / "Updates/Analysis/background_development_history.json").exists())
 
     def test_tester_cannot_change_program_even_on_retry(self):
-        model = Mock(return_value="--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n")
+        model = Mock(return_value=replacement("feature.py", "VALUE = 1", "VALUE = 2"))
         with self.assertRaises(ValueError):
             generate_test_patch({"tests/test_feature.py": None}, "feature.py", "contract", "original", "", model)
         self.assertEqual(model.call_count, 3)
         for call in model.call_args_list:
             self.assertTrue(call.args[0][0]["content"].startswith("РОЛЬ: ТЕСТИРОВЩИК."))
+
+    def test_large_reference_keeps_signature_when_its_body_does_not_fit(self):
+        source = "def serialise():\n    return '" + "x" * 8000 + "'\n"
+        model = Mock(return_value=replacement("tests/test_feature.py", "",
+                                              "import feature\nassert feature.serialise()\n"))
+        patch_text = generate_test_patch({"tests/test_feature.py": None}, "feature.py",
+                                         "serialise returns text", source, "", model)
+        self.assertIn("--- /dev/null", patch_text)
+        payload = json.loads(model.call_args.args[0][1]["content"])
+        self.assertEqual(payload["original"], "def serialise():")
+
+    def test_editing_only_an_optional_consumer_or_test_requests_a_correction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.make_project(root)
+            (root / "tests/test_consumer.py").write_text("import feature\nassert feature.VALUE == 1\n")
+            model = Mock(side_effect=[
+                json.dumps(dict(suggestions=[dict(title="x", current="VALUE = 1", proposed="VALUE = 2")])),
+                json.dumps(dict(proceed=True, plan="Set VALUE", contract="feature.VALUE equals 2")),
+                replacement("consumer.py", "RESULT = VALUE", "RESULT = 2"),
+                replacement("feature.py", "VALUE = 1", "VALUE = 2"),
+                replacement("tests/test_consumer.py", "feature.VALUE == 1", "feature.VALUE == 2"),
+                replacement("tests/test_feature.py", "feature.VALUE, 1", "feature.VALUE, 2"),
+                json.dumps(dict(approved=True, findings=[])),
+            ])
+            report = dict(sandboxed=True, passed=True, tests_run=1, tests_exit_code=0, failures=0, errors=0)
+            with patch("background_developer.test_change_bundle", return_value=report) as sandbox:
+                result = run_background_development(root, "feature.py", root / "Updates", model)
+            sandbox.assert_called_once()
+            self.assertTrue(result["passed"])
+            self.assertEqual(result["files"], ["feature.py", "tests/test_feature.py"])
+            self.assertEqual([call.args[1] for call in model.call_args_list], [0, 0, 0, 1, 0, 1, 0])
+            self.assertIn("consumer.py", json.loads(model.call_args_list[2].args[0][1]["content"])["allowed"])
+            self.assertIn("tests/test_consumer.py", json.loads(model.call_args_list[4].args[0][1]["content"])["allowed"])
+            self.assertNotIn("RESULT = 2", json.loads(model.call_args_list[-1].args[0][1]["content"])["patch"])
+
+    def test_large_background_requests_stay_focused_and_failed_edits_never_reach_sandbox(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.make_project(root)
+            filler = "".join(f"def unrelated_{n}():\n    return {n}\n\n" for n in range(250))
+            (root / "feature.py").write_text(filler + "def selected():\n    return 1001\n")
+            (root / "consumer.py").write_text("from feature import selected\n" + filler
+                                              + "def read():\n    return selected()\n")
+            (root / "tests/test_feature.py").write_text("import feature\n" + filler
+                                                        + "def test_selected():\n    assert feature.selected() == 1001\n")
+            proposal = dict(title="Adjust selected", location="feature.selected", current="return 1001",
+                            proposed="return 1002")
+            invalid = replacement("tests/test_feature.py", "missing assertion", "invalid-answer-marker")
+            model = Mock(side_effect=[
+                json.dumps(dict(suggestions=[proposal])),
+                json.dumps(dict(proceed=True, plan="Fix selected", contract="selected() returns 1002")),
+                replacement("feature.py", "return 1001", "return 1002"),
+                invalid, invalid, invalid,
+            ])
+            with patch("background_developer.test_change_bundle") as sandbox, self.assertRaises(ValueError):
+                run_background_development(root, "feature.py", root / "Updates", model)
+            sandbox.assert_not_called()
+            calls = [call.args[0] for call in model.call_args_list]
+            self.assertEqual(len(calls), 6)
+            for prompt in calls:
+                body = "\n".join(message["content"] for message in prompt)
+                self.assertLess(len(body), 16000)
+                self.assertNotIn("КАРТА ВСЕГО ПРОЕКТА", body)
+                self.assertNotIn("invalid-answer-marker", body)
+                self.assertNotIn("В заголовках @@", body)
+            code = json.loads(calls[2][1]["content"])
+            self.assertLessEqual(len(code["original"]), 6000)
+            self.assertIn("    return 1001", code["original"])
+            self.assertIn("    return selected()", code["consumers"]["consumer.py"])
+            self.assertNotIn("assert feature.selected()", calls[2][1]["content"])
+            tests = json.loads(calls[3][1]["content"])
+            self.assertLessEqual(len(tests["original"]), 3200)
+            self.assertLessEqual(len(tests["paired_test"]), 3600)
+            self.assertIn("    assert feature.selected() == 1001", tests["paired_test"])
+            self.assertNotIn("return 1002", calls[3][1]["content"])
 
     def test_evaluator_rejects_lost_tests_and_requires_comparison_for_autonomy(self):
         report = dict(passed=True, tests_run=3, tests_exit_code=0, failures=0, errors=0,
@@ -117,8 +197,8 @@ class BackgroundDeveloperTests(unittest.TestCase):
             app.improve_status_var, app.patch_preview, app.events = Mock(), Mock(), Mock()
             app.busy = False
             app._current_model_call = Mock(side_effect=[
-                "--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n",
-                "--- /dev/null\n+++ b/tests/test_feature.py\n@@ -0,0 +1,2 @@\n+import feature\n+assert feature.VALUE == 2\n",
+                replacement("feature.py", "VALUE = 1", "VALUE = 2"),
+                replacement("tests/test_feature.py", "", "import feature\nassert feature.VALUE == 2\n"),
             ])
             with patch("self_improvement_interface.project_dir", return_value=root), \
                     patch("self_improvement_interface.threading.Thread") as thread, \
@@ -133,7 +213,12 @@ class BackgroundDeveloperTests(unittest.TestCase):
             code, tests = [call.args[0] for call in app._current_model_call.call_args_list]
             self.assertTrue(code[0]["content"].startswith("РОЛЬ: РАЗРАБОТЧИК."))
             self.assertTrue(tests[0]["content"].startswith("РОЛЬ: ТЕСТИРОВЩИК."))
-            self.assertNotIn("+VALUE = 2", tests[1]["content"])
+            self.assertNotIn("VALUE = 2", tests[1]["content"])
+            self.assertIsNone(json.loads(tests[1]["content"])["paired_test"])
+            for prompt in (code, tests):
+                self.assertIn('"edits"', prompt[0]["content"])
+                self.assertNotIn("unified diff", prompt[0]["content"])
+                self.assertNotIn("--- /dev/null", prompt[1]["content"])
 
     def test_background_developer_reuses_lessons_from_failed_attempts(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -169,17 +254,10 @@ class BackgroundDeveloperTests(unittest.TestCase):
                     }]
                 }, ensure_ascii=False),
                 json.dumps(dict(proceed=True, plan="Сменить значение", contract="feature.VALUE должна быть равна 2")),
-                (
-                    "--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n"
-                    "-VALUE = 1\n+VALUE = 2\n"
-                ),
-                (
-                    "--- a/tests/test_feature.py\n+++ b/tests/test_feature.py\n"
-                    "@@ -4,2 +4,2 @@\n"
-                    " class FeatureTests(unittest.TestCase):\n"
-                    "-    def test_old_value(self): self.assertEqual(feature.VALUE, 1)\n"
-                    "+    def test_new_value(self): self.assertEqual(feature.VALUE, 2)\n"
-                ),
+                replacement("feature.py", "VALUE = 1", "VALUE = 2"),
+                replacement("tests/test_feature.py",
+                            "    def test_old_value(self): self.assertEqual(feature.VALUE, 1)",
+                            "    def test_new_value(self): self.assertEqual(feature.VALUE, 2)"),
                 json.dumps({
                     "approved": True,
                     "summary": "Изменение локальное, API сохранён, тест проверяет новое поведение.",
@@ -216,9 +294,15 @@ class BackgroundDeveloperTests(unittest.TestCase):
             history = json.loads(Path(result["history_path"]).read_text(encoding="utf-8"))
             self.assertEqual(history["items"][-1]["stages"], result["stages"])
             self.assertIn("Тестов 1 → 1", result["evaluation"])
+            code_input = json.loads(calls[2][-1]["content"])
+            self.assertEqual(code_input["original"], "VALUE = 1\n")
+            self.assertIn("RESULT = VALUE", code_input["consumers"]["consumer.py"])
+            self.assertEqual(code_input["allowed"], ["feature.py", "consumer.py"])
             test_input = json.loads(calls[3][-1]["content"])
             self.assertEqual(test_input["allowed"], ["tests/test_feature.py"])
-            self.assertNotIn("+VALUE = 2", calls[3][-1]["content"])
+            self.assertEqual(test_input["original"], "VALUE = 1\n")
+            self.assertNotIn("VALUE = 2", calls[3][-1]["content"])
+            self.assertEqual(calls[3][-1]["content"].count("test_old_value"), 1)
             self.assertIn("feature.VALUE должна быть равна 2", calls[2][-1]["content"])
             self.assertIn("feature.VALUE должна быть равна 2", test_input["contract"])
             self.assertIn("+VALUE = 2", json.loads(calls[4][-1]["content"])["patch"])

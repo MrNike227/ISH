@@ -15,6 +15,12 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
             "feature.py": "VALUE = 1\n",
             "tests/test_feature.py": None,
         }
+        self.valid_edits = json.dumps({"edits": [
+            dict(path="feature.py", old="VALUE = 1", new="VALUE = 2"),
+            dict(path="tests/test_feature.py", old="", new=(
+                "import unittest\nimport feature\nclass FeatureTests(unittest.TestCase): pass\n"
+            )),
+        ]})
         self.valid_patch = (
             "--- a/feature.py\n+++ b/feature.py\n@@ -1,1 +1,1 @@\n"
             "-VALUE = 1\n+VALUE = 2\n"
@@ -47,8 +53,8 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
         updated = apply_multi_file_unified_diff({"feature.py": "VALUE = 1\n"}, patch)
         self.assertEqual(updated["feature.py"], "VALUE = 2\n")
 
-    def test_recovers_after_first_response_has_no_diff_headers(self):
-        responses = ["Готово, я исправил код. Изменения ниже.", self.valid_patch]
+    def test_recovers_after_first_response_is_not_json(self):
+        responses = ["Готово, я исправил код. Изменения ниже.", self.valid_edits]
         calls = []
 
         def model_call(messages, attempt):
@@ -65,7 +71,7 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
         self.assertIn("--- a/feature.py", result)
         self.assertIn("--- /dev/null", result)
         self.assertEqual(len(calls), 2)
-        self.assertIn("обязательно выведи отдельную пару заголовков", calls[1][-1]["content"])
+        self.assertIn("JSON", calls[1][-1]["content"])
 
     def test_accepts_git_diff_without_standard_header_pairs(self):
         patch = (
@@ -91,16 +97,8 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
             "tests/test_feature.py": None,
             "consumer.py": "from feature import VALUE\nRESULT = VALUE\n",
         }
-        bad = (
-            "--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n"
-            "-NOT_THE_SOURCE\n+VALUE = 2\n"
-        )
-        good = (
-            "--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n"
-            "-VALUE = 1\n+VALUE = 2\n"
-            "--- /dev/null\n+++ b/tests/test_feature.py\n@@ -0,0 +1,2 @@\n"
-            "+import unittest\n+class FeatureTests(unittest.TestCase): pass\n"
-        )
+        bad = self.valid_edits.replace("VALUE = 1", "NOT_THE_SOURCE")
+        good = self.valid_edits
         calls = []
 
         def model_call(messages, attempt):
@@ -117,7 +115,7 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
         self.assertIn("--- a/feature.py", result)
         self.assertIn("--- /dev/null", result)
         self.assertNotIn("consumer.py", result)
-        self.assertIn("неизменённые файлы можно не включать", calls[1][-1]["content"])
+        self.assertIn("Можно пропустить неизменённые файлы", calls[1][0]["content"])
 
     def test_context_only_dependency_files_may_be_omitted_from_diff(self):
         sources = {
@@ -136,21 +134,15 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
         self.assertEqual(updated["feature.py"], "VALUE = 2\n")
         self.assertNotIn("consumer.py", updated)
 
-    def test_rejects_noop_file_and_retries_with_authoritative_file_heads(self):
+    def test_rejects_noop_file_and_retries_without_duplicating_source(self):
         sources = {
             "main.py": "#!/usr/bin/env python3\nVALUE = 1\n",
             "tests/test_core.py": "import json\nVALUE = 1\n",
         }
-        bad = (
-            "--- a/main.py\n+++ b/main.py\n@@ -1,1 +1,1 @@\n"
-            "-#!/usr/bin/env python3\n+#!/usr/bin/env python3\n"
-            "--- a/tests/test_core.py\n+++ b/tests/test_core.py\n@@ -1,1 +1,1 @@\n"
-            "-#!/usr/bin/env python3\n+#!/usr/bin/env python3\n"
-        )
-        good = (
-            "--- a/main.py\n+++ b/main.py\n@@ -2,1 +2,1 @@\n-VALUE = 1\n+VALUE = 2\n"
-            "--- a/tests/test_core.py\n+++ b/tests/test_core.py\n@@ -2,1 +2,1 @@\n-VALUE = 1\n+VALUE = 2\n"
-        )
+        good = json.dumps({"edits": [
+            dict(path=path, old="VALUE = 1", new="VALUE = 2") for path in sources
+        ]})
+        bad = good.replace("VALUE = 2", "VALUE = 1")
         responses = [bad, good]
         calls = []
 
@@ -168,16 +160,16 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
         self.assertIn("--- a/main.py", result)
         self.assertEqual(len(calls), 2)
         retry_prompt = calls[1][-1]["content"]
-        self.assertIn("ФАЙЛ: main.py", retry_prompt)
-        self.assertIn("1 | #!/usr/bin/env python3", retry_prompt)
-        self.assertIn("ФАЙЛ: tests/test_core.py", retry_prompt)
-        self.assertIn("1 | import json", retry_prompt)
+        self.assertIn("main.py", retry_prompt)
+        self.assertIn("не меняет код", retry_prompt)
+        self.assertNotIn("#!/usr/bin/env python3", retry_prompt)
+        self.assertNotIn("import json", retry_prompt)
         updated = apply_multi_file_unified_diff(sources, result)
         self.assertEqual(updated["main.py"], "#!/usr/bin/env python3\nVALUE = 2\n")
         self.assertEqual(updated["tests/test_core.py"], "import json\nVALUE = 2\n")
 
     def test_unable_response_triggers_scoped_minimal_change_retry(self):
-        responses = ["UNABLE_TO_CREATE_PATCH", self.valid_patch]
+        responses = ["UNABLE_TO_CREATE_PATCH", self.valid_edits]
         calls = []
 
         def model_call(messages, attempt):
@@ -194,10 +186,10 @@ class MultiFileDiffRecoveryTests(unittest.TestCase):
         self.assertIn("--- a/feature.py", result)
         self.assertEqual(len(calls), 2)
         retry = calls[1][-1]["content"]
-        self.assertIn("уменьши объём задачи", retry)
+        self.assertIn("уменьши объём задачи", retry.lower())
         self.assertIn("минимальное полезное изменение", retry)
-        self.assertIn("ФАЙЛ: feature.py", retry)
-        self.assertIn("Файл ещё не существует", retry)
+        self.assertIn("feature.py", calls[1][0]["content"])
+        self.assertIn('old=""', calls[1][0]["content"])
 
     def test_repeated_unable_response_returns_actionable_message(self):
         calls = []

@@ -1,4 +1,5 @@
 """Automatic workshop routing, proposal scope and exact source ranges."""
+import json
 import os
 import re
 import tempfile
@@ -110,10 +111,10 @@ class WorkshopTargetTests(unittest.TestCase):
         app.improve_status_var, app.patch_preview, app.events = Mock(), Mock(), Mock()
         app.root = Mock()
         app._current_model_call = Mock(side_effect=[
-            "--- a/update_interface.py\n+++ b/update_interface.py\n@@ -2 +2 @@\n"
-            "-    return 'Загрузка обновления'\n+    return 'Готово'\n",
-            "--- /dev/null\n+++ b/tests/test_update_interface.py\n@@ -0,0 +1,2 @@\n"
-            "+import update_interface\n+assert update_interface.progress() == 'Готово'\n",
+            json.dumps({"edits": [{"path": "update_interface.py",
+                                    "old": "    return 'Загрузка обновления'", "new": "    return 'Готово'"}]}),
+            json.dumps({"edits": [{"path": "tests/test_update_interface.py", "old": "",
+                                    "new": "import update_interface\nassert update_interface.progress() == 'Готово'\n"}]}),
         ])
         with (patch("self_improvement_interface.threading.Thread") as thread,
               patch("self_improvement_interface.messagebox.showerror") as error):

@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -329,12 +330,12 @@ class PatchTests(unittest.TestCase):
 
 
 class DiffRegenerationTests(unittest.TestCase):
-    def test_missing_hunk_retries_until_a_valid_patch_is_generated(self):
+    def test_invalid_edits_retry_until_a_valid_patch_is_generated(self):
         original = "def answer():\n    return 1\n"
         responses = [
             "Вот описание изменений без diff.",
-            "--- a/main.py\n+++ b/main.py\nизменений пока нет",
             "--- a/main.py\n+++ b/main.py\n@@ -1,2 +1,2 @@\n def answer():\n-    return 1\n+    return 2\n",
+            json.dumps({"edits": [dict(path="main.py", old="return 1", new="return 2")]}),
         ]
         calls = []
 
@@ -345,20 +346,20 @@ class DiffRegenerationTests(unittest.TestCase):
         patch = generate_validated_unified_diff(
             original,
             "main.py",
-            [{"role": "system", "content": "Верни diff."}],
+            [{"role": "system", "content": "Измени ответ."}],
             model_call,
             max_attempts=3,
         )
 
         self.assertEqual(len(calls), 3)
         self.assertEqual([item[0] for item in calls], [0, 1, 2])
-        self.assertIn("не было корректного заголовка блока изменений @@", calls[1][1][-1]["content"])
+        self.assertIn("JSON", calls[1][1][-1]["content"])
         self.assertEqual(
             apply_unified_diff(original, patch, "main.py"),
             "def answer():\n    return 2\n",
         )
 
-    def test_missing_hunk_after_all_attempts_returns_clear_error(self):
+    def test_invalid_edits_after_all_attempts_return_clear_error(self):
         calls = []
 
         def model_call(messages, attempt):
@@ -428,10 +429,11 @@ class MultiFileDiffTests(unittest.TestCase):
             apply_multi_file_unified_diff({"feature.py": self.sources["feature.py"]}, self.patch)
 
     def test_multi_file_generator_retries_invalid_file_set(self):
-        answers = [
-            "--- a/feature.py\n+++ b/feature.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n",
-            self.patch,
+        edits = [
+            dict(path="feature.py", old="VALUE = 1", new="VALUE = 2"),
+            dict(path="tests/test_feature.py", old="", new="import unittest\n"),
         ]
+        answers = [json.dumps({"edits": edits[:1]}), json.dumps({"edits": edits})]
         calls = []
 
         def model_call(messages, attempt):

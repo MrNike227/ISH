@@ -796,7 +796,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertLess(workflow.index("Verify onedir EXE starts without Python on PATH"), workflow.index("Create release or replace assets"))
         self.assertIn("ISH.zip.sha256", workflow)
 
-    def test_self_improvement_retries_when_model_does_not_return_diff(self):
+    def test_self_improvement_generates_and_checks_patches_from_edits(self):
         source = (ROOT / "self_improvement_interface.py").read_text(encoding="utf-8")
         helper = (ROOT / "self_improvement.py").read_text(encoding="utf-8")
         self.assertIn("generate_validated_multi_file_unified_diff", source)
@@ -805,8 +805,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("max_attempts=3", source)
         self.assertIn("generation_attempt=attempt", source)
         self.assertIn("def generate_validated_unified_diff(", helper)
-        self.assertIn("apply_unified_diff(original, diff, expected_path)", helper)
-        self.assertIn("Не добавляй пояснений, Markdown или полный файл", helper)
+        self.assertIn("apply_multi_file_unified_diff(sources, patch, allow_subset=allow_subset)", helper)
+        for file in ("BUILD_EXE.bat", "app_helpers.py", "main.py"):
+            self.assertIn("code_edits.py", (ROOT / file).read_text(encoding="utf-8"))
 
     def test_portable_exe_is_checked_without_python_on_path(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")

@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import ast
-import difflib
 import hashlib
 import keyword
 from pathlib import PurePosixPath
 
-from self_improvement import apply_multi_file_unified_diff, related_test_path, split_multi_file_unified_diff
+from code_edits import make_unified_diff
+from self_improvement import apply_multi_file_unified_diff, related_test_path
 
 
 def _functions(source: str) -> dict:
@@ -119,14 +119,11 @@ def add_regression_tests(sources: dict[str, str | None], patch: str, target: str
         return patch
     combined = changed[test].rstrip() + "\n\n\n" + generated
     compile(combined, test, "exec")
-    old = sources[test]
-    sections = split_multi_file_unified_diff(patch)
-    sections[test] = "\n".join(difflib.unified_diff(
-        (old or "").splitlines(), combined.splitlines(),
-        fromfile=f"a/{test}" if old is not None else "/dev/null", tofile=f"b/{test}", lineterm="",
-    ))
-    result = "\n".join(section.rstrip("\n") for section in sections.values()) + "\n"
+    changed[test] = combined
+    result = make_unified_diff(sources, changed)
     verified = apply_multi_file_unified_diff(sources, result, allow_subset=True)
-    if verified[test].splitlines() != combined.splitlines():
+    if {k: v.replace("\r\n", "\n") for k, v in verified.items()} != {
+        k: v.replace("\r\n", "\n") for k, v in changed.items()
+    }:
         raise ValueError("Регрессионные тесты не совпали с предварительным просмотром.")
     return result

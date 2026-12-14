@@ -43,7 +43,7 @@ class UpdateInterfaceMixin:
             messagebox.showerror("Папка Updates", f"Не удалось открыть папку предложений.\n\n{exc}")
 
     def apply_improvement(self) -> None:
-        patch = self.patch_preview.get("1.0", "end").strip()
+        patch = self.patch_preview.get("1.0", "end").rstrip("\r\n")
         relative = self.improve_target_var.get().strip()
         generated_target = str(getattr(self, "pending_patch_target", "") or "").strip()
         if generated_target and generated_target != relative:
@@ -52,7 +52,7 @@ class UpdateInterfaceMixin:
                 f"Этот Diff был подготовлен для {generated_target}. Выбери исходный файл перед применением.",
             )
             return
-        if not patch:
+        if not patch.strip():
             messagebox.showwarning("Саморазвитие", "Сначала подготовь или загрузи diff.")
             return
         try:

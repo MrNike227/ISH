@@ -485,9 +485,8 @@ class AutonomyTests(unittest.TestCase):
         proposal = json.dumps(dict(suggestions=[dict(title="Скорректировать значение", problem="Неверная константа",
                                                       current="VALUE = 1", proposed="VALUE = 2", benefit="Верный результат")]))
         plan = json.dumps(dict(proceed=True, plan="Обновить константу", contract="VALUE равна 2"))
-        code = "--- a/context_engine.py\n+++ b/context_engine.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
-        tests = ("--- a/tests/test_context_engine.py\n+++ b/tests/test_context_engine.py\n@@ -1 +1 @@\n"
-                 "-EXPECTED = 1\n+EXPECTED = 2\n")
+        code = json.dumps({"edits": [{"path": target, "old": "VALUE = 1", "new": "VALUE = 2"}]})
+        tests = json.dumps({"edits": [{"path": paired, "old": "EXPECTED = 1", "new": "EXPECTED = 2"}]})
         review = json.dumps(dict(approved=True, findings=[], summary="ok"))
         report = dict(sandboxed=True, passed=True, tests_run=3, tests_exit_code=0, failures=0, errors=0,
                       baseline=dict(passed=True, tests_run=3), performance=dict(count=2, percent=4, summary="ok"))
@@ -498,6 +497,8 @@ class AutonomyTests(unittest.TestCase):
                 patch("background_developer.test_change_bundle", return_value=report) as test:
             result, _ = builds.develop(folder, "", self.root / "Updates", target, "Проверить константу", {}, lambda: False)
         self.assertIn("Проверить константу", model.call_args_list[0].args[1][-1]["content"])
+        self.assertEqual(json.loads(model.call_args_list[2].args[1][-1]["content"])["allowed"], [target])
+        self.assertEqual(json.loads(model.call_args_list[3].args[1][-1]["content"])["allowed"], [paired])
         self.assertTrue(test.call_args.kwargs["compare_performance"])
         with zipfile.ZipFile(builds.archive_path(folder, result)) as archive:
             self.assertEqual(archive.read(target).strip(), b"VALUE = 2")

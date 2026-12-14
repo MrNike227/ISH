@@ -105,6 +105,7 @@ if errorlevel 1 goto failed
   --add-data "avatar_widget.py;source_project" ^
   --add-data "plugin_manager.py;source_project" ^
   --add-data "self_improvement.py;source_project" ^
+  --add-data "code_edits.py;source_project" ^
   --add-data "improvement_delivery.py;source_project" ^
   --add-data "improvement_testing.py;source_project" ^
   --add-data "improvement_verification.py;source_project" ^
