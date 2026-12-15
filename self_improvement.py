@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from change_history import commit_change
+from code_edits import apply_code_edits, edit_instructions, make_unified_diff
 
 EDITABLE_SUFFIXES = {".py"}
 
@@ -113,7 +114,7 @@ def build_model_source_context(
 
     header = (
         "Файл больше лимита полного контекста. Ниже — точные фрагменты исходника.\n"
-        "Меняй только показанные фрагменты. В заголовках @@ используй исходные номера строк."
+        "Меняй только показанные фрагменты. Номера строк и подписи не входят в код."
     )
     # Reserve space for the actual code first. Long import lists and the symbol
     # index are optional, and each separator counts towards the same limit.
@@ -505,6 +506,10 @@ def _multi_diff_candidates(response: str) -> list[str]:
     if not isinstance(response, str) or not response.strip():
         raise ValueError("Модель не вернула текст с diff.")
     text = response.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    # A blank context line consists of a single space. dedent() would
+    # discard that marker; code inside the patch may also contain JSON/fences.
+    if text.lstrip("\n").startswith(("--- a/", "--- /dev/null", "diff --git ")):
+        return [text.strip("\n")]
     candidates: list[str] = []
 
     json_snippets = [text]
@@ -650,7 +655,7 @@ def _validated_multi_diff_path(old_header: str, new_header: str) -> str:
 
 def _parse_multi_file_unified_diff(candidate: str) -> dict[str, str]:
     """Parse file sections, tolerating wrappers and common Git metadata."""
-    normalized = textwrap.dedent(candidate).replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    normalized = candidate.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.splitlines()
     pairs: list[tuple[int, int]] = []
 
@@ -956,137 +961,67 @@ def generate_validated_multi_file_unified_diff(
     max_attempts: int = 3,
     *,
     allow_subset: bool = False,
+    required_path: str | None = None,
 ) -> str:
-    """Retry a combined diff; optionally allow unchanged context-only files to be omitted."""
+    """Request exact edits, generate a local patch and replay it through the normal validator."""
     if not isinstance(sources, dict) or not 1 <= len(sources) <= MAX_MULTI_FILE_PATCHES:
         raise ValueError(f"Пакет должен содержать от 1 до {MAX_MULTI_FILE_PATCHES} файлов.")
+    for path in sources:
+        if _validated_multi_diff_path(f"a/{path}", f"b/{path}") != path:
+            raise ValueError("Разрешены только пути Python-файлов относительно проекта.")
     attempts = max(1, min(int(max_attempts), 3))
-    conversation = [dict(message) for message in messages]
-    last_error: ValueError | None = None
-    last_response = ""
-    scoped_retry_used = False
-    attempts_made = 0
+    base = [dict(message) for message in messages]
+    if not base or base[0].get("role") != "system":
+        base.insert(0, {"role": "system", "content": ""})
+    base[0]["content"] = (base[0]["content"] + "\n" + edit_instructions(sources, allow_subset)).strip()
+    retry = ""
+    refused = False
     for attempt in range(attempts):
-        attempts_made = attempt + 1
+        # Keep the original role header and task intact. Never resend a failed
+        # model answer, duplicate the source, or accumulate previous attempts.
+        conversation = [dict(message) for message in base]
+        if retry:
+            conversation.append({"role": "user", "content": retry})
         response = model_call(conversation, attempt)
-        last_response = str(response or "")
-
-        # A refusal is not a malformed diff. Give the model one scoped recovery
-        # prompt, instead of treating the sentinel as patch syntax and repeating
-        # the same broad instruction.
-        if re.search(r"\bUNABLE_TO_CREATE_PATCH\b", last_response, re.IGNORECASE):
-            note = re.sub(r".*?\bUNABLE_TO_CREATE_PATCH\b", "", last_response, count=1, flags=re.IGNORECASE)
-            note = " ".join(note.split())[:400]
-            last_error = ValueError(
-                "Модель не смогла выбрать безопасное изменение в текущем объёме задачи."
-                + (f" Комментарий модели: {note}" if note else "")
-            )
-            if scoped_retry_used or attempt + 1 >= attempts:
-                break
-            scoped_retry_used = True
-            paths = ", ".join(sources)
-            repair_context = build_multi_file_repair_context(
-                sources,
-                max_chars=16_000,
-                head_lines=32,
-                context_radius=12,
-            )
-            scoped_retry = (
-                f"Предыдущий ответ был UNABLE_TO_CREATE_PATCH. Это не команда остановиться: "
-                "уменьши объём задачи и попробуй выполнить минимальное полезное изменение.\n"
-                f"Работай только с этими файлами: {paths}. Выполни свою часть задачи по исходному заданию. "
-                "Не добавляй файлы вне этого списка. Не делай общий рефакторинг и не пытайся "
-                "реализовать все возможные улучшения сразу.\n"
-                "Не выдумывай функции и исходные строки. Используй приведённые ниже реальные фрагменты "
-                "и исходный контекст из первого сообщения. Если часть задачи не покрыта показанным кодом, "
-                "реализуй только ту безопасную часть, для которой кода достаточно.\n"
-                "Верни полноценный unified diff для каждого указанного файла. Не возвращай "
-                "UNABLE_TO_CREATE_PATCH только потому, что исходная просьба слишком широкая. "
-                "Используй этот маркер повторно лишь тогда, когда из переданного кода нельзя определить "
-                "ни одного безопасного и проверяемого изменения; в этом случае после маркера назови "
-                "конкретный отсутствующий файл, класс или функцию.\n"
-                f"{repair_context}"
-            )
-            conversation.extend([
-                {"role": "assistant", "content": last_response[:16_000]},
-                {"role": "user", "content": scoped_retry},
-            ])
-            continue
-
-        try:
-            apply_multi_file_unified_diff(sources, last_response, allow_subset=allow_subset)
-            sections = split_multi_file_unified_diff(last_response)
-            for path, original in sources.items():
-                if original is None and path in sections:
-                    sections[path] = sections[path].replace(
-                        f"--- a/{path}\n", "--- /dev/null\n", 1
-                    )
-            return "\n".join(sections.values()).rstrip() + "\n"
-        except ValueError as exc:
-            last_error = exc
-            if attempt + 1 >= attempts:
-                break
-            paths = ", ".join(sources)
-            new_files = [path for path, original in sources.items() if original is None]
-            example_path = next(iter(sources))
-            example = (
-                f"--- a/{example_path}\n+++ b/{example_path}\n"
-                "@@ -1,1 +1,1 @@\n-СТАРАЯ_СТРОКА\n+НОВАЯ_СТРОКА"
-            )
-            repair_context = build_multi_file_repair_context(
-                sources,
-                last_response,
-                max_chars=12_000,
-                head_lines=24,
-                context_radius=10,
-            )
-            scope_instruction = (
-                f"Разрешённые файлы и контекст: {paths}. Выведи diff только для файлов, которые действительно нужно изменить; неизменённые файлы можно не включать."
-                if allow_subset else
-                f"Создай diff для всех и только этих файлов: {paths}."
-            )
-            retry_instruction = (
-                f"Предыдущий ответ не прошёл проверку: {exc}\n"
-                f"{scope_instruction}\n"
-                "Для каждого файла обязательно выведи отдельную пару заголовков --- и +++ непосредственно "
-                "перед блоком @@. Не заменяй diff полным текстом файлов. Для каждого пути создай ровно одну секцию ---/+++ и помести все его hunks в эту секцию; никогда не повторяй plugin_manager.py или любой другой путь второй раз.\n"
-                "КРИТИЧЕСКИ ВАЖНО: используй нижеприведённые актуальные фрагменты как единственный источник "
-                "исходных строк. У каждого файла своё содержимое. Не копируй shebang, импорты или другие строки "
-                "из main.py в tests/test_*.py. Не повторяй фиктивные hunks вида -строка/+та же строка: "
-                "каждый включённый файл должен действительно измениться. Не создавай фиктивные блоки для файлов, которые нужны только как контекст.\n"
-                "Если предыдущий hunk не совпал, выбери реальный участок из соответствующего файла ниже и "
-                "перестрой diff целиком. Не пытайся исправить только номер строки, сохраняя выдуманный текст.\n"
-                "Для существующего файла используй --- a/путь.py и +++ b/путь.py. "
-                + (
-                    "Для нового теста используй --- /dev/null и +++ b/путь_теста.py. "
-                    if new_files else ""
+        if not isinstance(response, str):
+            response = ""
+        refusal = re.match(r"\s*UNABLE_TO_CREATE_PATCH\b", response, re.IGNORECASE)
+        if refusal:
+            note = " ".join(response[refusal.end():].lstrip(": ").split())[:240]
+            reason = "Модель не смогла подготовить безопасное изменение"
+            if refused or attempt + 1 == attempts:
+                raise ValueError(
+                    f"{reason} после {attempt + 1} попыток. {note} "
+                    "Уточни задачу или укажи нужную функцию."
                 )
-                + "Не используй apply_patch, JSON, Markdown-таблицы или обычный текст. "
-                "Не добавляй пояснений, только diff. Не переименовывай и не удаляй файлы.\n"
-                f"Точный пример пары заголовков и hunk:\n{example}\n\n"
-                f"{repair_context}"
+            refused = True
+            retry = (
+                "Уменьши объём задачи. Найди одно минимальное полезное изменение в показанном коде. "
+                "Верни JSON с заменами. Если кода недостаточно, укажи недостающую функцию."
             )
-            conversation.extend([
-                {"role": "assistant", "content": last_response[:16_000]},
-                {"role": "user", "content": retry_instruction},
-            ])
-    detail = str(last_error) if last_error else "Модель не вернула проверяемый diff."
-    preview = last_response.strip()[:700]
-    suffix = f"\nПоследний ответ модели (фрагмент, переносы строк сохранены): {preview!r}." if preview else ""
-    if last_response and re.search(r"\bUNABLE_TO_CREATE_PATCH\b", last_response, re.IGNORECASE):
-        raise ValueError(
-            f"Модель не смогла подготовить безопасное изменение после {attempts_made} попыток. "
-            f"{detail} Уточни задачу до одного небольшого изменения в указанном модуле "
-            "или выбери файл, где находится нужная функция." + suffix
-        )
-    raise ValueError(
-        f"Не удалось получить корректный многофайловый diff после {attempts_made} попыток. {detail}{suffix}"
-    )
+            continue
+        try:
+            updated = apply_code_edits(sources, response)
+            if required_path is not None and required_path not in updated:
+                raise ValueError(f"Отсутствует обязательная замена в {required_path}.")
+            patch = make_unified_diff(sources, updated)
+            replayed = apply_multi_file_unified_diff(sources, patch, allow_subset=allow_subset)
+            if {k: v.replace("\r\n", "\n") for k, v in replayed.items()} != updated:
+                raise ValueError("Содержимое после применения diff не совпало с заменами.")
+            return patch
+        except ValueError as exc:
+            if attempt + 1 == attempts:
+                raise ValueError(
+                    f"Не удалось подготовить изменения после {attempts} попыток. {exc}"
+                ) from exc
+            retry = f"Исправь ошибку и верни полный JSON с заменами. {str(exc)[:360]}"
 
 
 def apply_unified_diff(original: str, patch_text: str, expected_path: str) -> str:
     """Apply a single-file unified diff, relocating unique exact hunks safely."""
     normalized_patch = patch_text.replace("\r\n", "\n").replace("\r", "\n")
+    if not normalized_patch.endswith("\n"):
+        normalized_patch += "\n"
     patch_lines = normalized_patch.splitlines(keepends=True)
     headers = []
     first_hunk = None
@@ -1124,6 +1059,10 @@ def apply_unified_diff(original: str, patch_text: str, expected_path: str) -> st
         while i < len(patch_lines) and not patch_lines[i].startswith("@@ "):
             item = patch_lines[i]
             if item.startswith("\\ No newline at end of file"):
+                if not operations:
+                    raise ValueError("Отметка конца файла без строки в diff.")
+                marker, content = operations[-1]
+                operations[-1] = (marker, content.removesuffix("\n"))
                 i += 1
                 continue
             if item.startswith(("--- ", "+++ ", "diff ", "index ")):
@@ -1154,7 +1093,7 @@ def apply_unified_diff(original: str, patch_text: str, expected_path: str) -> st
         if source_index < 0 or source_index + len(expected_lines) > len(source_lines):
             return False
         return all(
-            _normal(source_lines[source_index + offset]) == _normal(expected)
+            source_lines[source_index + offset].replace("\r\n", "\n") == expected
             for offset, expected in enumerate(expected_lines)
         )
 
@@ -1231,49 +1170,11 @@ def generate_validated_unified_diff(
     model_call: Callable[[list[dict[str, str]], int], str],
     max_attempts: int = 3,
 ) -> str:
-    """Ask the model for a patch, retry malformed output, and validate before returning."""
-    attempts = max(1, min(int(max_attempts), 3))
-    conversation = [dict(message) for message in messages]
-    last_error: ValueError | None = None
-
-    for attempt in range(attempts):
-        response = model_call(conversation, attempt)
-        try:
-            diff = extract_unified_diff(response, expected_path)
-            apply_unified_diff(original, diff, expected_path)
-            return diff
-        except ValueError as exc:
-            last_error = exc
-            if attempt + 1 >= attempts:
-                break
-            previous = str(response or "")[:12_000]
-            if "блок изменений @@" in str(exc).casefold():
-                correction = (
-                    f"В прошлом ответе не было корректного заголовка блока изменений @@. "
-                    f"Сгенерируй diff заново для файла {expected_path}. "
-                    "Начни ответ строго с --- a/путь и +++ b/путь, затем обязательно добавь "
-                    "хотя бы один настоящий заголовок вида @@ -12,3 +12,4 @@ и строки изменений. "
-                    "Не возвращай описание, план, JSON, обычный код или строку UNABLE_TO_CREATE_PATCH. "
-                    "Контекстные и удаляемые строки копируй точно из исходника. "
-                    "Сделай минимальное изменение и выведи только unified diff."
-                )
-            else:
-                correction = (
-                    f"Предыдущий diff не прошёл проверку: {exc}. "
-                    f"Сгенерируй заново минимальный diff только для {expected_path}. "
-                    "Используй точные строки из переданного исходника, реальные номера строк и стандартные "
-                    "заголовки @@ -N,N +N,N @@. Не добавляй пояснений, Markdown или полный файл."
-                )
-            conversation.extend([
-                {"role": "assistant", "content": previous},
-                {"role": "user", "content": correction},
-            ])
-
-    detail = str(last_error) if last_error else "Модель не вернула проверяемый diff."
-    raise ValueError(
-        f"Не удалось получить применимый diff после {attempts} попыток. "
-        f"Последняя причина: {detail} Повтори генерацию или уточни нужный участок кода."
+    """Use the same model protocol and validation for a single source file."""
+    return generate_validated_multi_file_unified_diff(
+        {expected_path: original}, messages, model_call, max_attempts,
     )
+
 
 def apply_patch_with_backup(relative_path: str, patch_text: str, run_tests: bool = True) -> Path:
     relative = Path(relative_path)

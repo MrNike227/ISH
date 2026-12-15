@@ -12,6 +12,7 @@ from tkinter import filedialog, ttk
 
 from app_helpers import read_attachment
 from attachments import DOCUMENTS, IMAGES, Draft, text_dialog
+from discord_studio import DiscordStudio
 from ui_dialogs import messagebox, simpledialog
 
 
@@ -61,6 +62,20 @@ class WorkspaceView:
         docs, tasks, plugins = [ttk.Frame(notebook, padding=12) for _ in range(3)]
         for tab, name in [(docs, "База знаний"), (tasks, "Планировщик"), (plugins, "Центр плагинов")]:
             notebook.add(tab, text=name)
+        discord = ttk.Frame(notebook, padding=8)
+        notebook.add(discord, text="Discord-бот")
+        self.discord = DiscordStudio(app, discord)
+
+        def switch_workspace(_event):
+            # A bot is a local folder, independent of the selected knowledge base.
+            if notebook.select() == str(discord):
+                header.pack_forget()
+                self.heading.configure(text="Бот ИШ в Discord")
+            elif not header.winfo_manager():
+                header.pack(fill="x", pady=5, before=notebook)
+                self.heading.configure(text="Рабочее пространство")
+
+        notebook.bind("<<NotebookTabChanged>>", switch_workspace, add="+")
         self.query = tk.StringVar()
         bar = row(docs)
         ttk.Label(bar, text="Поиск").pack(side="left", padx=5)

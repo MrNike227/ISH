@@ -129,8 +129,8 @@ def create_draft_pull_request(
     if base and (not _BRANCH_RE.fullmatch(base) or base.startswith("/") or ".." in base.split("/")):
         raise GitHubProposalError("Указана небезопасная базовая ветка.")
     path = _safe_repo_path(file_path)
-    patch = str(patch_text or "").strip()
-    if not patch or len(patch.encode("utf-8")) > MAX_SOURCE_BYTES:
+    patch = str(patch_text or "").rstrip("\r\n")
+    if not patch.strip() or len(patch.encode("utf-8")) > MAX_SOURCE_BYTES:
         raise GitHubProposalError("Diff пустой или превышает 2 МБ.")
     api = request or _api_request
     prefix = "/repos/" + repo
@@ -411,7 +411,7 @@ def find_matching_tested_proposal_bundle(updates_dir: str | Path, patch_text: st
     proposals = Path(updates_dir).expanduser() / "Proposals"
     if not proposals.is_dir() or _is_reparse_point(proposals):
         return None
-    expected = patch_text.replace("\r\n", "\n").replace("\r", "\n").strip() + "\n"
+    expected = patch_text.replace("\r\n", "\n").replace("\r", "\n").strip("\n") + "\n"
     matches: list[Path] = []
     try:
         candidates = list(proposals.iterdir())
@@ -422,7 +422,7 @@ def find_matching_tested_proposal_bundle(updates_dir: str | Path, patch_text: st
             if not candidate.is_dir() or candidate.name in {"Inbox"} or candidate.name.startswith("."):
                 continue
             bundle = load_tested_proposal_bundle(candidate)
-            saved = bundle["patch_text"].replace("\r\n", "\n").replace("\r", "\n").strip() + "\n"
+            saved = bundle["patch_text"].replace("\r\n", "\n").replace("\r", "\n").strip("\n") + "\n"
             if saved == expected:
                 matches.append(candidate)
         except (OSError, ValueError, GitHubProposalError):

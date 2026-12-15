@@ -24,6 +24,7 @@ from evolution_memory import memory_text
 from ollama_profile import active_profile
 from self_improvement import project_dir
 from ui_components import WrappingRow
+from ui_dialogs import messagebox
 
 OPTIONS = {
     "enabled": "Развиваться автоматически, пока открыта ISH",
@@ -42,12 +43,14 @@ def interval_label(minutes: int) -> str:
     return f"{hours} ч {remainder} мин" if remainder else f"{hours} ч"
 
 
-def busy(app):
-    return (any(getattr(app, key, False) for key in (
+def busy(app, *, check_resources=True):
+    if any(getattr(app, key, False) for key in (
         "busy", "research_busy", "voice_busy", "improvement_analysis_busy", "improvement_patch_busy",
         "background_development_busy", "improvement_test_busy", "_database_restore_in_progress",
         "backup_working", "cloud_sync_busy", "voice_download_busy",
-    )) or app.resource_governor.gaming or app.resource_governor.last_snapshot.throttled)
+    )):
+        return True
+    return check_resources and (app.resource_governor.gaming or app.resource_governor.last_snapshot.throttled)
 
 
 class AutonomyController:
@@ -59,6 +62,7 @@ class AutonomyController:
         self.preferences = base / "options.json"
         self.cancel = threading.Event()
         self.running = False
+        self.confirming = False
         self.closed = False
         self.demand_dirty = False
         self.results = queue.Queue()
@@ -258,17 +262,51 @@ class AutonomyController:
             observe(self.state, text)
             self.demand_dirty |= before != self.state["demand"]
 
+    def _confirm_cycle(self, reason):
+        self.confirming = True
+        try:
+            return messagebox.askokcancel(
+                "Цикл сейчас",
+                f"{reason or 'Недостаточно свободных ресурсов.'}\n\n"
+                "Компьютер может замедлиться. Запустить один цикл сейчас? "
+                "Для запуска по расписанию ограничения останутся в силе.",
+                parent=self.app.root,
+            )
+        finally:
+            self.confirming = False
+
     def start(self, scheduled=False):
         if self.running or self.closed:
+            return
+        if self.confirming:
+            # A modal Tk dialog still dispatches scheduled callbacks.
+            if scheduled:
+                self.schedule(60000)
             return
         if not self.options.get("enabled"):
             self.status.set("Сначала включи автоматическое развитие.")
             return
-        if busy(self.app):
-            self.status.set("Жду снижения нагрузки или завершения текущей задачи. Повтор через минуту.")
-            self.schedule(60000)
+        if busy(self.app, check_resources=scheduled):
+            if scheduled:
+                self.status.set("Жду снижения нагрузки или завершения текущей задачи. Повтор через минуту.")
+                self.schedule(60000)
+            else:
+                self.status.set("Дождись завершения текущей задачи и повтори запуск.")
             return
+        allow_gaming = False
         if not scheduled:
+            governor = self.app.resource_governor
+            snapshot = governor.last_snapshot
+            allow_gaming = governor.gaming
+            if allow_gaming or snapshot.throttled:
+                reason = "Включён игровой режим." if allow_gaming else getattr(snapshot, "reason", "")
+                if not self._confirm_cycle(reason):
+                    return
+                if self.closed or self.running or not self.options.get("enabled"):
+                    return
+                if busy(self.app, check_resources=False) or (governor.gaming and not allow_gaming):
+                    self.status.set("Условия изменились. Повтори ручной запуск позже.")
+                    return
             self.configure()
         if not self.options["enabled"]:
             return
@@ -283,9 +321,9 @@ class AutonomyController:
         root, updates = project_dir(), self.app._updates_directory()
         self.background(lambda snapshot, stop: cycle(snapshot, settings, root, self.folder, updates, stop,
                                                      progress=self.progress.put),
-                        "Анализирую проект и проверяю изменения…", development=True)
+                        "Анализирую проект и проверяю изменения…", development=True, allow_gaming=allow_gaming)
 
-    def background(self, task, message, development=False):
+    def background(self, task, message, development=False, *, allow_gaming=False):
         self.cancel = threading.Event()
         snapshot = copy.deepcopy(self.state)
         self.running = True
@@ -300,17 +338,19 @@ class AutonomyController:
                 self.results.put((snapshot, "", str(exc)[:300] or "Операция прервана."))
 
         threading.Thread(target=worker, daemon=True, name="ISH-Autonomy").start()
-        self.app.root.after(100, self.poll, development)
+        self.app.root.after(100, self.poll, development, allow_gaming)
 
-    def poll(self, development):
+    def poll(self, development, allow_gaming=False):
         if self.closed:
             return
-        if self.app._database_restore_in_progress or (development and self.app.resource_governor.gaming):
+        if self.app._database_restore_in_progress or (
+            development and self.app.resource_governor.gaming and not allow_gaming
+        ):
             self.cancel.set()
         while not self.progress.empty():
             self.status.set(self.progress.get_nowait())
         if self.results.empty():
-            self.app.root.after(150, self.poll, development)
+            self.app.root.after(150, self.poll, development, allow_gaming)
             return
         self.running = False
         if development:

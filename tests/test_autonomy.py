@@ -448,12 +448,12 @@ class AutonomyTests(unittest.TestCase):
         app._apply_staged_update = Mock()
         app.on_close = Mock()
         app.staged_update_path = self.root / "staging" / "ISH.exe"
-        app.staged_update_version = "4.4.2"
+        app.staged_update_version = "4.4.3"
         app.staged_update_path.parent.mkdir()
         manifest = app.staged_update_path.parent / "build_manifest.json"
         manifest.write_bytes(b"ok")
-        url = "https://github.com/MrNike227/ISH/releases/download/v4.4.2/ISH.zip"
-        info = dict(version="4.4.2", package_url=url, checksum_url=url + ".sha256")
+        url = "https://github.com/MrNike227/ISH/releases/download/v4.4.3/ISH.zip"
+        info = dict(version="4.4.3", package_url=url, checksum_url=url + ".sha256")
         self.assertTrue(app._official_package(info))
         self.assertFalse(app._official_package(dict(info, package_url=url.replace("MrNike227", "Unknown"))))
         pending = app.staged_update_path, app.staged_update_version, hashlib.sha256(b"ok").hexdigest()
@@ -485,9 +485,8 @@ class AutonomyTests(unittest.TestCase):
         proposal = json.dumps(dict(suggestions=[dict(title="Скорректировать значение", problem="Неверная константа",
                                                       current="VALUE = 1", proposed="VALUE = 2", benefit="Верный результат")]))
         plan = json.dumps(dict(proceed=True, plan="Обновить константу", contract="VALUE равна 2"))
-        code = "--- a/context_engine.py\n+++ b/context_engine.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
-        tests = ("--- a/tests/test_context_engine.py\n+++ b/tests/test_context_engine.py\n@@ -1 +1 @@\n"
-                 "-EXPECTED = 1\n+EXPECTED = 2\n")
+        code = json.dumps({"edits": [{"path": target, "old": "VALUE = 1", "new": "VALUE = 2"}]})
+        tests = json.dumps({"edits": [{"path": paired, "old": "EXPECTED = 1", "new": "EXPECTED = 2"}]})
         review = json.dumps(dict(approved=True, findings=[], summary="ok"))
         report = dict(sandboxed=True, passed=True, tests_run=3, tests_exit_code=0, failures=0, errors=0,
                       baseline=dict(passed=True, tests_run=3), performance=dict(count=2, percent=4, summary="ok"))
@@ -498,6 +497,8 @@ class AutonomyTests(unittest.TestCase):
                 patch("background_developer.test_change_bundle", return_value=report) as test:
             result, _ = builds.develop(folder, "", self.root / "Updates", target, "Проверить константу", {}, lambda: False)
         self.assertIn("Проверить константу", model.call_args_list[0].args[1][-1]["content"])
+        self.assertEqual(json.loads(model.call_args_list[2].args[1][-1]["content"])["allowed"], [target])
+        self.assertEqual(json.loads(model.call_args_list[3].args[1][-1]["content"])["allowed"], [paired])
         self.assertTrue(test.call_args.kwargs["compare_performance"])
         with zipfile.ZipFile(builds.archive_path(folder, result)) as archive:
             self.assertEqual(archive.read(target).strip(), b"VALUE = 2")
@@ -511,14 +512,14 @@ class AutonomyTests(unittest.TestCase):
         app.config = dict(auto_update_check=True, install_root_dir=str(self.root), update_repo="MrNike227/ISH")
         app.autonomy = SimpleNamespace(options=dict(enabled=True, updates=True), running=False)
         app.update_status_var = Mock()
-        url = "https://github.com/MrNike227/ISH/releases/download/v4.4.2/ISH.zip"
-        info = dict(available=True, version="4.4.2", package_url=url, checksum_url=url + ".sha256")
+        url = "https://github.com/MrNike227/ISH/releases/download/v4.4.3/ISH.zip"
+        info = dict(available=True, version="4.4.3", package_url=url, checksum_url=url + ".sha256")
         with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(self.root / "App/ISH.exe")), \
                 patch("update_interface.threading.Thread") as thread:
             app._on_update_check(info)
             self.assertTrue(thread.call_args.kwargs["args"][0]["install_on_exit"])
             app._on_update_downloaded(dict(path=str(self.root / "staging" / "ISH.exe"),
-                                           version="4.4.2", manifest_digest="c" * 64))
+                                           version="4.4.3", manifest_digest="c" * 64))
             self.assertTrue(app._install_on_exit)
             app._update_window.display.call_args.kwargs["command"]()
             self.assertIsNone(app._install_on_exit)
