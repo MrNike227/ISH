@@ -804,6 +804,9 @@ def _directory_updater_script() -> str:
         $env:MOYA_UPDATE_SHA256 = $ExeHash
         $env:MOYA_UPDATE_TARGET = Join-Path $TargetDir 'ISH.exe'
         $status.Stage = 'Ждём подтверждения запуска ISH…'
+        # The executable path is unchanged, but its PyInstaller runtime was replaced.
+        # Start an independent application, including on a subsequent rollback.
+        $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
         $NewProcess = Start-Process -FilePath $env:MOYA_UPDATE_TARGET -WorkingDirectory $TargetDir -PassThru -ErrorAction Stop
         Log "Новая программа запущена PID $($NewProcess.Id); проверяю подтверждение."
         # Give slow first-run migrations and large local histories more room, but
@@ -827,7 +830,11 @@ def _directory_updater_script() -> str:
                 }
             }
             $NewProcess.Refresh()
-            if ($NewProcess.HasExited) { throw "Новая версия завершилась до подтверждения (код $($NewProcess.ExitCode))." }
+            if ($NewProcess.HasExited) {
+                $code = $NewProcess.ExitCode
+                $hex = '0x{0:X8}' -f $code
+                throw "Новая версия завершилась до подтверждения запуска.`nКод завершения $code ($hex)."
+            }
 
             if ((Get-Date) -ge $nextStartupDiagnostic) {
                 $lastCheckpoint = 'журнал запуска ещё не создан'

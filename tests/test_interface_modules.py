@@ -316,6 +316,102 @@ class InterfaceModuleTests(unittest.TestCase):
             show(event)
         menu.grab_release.assert_called_once_with()
 
+    def test_rollback_warning_fits_scaled_dialog_and_scrolls_to_end_of_long_paths(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        self.addCleanup(root.tk.call, "tk", "scaling", root.tk.call("tk", "scaling"))
+        root.update()
+        title = "Обновление отменено — восстановлена предыдущая версия"
+        reason = "Новая версия завершилась до подтверждения (код -1073741819)."
+
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+
+        def inspect_dialog(dialog):
+            dialog.update()
+            controls = list(widgets(dialog))
+            heading = next(w for w in controls if isinstance(w, tk.Label) and w.cget("text") == title)
+            button = next(w for w in controls if isinstance(w, tk.Button))
+            body = next(w for w in controls if isinstance(w, tk.Text))
+            self.assertLessEqual(dialog.winfo_width(), width)
+            self.assertLessEqual(dialog.winfo_height(), height)
+            for control in (heading, button, body):
+                self.assertTrue(control.winfo_ismapped())
+                self.assertGreater(control.winfo_height(), 1)
+                self.assertLessEqual(control.winfo_reqwidth(), control.winfo_width())
+                self.assertLessEqual(control.winfo_rootx() + control.winfo_width(),
+                                     dialog.winfo_rootx() + dialog.winfo_width())
+            self.assertLessEqual(heading.winfo_reqheight(), heading.winfo_height())
+            self.assertLessEqual(button.winfo_reqheight(), button.winfo_height())
+            self.assertLessEqual(body.winfo_rooty() + body.winfo_height(), button.winfo_rooty())
+            self.assertEqual(body.get("1.0", "end-1c"), message)
+            self.assertEqual(str(body.cget("state")), "disabled")
+            self.assertEqual(str(body.cget("wrap")), "word")
+            # A fallback font may also make the ordinary receipt taller than 12 rows.
+            if long_path or body.bbox("end-2c") is None:
+                scrollbar = next(w for w in controls if isinstance(w, tk.Scrollbar))
+                self.assertTrue(scrollbar.winfo_ismapped())
+                self.assertGreater(scrollbar.winfo_width(), 1)
+                self.assertLess(body.yview()[1], 1)
+                body.see("end-2c")
+                dialog.update()
+            self.assertIsNotNone(body.bbox("end-2c"))
+            self.assertEqual(button.cget("text"), "Понятно")
+            button.invoke()
+
+        for width, height, scale, long_path in (
+            (1280, 900, 1.33, False), (1280, 900, 2.0, False),
+            (460, 520, 1.67, True), (1280, 900, 1.33, True),
+        ):
+            with self.subTest(width=width, scale=scale, long_path=long_path):
+                root.tk.call("tk", "scaling", scale)
+                folder = ("длинное_имя_папки" * 45) if long_path else "Пользователь"
+                message = (
+                    "Новая версия не прошла проверку. Предыдущая версия восстановлена.\n\n"
+                    f"Причина: {reason}\n\nЖурнал установки:\n"
+                    rf"C:\Users\{folder}\AppData\Roaming\ISH\update.log"
+                )
+                with (
+                    unittest.mock.patch.object(tk.Toplevel, "winfo_screenwidth", return_value=width),
+                    unittest.mock.patch.object(tk.Toplevel, "winfo_screenheight", return_value=height),
+                    unittest.mock.patch.object(root, "wait_window", side_effect=inspect_dialog),
+                ):
+                    self.assertEqual(ui_dialogs.messagebox.showwarning(title, message, parent=root), "ok")
+
+    def test_rollback_receipt_preserves_reason_and_available_log_paths(self):
+        import tempfile
+
+        reason = "Новая версия завершилась до подтверждения запуска.\nКод завершения -1073741819 (0xC0000005)."
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            root = unittest.mock.Mock()
+            receipt = folder / "update_confirmation.json"
+            for with_crash_log in (False, True):
+                if with_crash_log:
+                    (folder / "startup_crash.log").touch()
+                app_helpers.atomic_json_save(receipt, {"confirmed": False, "message": reason})
+                with (
+                    unittest.mock.patch.object(app_startup, "DATA_DIR", folder),
+                    unittest.mock.patch.object(app_startup, "get_temp_directory", return_value=folder),
+                    unittest.mock.patch.object(app_startup.messagebox, "showwarning") as warn,
+                    unittest.mock.patch.object(sys, "argv", ["ISH.exe"]),
+                    unittest.mock.patch.dict(app_startup.os.environ, {"MOYA_UPDATE_RECEIPT": ""}),
+                ):
+                    app_startup._handle_update_confirmation_args(root)
+                    root.after.call_args.args[1]()
+                    title, text = warn.call_args.args
+                    self.assertEqual(title, "Обновление отменено")
+                    self.assertIn("Предыдущая версия восстановлена", text)
+                    self.assertIn(reason, text)
+                    self.assertIn(str(folder / "update.log"), text)
+                    self.assertEqual(str(folder / "startup_crash.log") in text, with_crash_log)
+                    self.assertFalse(receipt.exists())
+
     def test_dialog_buttons_and_window_close_return_the_right_value(self):
         try:
             root = tk.Tk()

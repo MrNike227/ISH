@@ -155,11 +155,14 @@ def _handle_update_confirmation_args(root: tk.Tk) -> None:
         log_path = DATA_DIR / "update.log"
 
         def show_failure() -> None:
-            messagebox.showwarning(
-                "Обновление отменено — восстановлена предыдущая версия",
-                f"Новая версия не прошла проверку. Предыдущая версия восстановлена.\n\nПричина: {reason}\n\nЖурнал установки:\n{log_path}",
-                parent=root,
+            details = (
+                f"Предыдущая версия восстановлена.\n\n{reason}\n\n"
+                f"Журнал установки\n{log_path}"
             )
+            crash_log = DATA_DIR / "startup_crash.log"
+            if crash_log.is_file():
+                details += f"\n\nЖурнал запуска\n{crash_log}"
+            messagebox.showwarning("Обновление отменено", details, parent=root)
         root.after(1200, show_failure)
 
 

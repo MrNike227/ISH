@@ -156,7 +156,11 @@ using System.Web.Script.Serialization;
 class Stub {
     public static void Main() {
         string receipt = Environment.GetEnvironmentVariable("MOYA_UPDATE_RECEIPT");
-        if (String.IsNullOrEmpty(receipt) || !File.Exists("confirm.txt")) return;
+        if (String.IsNullOrEmpty(receipt)) return;
+        if (Environment.GetEnvironmentVariable("PYINSTALLER_RESET_ENVIRONMENT") != "1") {
+            Environment.Exit(7);
+        }
+        if (!File.Exists("confirm.txt")) Environment.Exit(-1073741819);
         var result = new {
             confirmed = true,
             version = Environment.GetEnvironmentVariable("MOYA_UPDATE_VERSION"),
@@ -205,7 +209,10 @@ class Stub {
                         self.assertFalse(receipt.exists())
                     else:
                         self.assertIn("Предыдущая версия восстановлена и запущена", messages)
-                        self.assertFalse(json.loads(receipt.read_text(encoding="utf-8"))["confirmed"])
+                        failure = json.loads(receipt.read_text(encoding="utf-8"))
+                        self.assertFalse(failure["confirmed"])
+                        self.assertIn("-1073741819 (0xC0000005)", failure["message"])
+                        self.assertIn("-1073741819 (0xC0000005)", messages)
                         self.assertEqual((target / "previous.txt").read_text(), "old")
                         self.assertFalse((target / "build_manifest.json").exists())
 

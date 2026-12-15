@@ -9,6 +9,8 @@ from tkinter import messagebox as _native_messagebox
 from tkinter import simpledialog as _native_simpledialog
 
 
+_MESSAGE_WIDTH = 520
+
 _FALLBACK_PALETTE = {
     "bg": "#090E1B", "panel": "#151F34", "panel2": "#1C2942",
     "input": "#0C1527", "text": "#F1F2FF", "muted": "#9AA8C2",
@@ -35,10 +37,10 @@ def _resolve_parent(parent=None):
 
 def _place_dialog(dialog: tk.Toplevel, owner, width: int = 480) -> None:
     dialog.update_idletasks()
-    screen_width = max(480, dialog.winfo_screenwidth())
-    screen_height = max(360, dialog.winfo_screenheight())
-    width = min(max(360, width), screen_width - 48)
-    height = min(max(150, dialog.winfo_reqheight()), screen_height - 72)
+    screen_width = dialog.winfo_screenwidth()
+    screen_height = dialog.winfo_screenheight()
+    width = min(max(360, width), max(1, screen_width - 48))
+    height = min(max(150, dialog.winfo_reqheight()), max(1, screen_height - 72))
     if owner is not None:
         try:
             owner.update_idletasks()
@@ -94,6 +96,51 @@ def _finish_modal(dialog: tk.Toplevel, owner, result: dict, cancel):
     return result.get("value")
 
 
+def _dialog_heading(shell, title, colors, icon_text, icon_color, **icon_style):
+    heading = tk.Frame(shell, bg=colors["panel"])
+    heading.pack(fill="x", padx=20, pady=(18, 8))
+    tk.Label(
+        heading, text=icon_text, bg=colors["select"], fg=icon_color, **icon_style,
+    ).pack(side="left", padx=(0, 12))
+    label = tk.Label(
+        heading, text=str(title or "ISH"), bg=colors["panel"], fg=colors["text"],
+        font=("Segoe UI", 12, "bold"), anchor="w", justify="left", bd=0, padx=0,
+    )
+    label.pack(side="left", fill="x", expand=True)
+    # Tk has already subtracted the icon, padding and screen margins here.
+    label.update_idletasks()
+    label.configure(wraplength=max(1, label.winfo_width() - 2))
+
+
+def _layout_message(dialog, owner, shell, colors, message_text):
+    """Measure wrapped display rows, keeping the action row outside the scroll area."""
+    frame = tk.Frame(shell, bg=colors["panel"])
+    frame.pack(fill="both", expand=True, padx=24, pady=(5, 16))
+    max_rows = 12
+    body = tk.Text(
+        frame, width=1, height=min(max_rows, message_text.count("\n") + 1),
+        wrap="word", bg=colors["panel"], fg=colors["text"], font=("Segoe UI", 10),
+        selectbackground=colors["select"], selectforeground=colors["text"],
+        bd=0, highlightthickness=0, padx=0, pady=0, takefocus=False,
+    )
+    body.pack(fill="both", expand=True)
+    body.insert("1.0", message_text)
+    body.configure(state="disabled")
+    _place_dialog(dialog, owner, _MESSAGE_WIDTH)
+    dialog.update_idletasks()
+    # Count up to the visible limit even for very large diagnostic logs.
+    end = body.index(f"1.0 + {max_rows} display lines")
+    rows = (body.count("1.0", end, "displaylines") or (0,))[0]
+    body.configure(height=min(max_rows, max(1, rows)))
+    _place_dialog(dialog, owner, _MESSAGE_WIDTH)
+    dialog.update_idletasks()
+    if body.compare(end, "<", "end") or body.winfo_height() < body.winfo_reqheight():
+        # Pack first so the expanding text cannot displace the scrollbar.
+        scroll = tk.Scrollbar(frame, orient="vertical", command=body.yview)
+        scroll.pack(side="right", fill="y", before=body)
+        body.configure(yscrollcommand=scroll.set)
+
+
 def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value=None, default_index=0):
     owner, _colors = _resolve_parent(parent)
     if owner is None:
@@ -109,52 +156,16 @@ def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value
             native_name = {"info": "showinfo", "warning": "showwarning", "error": "showerror"}.get(kind, "showinfo")
         return getattr(_native_messagebox, native_name)(title, message, parent=parent)
 
-    dialog, shell, colors = _make_window(title, owner, width=520)
+    dialog, shell, colors = _make_window(title, owner, width=_MESSAGE_WIDTH)
     if dialog is None:
         return None
     result = {"value": cancel_value}
     icon_text = {"info": "i", "warning": "!", "error": "!", "question": "?"}.get(kind, "i")
     icon_color = colors["danger"] if kind == "error" else colors["accent"]
-    heading = tk.Frame(shell, bg=colors["panel"])
-    heading.pack(fill="x", padx=20, pady=(18, 8))
-    tk.Label(
-        heading, text=icon_text, bg=colors["select"], fg=icon_color,
-        width=2, height=1, font=("Segoe UI", 14, "bold"),
-    ).pack(side="left", padx=(0, 12))
-    tk.Label(
-        heading, text=str(title or "ISH"), bg=colors["panel"], fg=colors["text"],
-        font=("Segoe UI", 12, "bold"), anchor="w",
-    ).pack(side="left", fill="x", expand=True)
-    message_text = str(message or "")
-    if len(message_text) > 520 or message_text.count("\n") >= 6:
-        message_frame = tk.Frame(shell, bg=colors["panel"])
-        message_frame.pack(fill="both", expand=True, padx=24, pady=(5, 16))
-        message_box = tk.Text(
-            message_frame, height=8, wrap="word", bg=colors["panel2"],
-            fg=colors["text"], insertbackground=colors["text"],
-            selectbackground=colors["select"], selectforeground=colors["text"],
-            relief="flat", bd=0, highlightthickness=1,
-            highlightbackground=colors["border"], highlightcolor=colors["accent"],
-            font=("Segoe UI", 9), padx=10, pady=8,
-        )
-        message_scroll = tk.Scrollbar(
-            message_frame, orient="vertical", command=message_box.yview,
-            bg=colors["panel"], troughcolor=colors["bg"],
-            activebackground=colors["accent"], relief="flat", bd=0, width=9,
-        )
-        message_box.configure(yscrollcommand=message_scroll.set)
-        message_box.pack(side="left", fill="both", expand=True)
-        message_scroll.pack(side="right", fill="y")
-        message_box.insert("1.0", message_text)
-        message_box.configure(state="disabled")
-    else:
-        tk.Label(
-            shell, text=message_text, bg=colors["panel"], fg=colors["text"],
-            font=("Segoe UI", 10), justify="left", anchor="w", wraplength=460,
-        ).pack(fill="both", expand=True, padx=24, pady=(5, 16))
-
+    _dialog_heading(shell, title, colors, icon_text, icon_color,
+                    width=2, height=1, font=("Segoe UI", 14, "bold"))
     actions = tk.Frame(shell, bg=colors["panel"])
-    actions.pack(fill="x", padx=18, pady=(0, 16))
+    actions.pack(side="bottom", fill="x", padx=18, pady=(0, 16))
 
     close = partial(_close_modal, dialog, result)
 
@@ -180,8 +191,7 @@ def _run_message_dialog(title, message, kind, choices, parent=None, cancel_value
             default_button = button
     if default_button is not None:
         dialog.bind("<Return>", lambda _event: (default_button.invoke(), "break")[1])
-    dialog.update_idletasks()
-    _place_dialog(dialog, owner, 520)
+    _layout_message(dialog, owner, shell, colors, str(message or ""))
     if default_button is not None:
         try:
             default_button.focus_set()
@@ -200,20 +210,15 @@ def _run_input_dialog(title, prompt, initialvalue=None, parent=None, show=None):
     if dialog is None:
         return None
     result = {"value": None}
-    heading = tk.Frame(shell, bg=colors["panel"])
-    heading.pack(fill="x", padx=20, pady=(18, 8))
-    tk.Label(
-        heading, text="ISH", bg=colors["select"], fg=colors["accent"],
-        font=("Segoe UI", 9, "bold"), padx=10, pady=6,
-    ).pack(side="left", padx=(0, 12))
-    tk.Label(
-        heading, text=str(title or "ISH"), bg=colors["panel"], fg=colors["text"],
-        font=("Segoe UI", 12, "bold"), anchor="w",
-    ).pack(side="left", fill="x", expand=True)
-    tk.Label(
+    _dialog_heading(shell, title, colors, "ISH", colors["accent"],
+                    font=("Segoe UI", 9, "bold"), padx=10, pady=6)
+    prompt_label = tk.Label(
         shell, text=str(prompt or ""), bg=colors["panel"], fg=colors["muted"],
-        font=("Segoe UI", 10), justify="left", anchor="w", wraplength=440,
-    ).pack(fill="x", padx=24, pady=(4, 8))
+        font=("Segoe UI", 10), justify="left", anchor="w", bd=0, padx=0,
+    )
+    prompt_label.pack(fill="x", padx=24, pady=(4, 8))
+    prompt_label.update_idletasks()
+    prompt_label.configure(wraplength=max(1, prompt_label.winfo_width() - 2))
     entry = tk.Entry(
         shell, bg=colors["input"], fg=colors["text"], insertbackground=colors["text"],
         selectbackground=colors["select"], selectforeground=colors["text"],
