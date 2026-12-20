@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -234,6 +235,20 @@ class QtWorkshopTests(TemporaryProject):
         self.assertNotIn("unsubmitted draft", str(self.host.ask.call_args.args))
         self.assertEqual(page.tabs.currentWidget(), page.pages["task"])
         self.assertFalse(self.host.background_development_busy)
+
+    def test_next_cycle_label_works_with_non_cyrillic_windows_locale(self):
+        class AsciiDateTime(datetime):
+            def __format__(self, spec):
+                # Windows strftime may reject non-ASCII literals in its format.
+                spec.encode("ascii")
+                return super().__format__(spec)
+
+        auto = self.page.autonomy
+        auto.options["enabled"] = True
+        with patch("qt_autonomy.datetime") as clock:
+            clock.fromtimestamp.return_value = AsciiDateTime(2026, 12, 9, 7, 5)
+            auto.refresh()
+        self.assertEqual(auto.status.text(), "Следующий цикл 09.12 в 07:05")
 
     def test_manual_cycle_can_override_resources_once_and_schedule_cannot(self):
         auto = self.page.autonomy

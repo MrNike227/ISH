@@ -161,7 +161,7 @@ class AutonomyPage(QWidget):
         text = "Автоматическое развитие выключено."
         if self.options.get("enabled"):
             due = datetime.fromtimestamp(max(time.time(), self.state["next_run"]))
-            text = f"Следующий цикл {due:%d.%m в %H:%M}"
+            text = f"Следующий цикл {due:%d.%m} в {due:%H:%M}"
         self.status.setText(text)
         self.journal()
 
