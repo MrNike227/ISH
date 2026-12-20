@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from app_configuration import APP_VERSION
 from app_helpers import resource_path
 from background_developer import run_background_development
+from code_edits import request_completion
 from development_roles import quality_gate
 from improvement_testing import _ignore_sandbox_copy
 from offline import loopback
@@ -44,20 +45,25 @@ def local_model(settings: dict, messages: list, attempt: int = 0, *, structured=
         raise ValueError("Нужна локальная модель Ollama на этом компьютере.")
     connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     host = "127.0.0.1" if url.hostname == "localhost" else url.hostname
-    conn = connection(host, url.port or 11434, timeout=600 if settings.get("ollama_profile") else 180)
-    try:
-        payload = dict(model=name, messages=messages, stream=False, keep_alive="1m",
-                       options=dict(temperature=0.1, num_ctx=8192, num_predict=2048, num_thread=3))
-        if structured:
-            payload["format"] = "json"
-        with inference(dict(settings, task_profile="self_improvement"), payload):
-            conn.request("POST", "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+
+    def send(body):
+        conn = connection(host, url.port or 11434, timeout=600 if settings.get("ollama_profile") else 180)
+        try:
+            conn.request("POST", "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
             response = conn.getresponse()
             if response.status != 200:
                 raise RuntimeError(f"Ollama вернула HTTP {response.status}.")
-            return json.loads(response.read(256 * 1024))["message"]["content"]
-    finally:
-        conn.close()
+            return json.loads(response.read(256 * 1024))
+        finally:
+            conn.close()
+
+    payload = dict(model=name, messages=messages, stream=False, keep_alive="1m",
+                   options=dict(temperature=0.1, num_ctx=8192, num_predict=2048, num_thread=3))
+    if structured:
+        payload["format"] = "json"
+    with inference(dict(settings, task_profile="self_improvement"), payload):
+        data = request_completion(messages, payload, send)
+    return data["message"]["content"]
 
 
 def archive_path(folder: Path, digest: str) -> Path:

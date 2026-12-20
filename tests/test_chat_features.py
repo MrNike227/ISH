@@ -252,7 +252,9 @@ class ChatFlowTests(unittest.TestCase):
         root = Path(main.__file__).parent
         build = (root / "BUILD_EXE.bat").read_text(encoding="utf-8-sig")
         workspace = (root / "app_helpers.py").read_text(encoding="utf-8")
-        bundled = set(re.findall(r'--add-data "([^;]+\.py);source_project"', build))
+        # PyInstaller accepts globs for groups of files, e.g. qt_*.py.
+        patterns = re.findall(r'--add-data "([^;]+\.py);source_project"', build)
+        bundled = {file.name for pattern in patterns for file in root.glob(pattern) if file.is_file()}
         for module in root.glob("*.py"):
             self.assertIn(module.name, bundled)
             self.assertIn(f'"{module.name}"', workspace)

@@ -45,14 +45,14 @@ class PluginManager:
                 if isinstance(data, dict) and data.get("name") and data.get("instructions"):
                     data["_file"] = path.name
                     result.append(data)
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError, RecursionError):
                 continue
         return result
 
-    def create_skill(self, name: str, trigger: str, instructions: str) -> Path:
+    def create_skill(self, name: str, trigger: str, instructions: str, *, enabled: bool = True) -> Path:
         safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip()).strip("_")[:48] or "skill"
         path = self.skills_dir / f"{safe}_{uuid.uuid4().hex[:6]}.json"
-        data = {"name": name.strip()[:80], "trigger": trigger.strip()[:120], "instructions": instructions.strip()[:3000], "enabled": True}
+        data = {"name": name.strip()[:80], "trigger": trigger.strip()[:120], "instructions": instructions.strip()[:3000], "enabled": bool(enabled)}
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         return path
 
