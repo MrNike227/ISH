@@ -37,6 +37,7 @@ from improvement_delivery import (
 )
 from intelligent_memory import add_or_update_memory
 from qt_conversations import ConversationSidebar, HistoryReader
+from qt_drafts import DraftBinding
 from research_interface import ResearchInterfaceMixin
 from web_research import format_research_digest, search_and_fetch
 from windows_control import handle_voice_command
@@ -265,7 +266,13 @@ class ChatPage(QWidget):
     def __init__(self, window):
         super().__init__()
         self.host, self.store = window, window.store
-        self.current_id = self.store.ensure_conversation()
+        requested = getattr(window, "initial_chat_id", None)
+        drafts = getattr(window, "draft_store", None)
+        if requested and self.store.get_conversation(requested):
+            self.current_id = requested
+        else:
+            latest = drafts.latest_chat(self.store) if drafts and not requires_local(window.config) else None
+            self.current_id = latest or self.store.ensure_conversation()
         self.drafts, self.texts = {}, {}
         self.events = queue.Queue()
         self.generation = None
@@ -365,6 +372,11 @@ class ChatPage(QWidget):
         self.input.setFixedHeight(78)
         self.input.send.connect(self.send)
         self.input.files.connect(self.start_files)
+        self.message_draft = DraftBinding(
+            window, self.input, private=self._private,
+            excluded=lambda: bool(self.store.options(self.current_id)["excluded"]),
+        )
+        self.message_draft.restore("chat:" + self.current_id)
         compose.addWidget(self.input)
         tools = QHBoxLayout()
         tools.setSpacing(4)
@@ -396,6 +408,8 @@ class ChatPage(QWidget):
         self._heading()
 
     def toggle_sidebar(self):
+        if not self.sidebar.isHidden():
+            self.visible_widths = self.split.sizes()
         self.sidebar.setVisible(self.sidebar.isHidden())
 
     def set_prompt(self, text):
@@ -417,18 +431,24 @@ class ChatPage(QWidget):
             if getattr(self.host, "voice_busy", False):
                 self.host.windows.cancel_recording()
             previous = self.input.toPlainText()
-            if previous and self.store.get_conversation(self.current_id):
-                self.texts[self.current_id] = previous
+            if self.store.get_conversation(self.current_id):
+                self.message_draft.flush()
+                if previous:
+                    self.texts[self.current_id] = previous
+            else:
+                self.message_draft.clear()
             self.current_id = cid
             self._find_stop.set()
             self._pages = [None]
-            self.set_prompt(self.texts.pop(cid, ""))
+            self.message_draft.restore("chat:" + cid, self.texts.pop(cid, None))
+            self.input.setFocus()
         self.sidebar.select(cid)
         self._render()
 
     def refresh(self):
         if not self.store.get_conversation(self.current_id):
             self.open_chat(self.store.ensure_conversation())
+        self.message_draft.protect_private()
         if getattr(self.host, "voice_busy", False) and self._private():
             self.host.windows.cancel_recording()
         self.sidebar.current_id = self.current_id
@@ -574,6 +594,7 @@ class ChatPage(QWidget):
                                 defaultButton=QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         self.remove_files()
+        self.message_draft.clear()
         self.input.clear()
         self._pages = [None]
         self._changed(self.current_id)
@@ -868,9 +889,10 @@ class ChatPage(QWidget):
         self._poll.start()
         request = ReplyRequest(job, history, dict(config), self.host.ask, self.host.plugin_manager,
                                copy(self.host.research_library), private, images or [], plain, web)
-        self.host.tasks.submit("Ответ на сообщение", request.run,
-                               lambda result: self._finish(job, result),
-                               lambda error: self._finish(job, error=error))
+        submit = getattr(self.host.tasks, "submit_chat", self.host.tasks.submit)
+        submit("Ответ на сообщение", request.run,
+               lambda result: self._finish(job, result),
+               lambda error: self._finish(job, error=error))
 
     def _receive(self):
         tokens = []
@@ -933,6 +955,8 @@ class ChatPage(QWidget):
             return
         if error is not None or job.cancel.is_set():
             cancelled = isinstance(error, Stopped) or job.cancel.is_set()
+            if not cancelled and hasattr(self.host, "record_error"):
+                self.host.record_error("Диалоги", error)
             self.host.notify("Ответ остановлен" if cancelled else "Не удалось ответить. " + str(error))
         elif self.store.get_conversation(job.cid):
             answer, source, documents = result
@@ -957,7 +981,10 @@ class ChatPage(QWidget):
             self._finish(job, error=Stopped())
 
     def shutdown(self):
+        if self._closed:
+            return
         self._closed = True
+        self.message_draft.flush()
         self.sidebar.cancel()
         self._find_stop.set()
         self._poll.stop()

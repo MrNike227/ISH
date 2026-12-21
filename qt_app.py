@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 import offline
-from app_configuration import APP_VERSION, CONFIG_PATH, DATA_DIR, DB_PATH, LEGACY_DATA_DIR, normalize_config
+from app_configuration import (
+    APP_VERSION, CONFIG_PATH, DATA_DIR, DB_PATH, DEFAULT_CONFIG, LEGACY_DATA_DIR, normalize_config,
+)
 from app_helpers import atomic_json_save, resource_path
 from app_startup import _handle_update_confirmation_args, _write_startup_checkpoint
 from conversation_store import Store, now_iso
@@ -26,9 +28,12 @@ from plugin_manager import PluginManager
 from qt_backup import BackupController, CLOUD_PREFERENCES, finish_restore
 from qt_chat import ChatPage, preview
 from qt_diagnostics import DiagnosticsPage, resource_text
+from qt_drafts import DraftStore
+from qt_health import ProblemLog, StartupGuard, Watchdog
 from qt_memory import MemoryPage
 from qt_research import ResearchPage
 from qt_runtime import ModelService, configure_limits, load_config
+from qt_session import LayoutState, recovery_dialog
 from qt_settings import SettingsPage
 from qt_style import apply_style
 from qt_tasks import TaskService, worker_identity
@@ -74,9 +79,9 @@ PAGES = {
 
 
 class MainWindow(QMainWindow):
-    request_approval = Signal(object, object, object)
+    request_approval = Signal(object, object, object, object)
 
-    def __init__(self, config, *, smoke=False):
+    def __init__(self, config, *, smoke=False, problems=None, reset_layout=False):
         super().__init__()
         self.config, self.smoke = config, smoke
         self.closing = threading.Event()
@@ -84,7 +89,15 @@ class MainWindow(QMainWindow):
         self.busy = self.research_busy = self.background_development_busy = False
         self.voice_busy = self.voice_download_busy = False
         self.restore_job = self.legacy = None
+        self.problems = problems if problems is not None else ProblemLog()
+        self.watchdog = Watchdog(self.problems)
+        self.draft_store = None if smoke else DraftStore(DATA_DIR)
+        self.layout_state = LayoutState(None if smoke else DATA_DIR / "window_layout.json")
+        if reset_layout:
+            self.layout_state.state.clear()
         self.tasks = TaskService(self)
+        self.tasks.problem.connect(self.record_error)
+        self.tasks.heartbeat.connect(self.watchdog.beat)
         self.tasks.error.connect(self.notify)
         self.request_approval.connect(self._show_approval, Qt.QueuedConnection)
         self.dialogs = set()
@@ -106,14 +119,17 @@ class MainWindow(QMainWindow):
         screen = self.screen().availableGeometry()
         self.resize(min(1400, screen.width() - 48), min(920, screen.height() - 64))
         self._shell()
+        self.layout_state.restore_window(self)
         # Create pages that own timers and chat actions. Other pages load on first use.
         for key in ("workspace", "research", "windows", "workshop", "chat"):
             self._create_page(key)
-        self.show_page("chat")
+        self.show_page(self.layout_state.first_page(PAGES))
         self.monitor = QTimer(self, interval=1500)
         self.monitor.timeout.connect(self._status)
         self._status()
         if not smoke:
+            self.watchdog.beat()
+            self.watchdog.thread.start()
             self.resource_governor.start_monitor(interval_seconds=1.5)
             self.monitor.start()
             self.backups.start()
@@ -168,6 +184,7 @@ class MainWindow(QMainWindow):
         for key, title in (("diagnostics", "Производительность"), ("plugins", "Центр плагинов"),
                            ("discord", "Discord-бот")):
             menu.addAction(title, lambda checked=False, name=key: self.show_page(name))
+        menu.addAction("Журнал ошибок", lambda: self.show_page("diagnostics").open_errors())
         menu.addSeparator()
         menu.addAction("Классический интерфейс", lambda: self.open_legacy(self.current))
         more.setMenu(menu)
@@ -204,6 +221,10 @@ class MainWindow(QMainWindow):
         text = resource_text(self.resource_governor.last_snapshot)
         self.performance.setText(f"{text}   ›")
 
+    @Slot(str, object)
+    def record_error(self, name, error):
+        self.problems.record(name, error)
+
     @Slot(str)
     def notify(self, text):
         self.message.setToolTip(str(text))
@@ -222,6 +243,7 @@ class MainWindow(QMainWindow):
         scroll.setWidget(page)
         self.pages[key] = scroll
         self.stack.addWidget(scroll)
+        self.layout_state.restore_page(key, page)
 
     def show_page(self, key):
         section = key if key in ("plugins", "discord") else None
@@ -270,24 +292,29 @@ class MainWindow(QMainWindow):
         return self.models.ask(self.config.copy(), self.api_key,
                                self.resource_governor.last_snapshot.system_pressure, messages, **options)
 
-    def _approve(self, url, messages):
-        if self.smoke or self.closing.is_set():
+    def _approve(self, url, messages, cancel_event=None):
+        if self.smoke or self.closing.is_set() or (cancel_event and cancel_event.is_set()):
             return False
         result = queue.SimpleQueue()
-        self.request_approval.emit(url, messages, result)
-        while not self.closing.is_set():
+        self.request_approval.emit(url, messages, result, cancel_event)
+        while not self.closing.is_set() and not (cancel_event and cancel_event.is_set()):
             try:
                 return result.get(timeout=.2)
             except queue.Empty:
                 pass
         return False
 
-    @Slot(object, object, object)
-    def _show_approval(self, url, messages, result):
-        if self.closing.is_set():
+    @Slot(object, object, object, object)
+    def _show_approval(self, url, messages, result, cancel_event):
+        if self.closing.is_set() or (cancel_event and cancel_event.is_set()):
             return
         text = "\n\n".join(f"{m['role']}\n{m['content']}" for m in messages)
         dialog = preview(self, "Передача данных", f"Отправить данные в {url}?", text, "Отправить", result.put)
+        if cancel_event is not None:
+            poll = QTimer(dialog, interval=100)
+            poll.timeout.connect(lambda: dialog.reject() if cancel_event.is_set() else None)
+            dialog.finished.connect(poll.stop)
+            poll.start()
         self.dialogs.add(dialog)
         dialog.finished.connect(lambda: self.dialogs.discard(dialog))
 
@@ -329,6 +356,13 @@ class MainWindow(QMainWindow):
             return
         self.closing.set()
         self.monitor.stop()
+        self.watchdog.close()
+        for dialog in tuple(self.dialogs):
+            dialog.reject()
+        try:
+            self.layout_state.save(self)
+        except OSError as error:
+            self.record_error("Окно", error)
         if "settings" in self.pages:
             self.settings.cancel_pending()
         if "memory" in self.pages:
@@ -356,6 +390,15 @@ def _smoke(app, window):
             for button in page.findChildren(QPushButton)
         ):
             raise RuntimeError("В настройках Qt недоступна папка моделей Ollama.")
+        if name == "diagnostics":
+            page.tabs.setCurrentWidget(page.inference)
+            app.processEvents()
+            if not page.inference.isVisible() or page.inference.poll.isActive():
+                raise RuntimeError("Не удалось открыть диагностику Ollama в автономной проверке.")
+            page.open_errors()
+            app.processEvents()
+            if not page.problems.isVisible() or page.problems.log.path is not None:
+                raise RuntimeError("Не удалось открыть изолированный журнал ошибок.")
         if name == "discord" and not page.discord.isVisible():
             raise RuntimeError("В Qt не открылась вкладка Discord.")
     results = []
@@ -375,7 +418,49 @@ def _smoke(app, window):
         raise RuntimeError(f"Ошибка запуска рабочего процесса: {results}")
 
 
+def _restart(options):
+    args = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        args.append(str(Path(__file__).with_name("main.py")))
+    subprocess.Popen(args + options, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+
+
 def run_qt(*, smoke=False):
+    diagnostics = DATA_DIR / "Diagnostics"
+    guard = StartupGuard(diagnostics)
+    problems = ProblemLog(None if smoke else diagnostics)
+    # An updater receipt is time-sensitive. Never pause it for a modal recovery prompt.
+    updating = "--confirm-update" in sys.argv or bool(os.environ.get("MOYA_UPDATE_RECEIPT"))
+    automatic = not smoke and not updating and guard.begin()
+    if guard.failures:
+        problems.startup()
+    clean = False
+    old_hook, old_thread_hook = sys.excepthook, threading.excepthook
+
+    def gui_error(cls, exc, tb):
+        problems.record("Интерфейс", exc)
+        old_hook(cls, exc, tb)
+
+    def thread_error(args):
+        problems.record("Фоновая задача", args.exc_value)
+        old_thread_hook(args)
+
+    try:
+        if not smoke:
+            sys.excepthook, threading.excepthook = gui_error, thread_error
+        options = _desktop(smoke, problems, automatic, updating)
+        clean = options is not None
+    except Exception as error:
+        problems.record("Запуск", error)
+        raise
+    finally:
+        sys.excepthook, threading.excepthook = old_hook, old_thread_hook
+        guard.finish(clean=clean)
+    if options:
+        _restart(options[1:])
+
+
+def _desktop(smoke, problems, automatic, updating):
     if os.name == "nt":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MrNike227.ISH.Desktop")
     app = QApplication([sys.argv[0]])
@@ -385,6 +470,16 @@ def run_qt(*, smoke=False):
     translator = QTranslator(app)
     if translator.load(QLocale("ru_RU"), "qtbase", "_", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(translator)
+    reset_layout = False
+    if not smoke and not updating and (automatic or "--safe-mode" in sys.argv):
+        apply_style(app, DEFAULT_CONFIG)
+        action = recovery_dialog(problems, automatic=automatic)
+        if not action:
+            return None if automatic else []
+        if action == 3:
+            return ["restart", "--legacy-tk"]
+        reset_layout = action == 2
+
     _write_startup_checkpoint("preparing Qt desktop")
     try:
         config = load_config(smoke=smoke)
@@ -393,19 +488,17 @@ def run_qt(*, smoke=False):
             Dialogs.showerror("Не удалось подготовить ИШ", error)
         raise
     apply_style(app, config)
-    window = MainWindow(config, smoke=smoke)
+    window = MainWindow(config, smoke=smoke, problems=problems, reset_layout=reset_layout)
     window.show()
     app.aboutToQuit.connect(window.shutdown)
     _write_startup_checkpoint("Qt desktop ready")
     if smoke:
         _smoke(app, window)
-        return
+        return []
     _handle_update_confirmation_args(window, dialogs=Dialogs, schedule=QTimer.singleShot)
     app.exec()
     if window.restore_job:
         finish_restore(window.restore_job)
     if window.restore_job or window.legacy:
-        args = [sys.executable]
-        if not getattr(sys, "frozen", False):
-            args.append(str(Path(__file__).with_name("main.py")))
-        subprocess.Popen(args + (window.legacy or []), env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+        return ["restart", *(window.legacy or [])]
+    return []

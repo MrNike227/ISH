@@ -57,6 +57,11 @@ def prepare_source_workspace() -> Path:
             shutil.rmtree(legacy_workspace, ignore_errors=True)
     source_root.parent.mkdir(parents=True, exist_ok=True)
     bundled_files = [
+        "qt_comparison.py", "qt_development.py", "qt_drafts.py", "qt_health.py", "qt_inference.py",
+        "qt_progress.py", "qt_session.py",
+        "tests/test_qt_comparison.py", "tests/test_qt_development.py", "tests/test_qt_drafts.py",
+        "tests/test_qt_inference.py", "tests/test_qt_transport.py", "tests/test_qt_progress.py",
+        "tests/test_qt_health.py",
         "qt_app.py", "qt_runtime.py", "qt_diagnostics.py", "qt_tasks.py", "qt_style.py",
         "qt_chat.py", "qt_conversations.py", "qt_workspace.py", "qt_discord.py", "qt_memory.py",
         "qt_windows.py", "qt_research.py", "qt_workshop.py", "qt_autonomy.py", "workshop_service.py",

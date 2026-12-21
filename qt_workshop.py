@@ -4,6 +4,7 @@ from __future__ import annotations
 import queue
 import re
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QStringListModel, QTimer, Qt, QUrl
@@ -22,6 +23,9 @@ from github_pr import create_draft_pull_request_from_bundle
 from improvement_target import find_improvement_target
 from improvement_testing import test_change_bundle
 from qt_autonomy import AutonomyPage, busy, button, confirm, note, row
+from qt_comparison import open_comparison
+from qt_drafts import bind_workshop
+from qt_progress import ProgressPage
 from secure_storage import protect_api_key, unprotect_github_pr_token
 from self_improvement import editable_project_files, project_dir
 from windows_sandbox import get_windows_sandbox_status
@@ -30,9 +34,9 @@ from windows_sandbox import get_windows_sandbox_status
 def _report_text(report):
     performance = report.get("performance", {})
     summary = performance.get("summary", "") if isinstance(performance, dict) else performance
-    lines = [report.get("message"), "Проверка пройдена" if report.get("passed") else "Проверка не пройдена",
+    lines = [report.get("measured_benefit"), report.get("message"), "Проверка пройдена" if report.get("passed") else "Проверка не пройдена",
              f"Тестов {report.get('tests_run', 0)} · сбоев {report.get('failures', 0)} · ошибок {report.get('errors', 0)}",
-             report.get("review_summary"), report.get("error"), summary]
+             report.get("review_summary"), report.get("evaluation"), report.get("error"), summary]
     if isinstance(performance, dict):
         lines += [f"{test['name']} · {test['before_ms']:.2f} → {test['after_ms']:.2f} мс"
                   for test in performance.get("tests", [])[:40]]
@@ -74,10 +78,15 @@ class WorkshopPage(QWidget):
         self.autonomy = AutonomyPage(window)
         self._tab("autonomy", "Автономия", self.autonomy)
         self._github(self._tab("github", "GitHub"))
+        self.timeline = ProgressPage()
+        self._tab("progress", "Ход работы", self.timeline)
+        self.tabs.setTabVisible(self.tabs.indexOf(self.pages["progress"]), False)
+        self.tracking = False
         self.status = note("Готово к работе")
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.cancel = button("Отменить", self._cancel)
+        self.cancel.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.cancel.hide()
         row(layout, self.status, self.cancel)
         self.error = QPlainTextEdit()
@@ -85,6 +94,7 @@ class WorkshopPage(QWidget):
         self.error.setMaximumHeight(110)
         self.error.hide()
         layout.addWidget(self.error)
+        self.prompt_draft = bind_workshop(self.app, self.prompt)
         window.tasks.submit("Модули проекта", editable_project_files, self._files, self._error)
         if self.auto.isChecked() and not window.smoke:
             self.daily.start(30_000)
@@ -121,6 +131,7 @@ class WorkshopPage(QWidget):
             timer.stop()
         if self.pending_target is not None:
             self.pending_target.cancel()
+        self.prompt_draft.flush()
         self.autonomy.shutdown()
 
     def _task(self, layout):
@@ -153,7 +164,7 @@ class WorkshopPage(QWidget):
     def _review(self, layout):
         self.section = QComboBox()
         self.section.addItems(["Архитектура", "Связи модулей", "Дубликаты", "Зависимости",
-                               "Регрессионные тесты", "Ограничения анализа", "Предложения", "История", "Анализ ИИ"])
+                               "Регрессионные тесты", "Ограничения анализа", "Предложения", "История", "Опыт разработки", "Анализ ИИ"])
         self.section.currentTextChanged.connect(
             lambda key: self._rows(self.analysis_rows if key == "Анализ ИИ" else []))
         row(layout, self.section, button("Обновить", self.inspect), None)
@@ -186,6 +197,9 @@ class WorkshopPage(QWidget):
         self.preview.setMinimumHeight(136)
         self.preview.addTab(self.patch, "Diff")
         self.preview.addTab(self.report, "Отчёт")
+        self.before_after = button("До / После", self._compare)
+        self.before_after.setEnabled(False)
+        self.preview.setCornerWidget(self.before_after)
         layout.addWidget(self.preview, 1)
         row(layout, button("Открыть diff", self._open_patch), button("Сохранить diff", self._export),
             button("Сохранить пакет", self._save_bundle), button("Применить", self._apply), None)
@@ -239,6 +253,8 @@ class WorkshopPage(QWidget):
 
     def _error(self, exc):
         if not self.closed:
+            if hasattr(self.app, "record_error"):
+                self.app.record_error("Саморазвитие", exc)
             self._status("Не удалось завершить операцию")
             self.error.setPlainText(str(exc) or "Операция прервана.")
             self.error.show()
@@ -346,18 +362,28 @@ class WorkshopPage(QWidget):
         if self.app._database_restore_in_progress:
             self._cancel()
         while not self.progress.empty():
-            label = self.progress.get_nowait()
+            timestamp, event = self.progress.get_nowait()
+            message = self.timeline.consume(event, timestamp) if self.tracking else event
             if not self.stop.is_set():
-                self._status(label)
+                self._status(message)
+        if self.tracking:
+            self.timeline.tick()
 
-    def _run(self, name, worker, done, *, cpu_args=None, cancellable=False):
+    def _run(self, name, worker, done, *, cpu_args=None, cancellable=False,
+             track=None, scheduled=False, cancel_event=None):
         if self.closed or self.running or busy(self.app):
             self._status("Дождись завершения текущей задачи.")
             return
         self.running = self.app.background_development_busy = True
         self._status(name + "…")
-        self.stop = threading.Event()
+        self.stop = cancel_event or threading.Event()
         self.progress = queue.SimpleQueue()
+        self.tracking = track is not None
+        if self.tracking:
+            self.tabs.setTabVisible(self.tabs.indexOf(self.pages["progress"]), True)
+            self.timeline.start(track, name)
+            if not scheduled:
+                self.open_tab("progress")
         self.watch.start()
         self.cancel.setEnabled(True)
         self.cancel.setVisible(cancellable)
@@ -367,6 +393,10 @@ class WorkshopPage(QWidget):
             self.running = self.app.background_development_busy = False
             if self.closed:
                 return
+            self._watch()  # A fast response may arrive before the first timer tick.
+            if self.tracking:
+                self.timeline.finish(cancelled=self.stop.is_set(), error=failed, result=value)
+                self.tracking = False
             self.cancel.hide()
             if self.stop.is_set():
                 self._status("Операция отменена.")
@@ -382,8 +412,18 @@ class WorkshopPage(QWidget):
         if cpu_args is not None:
             self.app.tasks.cpu(name, worker, *cpu_args, on_success=finish, on_error=failure)
         else:
-            stop, emit = self.stop.is_set, self.progress.put
-            self.app.tasks.submit(name, lambda: worker(stop, emit), finish, failure)
+            stop, put = self.stop.is_set, self.progress.put
+
+            def emit(event):
+                if not stop():
+                    put((time.monotonic(), event))
+
+            def work():
+                if stop():
+                    raise InterruptedError()
+                return worker(stop, emit)
+
+            self.app.tasks.submit(name, work, finish, failure)
 
     def develop(self, kind, scheduled=False):
         task = self.prompt.toPlainText().strip()
@@ -393,7 +433,7 @@ class WorkshopPage(QWidget):
         relative = self.resolved
         if not relative:
             if task:
-                self._find_target(lambda: self.develop(kind))
+                self._find_target(lambda: self.develop(kind, scheduled=scheduled))
             else:
                 self._status("Выбери модуль или опиши задание.")
             return
@@ -403,12 +443,14 @@ class WorkshopPage(QWidget):
         updates = service.updates_directory(self.app.config)
         request, verified = self.app.ask, self.verified
         compare = self.compare.isChecked()
+        cancel_event = threading.Event()
 
         def work(stop, emit):
             def ask(messages, attempt):
                 if stop():
                     raise InterruptedError()
-                result = request(messages, development=True, attempt=attempt, local_only=scheduled)
+                result = request(messages, development=True, attempt=attempt, local_only=scheduled,
+                                 cancel_event=cancel_event, progress=emit)
                 if stop():
                     raise InterruptedError()
                 return result
@@ -416,11 +458,17 @@ class WorkshopPage(QWidget):
             if kind == "analysis":
                 return service.analyze(relative, "" if scheduled else task, updates, ask, emit)
             if kind == "background":
-                result = run_background_development(
-                    project_dir(), relative, updates, ask, version=APP_VERSION, development_goal=task,
-                    compare_performance=compare, cancelled=stop, progress=emit)
-                if result.get("bundle_path"):
+                try:
+                    result = run_background_development(
+                        project_dir(), relative, updates, ask, version=APP_VERSION, development_goal=task,
+                        compare_performance=compare, cancelled=stop, progress=emit)
+                except Exception as exc:
+                    if not stop():
+                        service.record_failure(updates, relative, exc)
+                    raise
+                if result.get("bundle_path") and not stop():
                     result["patch"] = service.read_patch(Path(result["bundle_path"]) / "changes.patch")
+                    result["measured_benefit"] = service.record_outcome(updates, result["patch"], result)
                 return result
             return service.generate_patch(relative, task, updates, ask, emit, verified)
 
@@ -436,7 +484,9 @@ class WorkshopPage(QWidget):
             else:
                 self._show_patch(result)
 
-        self._run("Анализ модуля" if kind == "analysis" else "Разработка", work, done, cancellable=True)
+        operation = {"analysis": "Анализ", "patch": "Подготовка изменений", "background": "Фоновая разработка"}
+        self._run(f"{operation[kind]} · {relative}", work, done, cancellable=True,
+                  track=kind, scheduled=scheduled, cancel_event=cancel_event)
 
     def _analysis(self, relative, findings, scheduled):
         rows = []
@@ -502,7 +552,8 @@ class WorkshopPage(QWidget):
             if index < 0:
                 return self._status("Модуль недоступен. Проверь список файлов проекта.")
             self.target.setCurrentIndex(index)
-            self.prompt.setPlainText(entry.task)
+            if entry.task:
+                self.prompt.setPlainText(entry.task)
             self.verified = entry.verified
             self.open_tab("task")
             self.prompt.setFocus()
@@ -528,7 +579,8 @@ class WorkshopPage(QWidget):
         # Keep the original validated patch, including whitespace, through save, test and delivery.
         self.patch_text = patch
         self.patch.setPlainText(patch)
-        self.report.clear()
+        self.before_after.setEnabled(bool(patch))
+        self.report.setPlainText(service.assess_patch(patch) if patch else "")
         self.preview.setCurrentWidget(self.patch)
         self.open_tab("changes")
         if patch:
@@ -541,9 +593,17 @@ class WorkshopPage(QWidget):
         self._status("Проверка пройдена." if result.get("passed") else "Проверка не пройдена. Подробности в отчёте.")
 
     def _current_patch(self):
+        if self.running:
+            self._status("Дождись завершения текущей задачи.")
+            return ""
         if not self.patch_text:
             self._status("Подготовь или открой diff на вкладке «Изменения».")
         return self.patch_text
+
+    def _compare(self):
+        patch = self._current_patch()
+        if patch:
+            open_comparison(self, self.app.tasks, patch)
 
     def _export(self):
         patch = self._current_patch()
@@ -578,10 +638,16 @@ class WorkshopPage(QWidget):
             if stop():
                 raise InterruptedError()
             bundle = service.save_bundle(updates, patch, title)
+            if stop():
+                raise InterruptedError()
             emit("Запускаю тесты в Windows Sandbox…")
-            return test_change_bundle(bundle, project_dir(), compare_performance=compare, cancelled=stop)
+            result = test_change_bundle(bundle, project_dir(), compare_performance=compare, cancelled=stop)
+            if not stop():
+                emit("Оценщик · сверяю результаты проверки")
+                result["measured_benefit"] = service.record_outcome(updates, patch, result)
+            return result
 
-        self._run("Тестирование пакета", run, self._report, cancellable=True)
+        self._run("Тестирование пакета", run, self._report, cancellable=True, track="test")
 
     def _sandbox(self, install=False):
         if install and not confirm(self, "Включение Windows Sandbox",

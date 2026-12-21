@@ -281,12 +281,21 @@ class AutonomyPage(QWidget):
         root, folder = project_dir(), self.folder
         updates = updates_directory(config)
         progress = queue.SimpleQueue()
-        self._run(lambda state, stop: cycle(state, settings, root, folder, updates, stop, progress=progress.put),
-                  "Автономное развитие", development=True, allow_gaming=allow_gaming, progress=progress)
+        settings.update(model_idle_minutes=config.get("model_idle_minutes", 2),
+                        inference_metrics=getattr(getattr(self.app, "models", None), "metrics", None),
+                        resource_pressure=getattr(snapshot, "system_pressure", False))
 
-    def _run(self, task, name, *, development=False, allow_gaming=False, progress=None):
+        def run_cycle(state, stop):
+            return cycle(state, settings, root, folder, updates, stop, progress=progress.put)
+
+        self._run(run_cycle, "Автономное развитие", development=True, allow_gaming=allow_gaming,
+                  progress=progress, settings=settings)
+
+    def _run(self, task, name, *, development=False, allow_gaming=False, progress=None, settings=None):
         self.timer.stop()
         self.cancel = threading.Event()
+        if settings is not None:
+            settings["cancel_event"] = self.cancel
         snapshot = copy.deepcopy(self.state)
         self.running, self.development = True, development
         self.allow_gaming, self.progress = allow_gaming, progress

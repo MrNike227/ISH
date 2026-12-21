@@ -49,7 +49,9 @@ class Task:
 class TaskService(QObject):
     finished = Signal(object, object, object, float)
     error = Signal(str)
+    problem = Signal(str, object)
     changed = Signal()
+    heartbeat = Signal()
 
     def __init__(self, parent=None, *, threads=4):
         super().__init__(parent)
@@ -58,10 +60,13 @@ class TaskService(QObject):
         self._callbacks = {}
         self._pool = None
         self._pending = queue.Queue()
+        self._chat = queue.Queue()
         self._closed = threading.Event()
         self.finished.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
-        self._threads = [threading.Thread(target=self._worker, name=f"ISH-IO-{i}", daemon=True)
+        self._threads = [threading.Thread(target=self._worker, args=(self._pending,), name=f"ISH-IO-{i}", daemon=True)
                          for i in range(threads)]
+        # Keep a worker available for a foreground reply even during long downloads.
+        self._threads.append(threading.Thread(target=self._worker, args=(self._chat,), name="ISH-chat", daemon=True))
         for thread in self._threads:
             thread.start()
         self._beat = QTimer(self)
@@ -71,6 +76,7 @@ class TaskService(QObject):
         self._beat.start(100)
 
     def _tick(self):
+        self.heartbeat.emit()
         now = time.monotonic()
         self.delays.append(max(0, (now - self._last) * 1000 - self._beat.interval()))
         self._last = now
@@ -94,6 +100,12 @@ class TaskService(QObject):
             self._pending.put((task, work))
         return task
 
+    def submit_chat(self, name, work, on_success=None, on_error=None):
+        task = self._register(name, "Чат", on_success, on_error)
+        if self.active <= 64:
+            self._chat.put((task, work))
+        return task
+
     def _report(self, task, value, error):
         if not self._closed.is_set():
             try:
@@ -103,9 +115,9 @@ class TaskService(QObject):
                 if not self._closed.is_set():
                     raise
 
-    def _worker(self):
+    def _worker(self, jobs):
         while not self._closed.is_set():
-            item = self._pending.get()
+            item = jobs.get()
             if item is None:
                 break
             task, work = item
@@ -153,6 +165,7 @@ class TaskService(QObject):
         success, failure = pair
         try:
             if error is not None:
+                self.problem.emit(task.name, error)
                 if failure:
                     failure(error)
                 else:
@@ -160,6 +173,7 @@ class TaskService(QObject):
             elif success:
                 success(value)
         except Exception as exc:
+            self.problem.emit(task.name, exc)
             self.error.emit(f"Не удалось показать результат. {exc}")
 
     def shutdown(self):
@@ -170,13 +184,14 @@ class TaskService(QObject):
         for task in self._callbacks:
             task.cancel()
         self._callbacks.clear()
-        while not self._pending.empty():
-            try:
-                self._pending.get_nowait()
-            except queue.Empty:
-                break
-        for _ in self._threads:
-            self._pending.put(None)
+        for jobs, count in ((self._pending, len(self._threads) - 1), (self._chat, 1)):
+            while not jobs.empty():
+                try:
+                    jobs.get_nowait()
+                except queue.Empty:
+                    break
+            for _ in range(count):
+                jobs.put(None)
         if self._pool is not None:
             self._pool.terminate()
             self._pool.join()

@@ -17,6 +17,7 @@ from app_configuration import DEFAULT_CONFIG
 from change_history import list_changes, rollback_change
 from code_edits import EditRequest, make_unified_diff
 from development_roles import message_role
+from qt_comparison import ComparisonDialog
 from qt_runtime import ModelService
 from qt_workshop import WorkshopPage
 
@@ -202,6 +203,12 @@ class QtWorkshopTests(TemporaryProject):
         self.assertIn("+VALUE = 2", page.patch_text)
         self.assertIn(test_path, page.patch_text)
         self.assertEqual(self.path.read_bytes(), b"VALUE = 1\n")
+        # A synchronous completion arrives before any timer event.
+        self.assertEqual(page.timeline.rows["coder"].text(2), "qwen3:14b")
+        self.assertEqual(page.timeline.rows["coder"].text(3), "2")
+        self.assertEqual(page.timeline.rows["tester"].text(2), "qwen2.5-coder:7b")
+        self.assertEqual(page.timeline.rows["tester"].text(1), "Выполнено")
+        self.assertIn("шаг 1/1", page.timeline.log.toPlainText())
 
     def test_review_requires_a_fresh_source_before_sending_a_verified_finding(self):
         page = self.page
@@ -265,6 +272,86 @@ class QtWorkshopTests(TemporaryProject):
             self.assertEqual(cycle.call_count, 1)
             self.assertFalse(self.host.background_development_busy)
 
+    def test_cancel_during_inference_drops_late_answer_and_keeps_progress(self):
+        page = self.page
+        page.target.setCurrentIndex(1)
+        page.prompt.setPlainText("Измени значение на два")
+
+        def delayed(messages, **opts):
+            self.assertIs(opts["cancel_event"], page.stop)
+            opts["progress"](dict(role="coder", model="qwen3:8b", attempt=1))
+            page.cancel.click()
+            self.assertTrue(opts["cancel_event"].is_set())
+            return '{"edits":[]}'
+
+        self.host.ask.side_effect = delayed
+        page.develop("patch")
+        self.host.ask.assert_called_once()
+        self.assertEqual(page.timeline.rows["coder"].text(1), "Отменено")
+        self.assertEqual(page.timeline.rows["tester"].text(1), "Не запускался")
+        self.assertFalse(page.patch_text)
+        self.assertFalse(self.host.background_development_busy)
+        self.assertTrue(page.error.isHidden())
+        self.assertTrue(page.cancel.isHidden())
+
+    def test_comparison_uses_original_patch_and_cannot_apply_changes(self):
+        page = self.page
+        self.assertFalse(page.before_after.isEnabled())
+        diff = self.patch_text.replace("+VALUE = 2", "+VALUE = 'a\u00a0b'")
+        page._show_patch(diff)
+        self.assertTrue(page.before_after.isEnabled())
+        page.before_after.click()
+        dialog = page.findChild(ComparisonDialog)
+        self.assertIsNotNone(dialog)
+        self.addCleanup(dialog.close)
+        self.assertEqual(dialog.file.lines[1][0], "VALUE = 'a\u00a0b'\n")
+        self.assertEqual(self.path.read_bytes(), b"VALUE = 1\n")
+        page._show_patch("")
+        self.assertFalse(page.before_after.isEnabled())
+
+    def test_background_result_reports_review_and_preserves_task_in_history(self):
+        page = self.page
+        page.target.setCurrentIndex(1)
+        page.prompt.setPlainText("Проверь значение")
+        bundle = service.save_bundle(self.updates, self.patch_text, "Check")
+
+        def background(*args, progress, **kwargs):
+            progress("Тестировщик · выполняю проверки в Windows Sandbox")
+            progress("Критик · сверяю изменения")
+            progress("Оценщик · сравниваю результаты")
+            progress("Координатор · сопоставляю оценку")
+            return dict(bundle_path=str(bundle), passed=False, review_approved=False, tests_passed=True,
+                        sandboxed=True, tests_run=3, tests_exit_code=0, failures=0, errors=0,
+                        review_summary="Сценарий не покрыт тестами")
+
+        with patch("qt_workshop.confirm", return_value=True), \
+             patch("qt_workshop.run_background_development", side_effect=background):
+            page.develop("background")
+        self.assertEqual(page.patch_text, self.patch_text)
+        self.assertEqual(page.timeline.rows["sandbox"].text(1), "Выполнено")
+        self.assertEqual(page.timeline.rows["reviewer"].text(1), "Отклонено")
+        self.assertIn("Сценарий не покрыт", page.report.toPlainText())
+        self.assertIn(page.timeline.summary.text(), page.report.toPlainText())
+        self.assertEqual(self.path.read_bytes(), b"VALUE = 1\n")
+        page.section.setCurrentText("Опыт разработки")
+        page.inspect()
+        self.assertEqual(page.model.rowCount(), 1)
+        self.assertIn("отклонила", page.detail.toPlainText())
+        page._use_entry()
+        self.assertEqual(page.prompt.toPlainText(), "Проверь значение")
+
+    def test_cancel_after_bundle_save_does_not_launch_sandbox(self):
+        page = self.page
+        page._show_patch(self.patch_text)
+        with patch("qt_workshop.confirm", return_value=True), \
+             patch("workshop_service.save_bundle", side_effect=lambda *args: page._cancel()), \
+             patch("qt_workshop.test_change_bundle") as sandbox:
+            page._test()
+            sandbox.assert_not_called()
+        self.assertEqual(page.timeline.rows["sandbox"].text(1), "Не запускался")
+        self.assertEqual(page.patch_text, self.patch_text)
+        self.assertFalse(self.host.background_development_busy)
+
     def test_visible_patch_is_saved_for_testing_and_unverified_pr_is_blocked(self):
         page = self.page
         page._show_patch(self.patch_text)
@@ -275,6 +362,8 @@ class QtWorkshopTests(TemporaryProject):
              patch("qt_workshop.create_draft_pull_request_from_bundle") as send:
             page._test()
             sandbox.assert_called_once()
+            self.assertEqual(page.timeline.rows["sandbox"].text(1), "Не пройдено")
+            self.assertIn(page.timeline.summary.text(), page.report.toPlainText())
             bundle, root = sandbox.call_args.args
             self.assertEqual(root, self.project)
             self.assertEqual((bundle / "changes.patch").read_bytes(), self.patch_text.encode())

@@ -32,7 +32,7 @@ from intelligent_memory import (
     MEMORY_CONTEXT_START,
     select_memory_records,
 )
-from ollama_profile import inference
+from ollama_profile import cloud_model, inference
 from ui_components import RoundedCard, ScrollCanvas, wheel_steps
 from ui_dialogs import messagebox, simpledialog
 from voice_manager import VOICE_CATALOG
@@ -640,7 +640,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
     def _call_ollama(settings: dict[str, Any], messages: list[dict[str, str]]) -> str:
         base = normalize_url(str(settings.get("ollama_url", "")))
         model = str(settings.get("ollama_model", "")).strip()
-        if settings.get("local_only") and model.casefold().endswith((":cloud", "-cloud")):
+        if settings.get("local_only") and cloud_model(model):
             raise RuntimeError("Для локального режима укажи загруженную модель Ollama.")
         if not base or not model:
             raise RuntimeError("Заполните адрес Ollama и имя локальной модели в настройках.")
@@ -707,8 +707,10 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     "options": options,
                 }
                 try:
-                    with inference(settings, payload):
+                    with inference(settings, payload) as collect:
                         data = request_completion(messages, payload, send)
+                        if collect:
+                            collect(data)
                     break
                 except RuntimeError as exc:
                     error_body = str(exc)

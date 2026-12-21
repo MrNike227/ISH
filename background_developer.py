@@ -25,6 +25,7 @@ from architecture_knowledge import (
     record_architecture_lesson,
     refresh_architecture_knowledge,
 )
+from qt_development import experience
 from regression_tests import add_regression_tests
 from self_improvement import (
     apply_multi_file_unified_diff,
@@ -377,6 +378,7 @@ def run_background_development(
         {"role": "user", "content": json.dumps(dict(
             target=relative, allowed=list(allowed), plan=plan["plan"], contract=plan["contract"],
             dependencies=dependency_report[:1000], original=change_context, consumers=related,
+            experience=experience(updates, relative) if not candidate_sink else "",
         ), ensure_ascii=False)},
     ]
     code_patch = generate_validated_multi_file_unified_diff(
@@ -489,6 +491,10 @@ def run_background_development(
         "report_path": str(report.get("report_path") or (bundle / "test_report.json")),
         "passed": passed,
         "tests_passed": bool(report.get("passed")),
+        "sandboxed": report.get("sandboxed") is True,
+        "baseline": report.get("baseline") or {},
+        "timing": {key: report["performance"][key] for key in ("count", "percent")
+                   if key in (report.get("performance") or {})},
         "performance": report.get("performance", {}).get("summary", ""),
         "tests_run": int(report.get("tests_run", 0) or 0),
         "failures": int(report.get("failures", 0) or 0),

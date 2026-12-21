@@ -17,10 +17,11 @@ from chat_interface import ChatInterfaceMixin
 from chat_stream import Generation, Stopped
 from code_edits import EditResponseError
 from conversation_store import load_json
-from development_roles import role_model
+from development_roles import message_role, role_model
 from improvement_delivery import default_install_root, ensure_install_layout
 from intelligent_memory import normalize_memory_metadata
-from ollama_profile import active_profile, role_local_name
+from ollama_profile import active_profile, cloud_model, retry_model, role_local_name
+from qt_inference import InferenceMetrics
 from temporary_storage import configure_temporary_storage
 from updater_helper import resolve_install_dir
 
@@ -72,12 +73,15 @@ def configure_limits(governor, config):
 class BackgroundRequest(Generation):
     """Reuse the provider transport, including its loopback-only redirect policy."""
 
-    def __init__(self, approve):
-        super().__init__(queue.SimpleQueue(), None)
+    def __init__(self, approve, cancel_event=None):
+        super().__init__(queue.SimpleQueue(), None, cancel_event=cancel_event)
         self._confirm = approve
+        self._external_cancel = cancel_event
 
     def approve(self, url, messages):
-        if not self._confirm(url, messages):
+        self.check()
+        args = (url, messages) if self._external_cancel is None else (url, messages, self.cancel)
+        if not self._confirm(*args):
             raise Stopped("Отправка данных отменена.")
 
 
@@ -86,10 +90,11 @@ class ModelService:
         self.approve = approve
         self.providers = ChatInterfaceMixin()
         self.latencies = {}
+        self.metrics = InferenceMetrics()
 
     def ask(self, config, api_key, pressure, messages, *, local_only=False, job=None,
             development=False, attempt=0, images=None, sensitive_input=False, memory=None,
-            memory_metadata=None):
+            memory_metadata=None, cancel_event=None, progress=None):
         """Called only from workers. Keep EditRequest intact through the provider call."""
         settings = {
             **routing_settings(config),
@@ -103,8 +108,10 @@ class ModelService:
             "resource_pressure": pressure,
             "latencies": self.latencies.copy(),
             "images": images, "sensitive_input": sensitive_input,
-            "job": job or BackgroundRequest(self.approve),
+            "job": job or BackgroundRequest(self.approve, cancel_event),
+            "inference_metrics": self.metrics,
         }
+        settings["job"].check()
         if images:
             settings["ollama_model"] = config.get("vision_model", "")
         if not job or development:
@@ -114,7 +121,7 @@ class ModelService:
             settings.update(ollama_model=role_local_name(config, messages),
                             online_model=role_model(config, messages) or settings["online_model"],
                             task_profile="self_improvement", temperature=min(.35, .15 + .1 * max(0, attempt)))
-            return self._develop(mode, messages, settings)
+            return self._develop(mode, messages, settings, config, attempt, progress)
         if job and memory:
             settings.update(memory=memory, memory_metadata=memory_metadata or [],
                             memory_semantic_enabled=bool(config.get("memory_semantic_enabled", True)
@@ -127,13 +134,28 @@ class ModelService:
             job.source = source
         return answer
 
-    def _develop(self, mode, messages, settings):
+    def _develop(self, mode, messages, settings, config, attempt, progress):
+        def starting(provider):
+            settings["job"].check()
+            if progress:
+                progress(dict(model=settings[provider + "_model"], attempt=attempt + 1, role=message_role(messages)))
+
         private = (mode == "Только локально" or requires_local(settings) or
                    (sensitive_request(mode, messages, settings)
                     and not settings["allow_sensitive_cloud_fallback"]))
+        # A late retry can change the local model, never the configured endpoint.
+        if attempt >= 2 and (private or mode != "Только онлайн"):
+            primary = settings["ollama_model"]
+            fallback = retry_model(config, primary, attempt, cancel=settings["job"].cancel)
+            if fallback != primary:
+                settings["ollama_model"] = fallback
+                private = True
+        if not private and mode == "Только онлайн" and not str(settings["api_key"] or "").strip():
+            raise RuntimeError("Для режима «Только онлайн» укажи API-ключ в настройках.")
         if settings["api_key"] and not private:
             if settings["confirm_online"]:
                 settings["job"].approve(settings["online_url"], messages)
+            starting("online")
             try:
                 return self.providers._call_online(settings, messages)
             except (EditResponseError, Stopped):
@@ -141,9 +163,10 @@ class ModelService:
             except Exception:
                 if mode == "Только онлайн":
                     raise
-        if private and settings["ollama_model"].casefold().endswith((":cloud", "-cloud")):
+        if private and cloud_model(settings["ollama_model"]):
             raise RuntimeError("В локальном режиме выбери загруженную модель Ollama.")
         if private and not offline.local_url(settings["ollama_url"]):
             raise RuntimeError("Для локального режима укажи адрес Ollama на localhost.")
-        settings["local_only"] = private
+        settings["local_only"] = private or offline.local_url(settings["ollama_url"])
+        starting("ollama")
         return self.providers._call_ollama(settings, messages)
