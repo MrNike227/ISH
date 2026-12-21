@@ -1,5 +1,6 @@
 # Dependencies bundled into the onedir Windows package by BUILD_EXE.bat
 packaging>=24.0
+PySide6-Essentials==6.8.3
 pypdf>=4.0
 pypdfium2>=4.30,<6
 reportlab>=4.2,<5

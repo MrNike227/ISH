@@ -67,8 +67,10 @@ def confirm_update_startup(receipt_path: str, expected_version: str, expected_sh
         return False, str(exc)
 
 
-def _handle_update_confirmation_args(root: tk.Tk) -> None:
+def _handle_update_confirmation_args(root, *, dialogs=None, schedule=None) -> None:
     """Process the private command line handshake passed by the Windows updater."""
+    dialogs = dialogs or messagebox
+    schedule = schedule or root.after
     confirmation = None
     _write_startup_checkpoint("checking update confirmation arguments and environment")
     if len(sys.argv) >= 6 and sys.argv[1] == "--confirm-update":
@@ -93,7 +95,7 @@ def _handle_update_confirmation_args(root: tk.Tk) -> None:
         def confirm() -> None:
             ok, detail = confirm_update_startup(receipt, version, expected_hash, target)
             if ok:
-                messagebox.showinfo(
+                dialogs.showinfo(
                     "Обновление подтверждено",
                     f"ISH версии {version} успешно установлена и запущена.\n\nФактический путь:\n{detail}",
                     parent=root,
@@ -132,15 +134,15 @@ def _handle_update_confirmation_args(root: tk.Tk) -> None:
 
                     threading.Thread(target=worker, daemon=True).start()
 
-                root.after(5000, start_old_version_cleanup)
+                schedule(5000, start_old_version_cleanup)
             else:
-                messagebox.showerror(
+                dialogs.showerror(
                     "Проверка обновления не пройдена",
                     f"Новая версия не прошла проверку. Установщик восстановит предыдущую версию.\n\nПричина: {detail}",
                     parent=root,
                 )
 
-        root.after(1200, confirm)
+        schedule(1200, confirm)
         return
 
     # If the helper rolled back, it leaves a failed receipt for the restored app.
@@ -162,8 +164,8 @@ def _handle_update_confirmation_args(root: tk.Tk) -> None:
             crash_log = DATA_DIR / "startup_crash.log"
             if crash_log.is_file():
                 details += f"\n\nЖурнал запуска\n{crash_log}"
-            messagebox.showwarning("Обновление отменено", details, parent=root)
-        root.after(1200, show_failure)
+            dialogs.showwarning("Обновление отменено", details, parent=root)
+        schedule(1200, show_failure)
 
 
 def _packaged_import_self_test() -> int:
@@ -261,7 +263,14 @@ def main() -> None:
     _write_startup_checkpoint("constructing ISHApp interface")
     if ISHApp is None:
         raise RuntimeError("Для запуска приложения используйте main.py")
-    ISHApp(root)
+    app = ISHApp(root)
+    if len(sys.argv) > 2 and sys.argv[1] == "--legacy-tk":
+        page = sys.argv[2]
+        app.show_page(page)
+        if len(sys.argv) > 3 and page == "settings":
+            app._jump_settings_to(sys.argv[3])
+        elif len(sys.argv) > 3 and page == "workshop" and sys.argv[3] in app.workshop_tabs:
+            app._show_workshop_tab(sys.argv[3])
     _write_startup_checkpoint("ISHApp interface constructed")
     _handle_update_confirmation_args(root)
     _write_startup_checkpoint("entering Tk main loop")

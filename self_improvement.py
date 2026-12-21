@@ -14,7 +14,10 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from change_history import commit_change
-from code_edits import apply_code_edits, edit_instructions, make_unified_diff
+from code_edits import (
+    EditRefusal, EditRequest, EditResponseError,
+    apply_code_edits, edit_instructions, make_unified_diff,
+)
 
 EDITABLE_SUFFIXES = {".py"}
 
@@ -979,42 +982,42 @@ def generate_validated_multi_file_unified_diff(
     for attempt in range(attempts):
         # Keep the original role header and task intact. Never resend a failed
         # model answer, duplicate the source, or accumulate previous attempts.
-        conversation = [dict(message) for message in base]
+        conversation = EditRequest(base, sources)
         if retry:
             conversation.append({"role": "user", "content": retry})
-        response = model_call(conversation, attempt)
-        if not isinstance(response, str):
-            response = ""
-        refusal = re.match(r"\s*UNABLE_TO_CREATE_PATCH\b", response, re.IGNORECASE)
-        if refusal:
-            note = " ".join(response[refusal.end():].lstrip(": ").split())[:240]
-            reason = "Модель не смогла подготовить безопасное изменение"
-            if refused or attempt + 1 == attempts:
-                raise ValueError(
-                    f"{reason} после {attempt + 1} попыток. {note} "
-                    "Уточни задачу или укажи нужную функцию."
-                )
-            refused = True
-            retry = (
-                "Уменьши объём задачи. Найди одно минимальное полезное изменение в показанном коде. "
-                "Верни JSON с заменами. Если кода недостаточно, укажи недостающую функцию."
-            )
-            continue
         try:
-            updated = apply_code_edits(sources, response)
-            if required_path is not None and required_path not in updated:
-                raise ValueError(f"Отсутствует обязательная замена в {required_path}.")
-            patch = make_unified_diff(sources, updated)
-            replayed = apply_multi_file_unified_diff(sources, patch, allow_subset=allow_subset)
-            if {k: v.replace("\r\n", "\n") for k, v in replayed.items()} != updated:
-                raise ValueError("Содержимое после применения diff не совпало с заменами.")
-            return patch
-        except ValueError as exc:
-            if attempt + 1 == attempts:
-                raise ValueError(
-                    f"Не удалось подготовить изменения после {attempts} попыток. {exc}"
-                ) from exc
-            retry = f"Исправь ошибку и верни полный JSON с заменами. {str(exc)[:360]}"
+            response = model_call(conversation, attempt)
+        except EditResponseError as exc:
+            error = exc
+        else:
+            try:
+                updated = apply_code_edits(sources, response)
+                if required_path is not None and required_path not in updated:
+                    raise ValueError(f"Отсутствует обязательная замена в {required_path}.")
+                patch = make_unified_diff(sources, updated)
+                replayed = apply_multi_file_unified_diff(sources, patch, allow_subset=allow_subset)
+                if {k: v.replace("\r\n", "\n") for k, v in replayed.items()} != updated:
+                    raise ValueError("Содержимое после применения diff не совпало с заменами.")
+                return patch
+            except EditRefusal as exc:
+                if refused or attempt + 1 == attempts:
+                    raise ValueError(
+                        f"Модель не смогла подготовить безопасное изменение после {attempt + 1} попыток. "
+                        f"{exc} Уточни задачу или укажи нужную функцию."
+                    ) from exc
+                refused = True
+                retry = (
+                    "Уменьши объём задачи. Найди одно минимальное полезное изменение в показанном коде. "
+                    'Верни JSON с заменами. Если кода недостаточно, верни {"edits":[]}.'
+                )
+                continue
+            except ValueError as exc:
+                error = exc
+        if attempt + 1 == attempts:
+            raise ValueError(
+                f"Не удалось подготовить изменения после {attempts} попыток. {error}"
+            ) from error
+        retry = f"Исправь ошибку и верни полный JSON с заменами. {str(error)[:360]}"
 
 
 def apply_unified_diff(original: str, patch_text: str, expected_path: str) -> str:

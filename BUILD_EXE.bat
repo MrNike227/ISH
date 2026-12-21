@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-echo Building ISH 4.4.2 onedir Windows application...
+echo Building ISH 4.4.3 onedir Windows application...
 
 if defined MOYA_BUILD_PYTHON (
   set "PY=%MOYA_BUILD_PYTHON%"
@@ -35,6 +35,8 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto crypto_failed
 %PY% -c "import shutil, tkinterdnd2; from pathlib import Path; shutil.copytree(Path(tkinterdnd2.__file__).parent / 'tkdnd' / 'win-x64', 'build_runtime/tkdnd', dirs_exist_ok=True)"
 if errorlevel 1 goto failed
+%PY% -c "from PySide6 import QtCore, QtGui, QtWidgets; print('Qt preflight OK:', QtCore.qVersion())"
+if errorlevel 1 goto failed
 %PY% prepare_python_runtime.py
 if errorlevel 1 goto runtime_failed
 %PY% prepare_ocr_models.py --output-dir "build_runtime\ocr_models"
@@ -56,6 +58,8 @@ if errorlevel 1 goto failed
   --add-data "app_icon_32.png;." ^
   --add-data "app_icon_16.png;." ^
   --add-data "main.py;source_project" ^
+  --add-data "qt_*.py;source_project" ^
+  --add-data "workshop_service.py;source_project" ^
   --add-data "shared_knowledge.py;source_project" ^
   --add-data "conversation_store.py;source_project" ^
   --add-data "secure_storage.py;source_project" ^
@@ -165,10 +169,12 @@ if errorlevel 1 goto failed
   --add-data "PLAN_4.4.0_RU.md;source_project" ^
   --add-data "PLAN_4.4.1_RU.md;source_project" ^
   --add-data "PLAN_4.4.2_RU.md;source_project" ^
+  --add-data "PLAN_4.4.3_RU.md;source_project" ^
   --add-data "licenses\APACHE-2.0.txt;source_project\licenses" ^
   --add-data "LICENSE.txt;source_project" ^
   --add-data "THIRD_PARTY_NOTICES.md;source_project" ^
   --add-data "licenses/GPL-3.0.txt;source_project/licenses" ^
+  --add-data "licenses/LGPL-3.0.txt;source_project/licenses" ^
   --add-data "app_icon.ico;source_project" ^
   --add-data "tests;source_project/tests" ^
   --add-data "hooks;source_project/hooks" ^
@@ -184,6 +190,7 @@ if errorlevel 1 goto failed
   --collect-all cryptography --collect-submodules cryptography --collect-binaries cryptography --collect-data cryptography ^
   --collect-all cffi --hidden-import=cffi --hidden-import=_cffi_backend --collect-all psutil ^
   --hidden-import=context_engine ^
+  --hidden-import=PySide6.QtWidgets --copy-metadata PySide6-Essentials --copy-metadata shiboken6 ^
   --hidden-import=cryptography --hidden-import=cryptography.exceptions ^
   --hidden-import=cryptography.hazmat.primitives.ciphers.aead ^
   --hidden-import=cryptography.hazmat.primitives.kdf.scrypt ^
@@ -198,15 +205,17 @@ if not exist "dist\ISH\ISH.exe" goto failed
 %PY% -c "from pathlib import Path; root=Path('dist/ISH/_internal'); removed=[p for p in root.rglob('*.dll') if p.name.casefold() == 'ucrtbase.dll' or p.name.casefold().startswith('api-ms-win-crt-')]; [p.unlink() for p in removed]; print('Removed build-host UCRT/API-set DLLs:', len(removed))"
 if errorlevel 1 goto failed
 
+%PY% -c "from pathlib import Path; qt=Path('dist/ISH/_internal'); required={'Qt6Core.dll','Qt6Gui.dll','Qt6Widgets.dll','qwindows.dll'}; missing=required-{p.name for p in qt.rglob('*.dll')}; assert not missing, f'Qt runtime files missing: {sorted(missing)}'"
+if errorlevel 1 goto failed
 %PY% verify_pe_dependencies.py "dist\ISH"
 if errorlevel 1 goto dependency_failed
 "dist\ISH\ISH.exe" --self-test-imports
 if errorlevel 1 goto crypto_bundle_failed
 %PY% -c "import shutil; shutil.copy2('TEST_WINDOWS10.ps1', 'dist/ISH/TEST_WINDOWS10.ps1')"
 if errorlevel 1 goto failed
-%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.4.2
+%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.4.3
 if errorlevel 1 goto failed
-%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.4.2')"
+%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.4.3')"
 if errorlevel 1 goto failed
 
 echo.

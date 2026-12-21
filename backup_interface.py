@@ -72,9 +72,12 @@ class BackupInterfaceMixin:
                     self._queue_backup_upload(candidate)
                     if bool(self.config.get("backup_supabase_enabled", False)) and candidate.stat().st_size + 64 <= MAX_SUPABASE_FILE_BYTES:
                         self._queue_supabase_backup_upload(candidate)
-            self.config["backup_legacy_migrated"] = True
-            atomic_json_save(CONFIG_PATH, self.config)
+            self._record_backup_migration()
             return copied, skipped
+
+    def _record_backup_migration(self) -> None:
+        self.config["backup_legacy_migrated"] = True
+        atomic_json_save(CONFIG_PATH, self.config)
 
     def choose_backup_directory(self) -> None:
         current = self._backup_directory()

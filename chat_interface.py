@@ -18,6 +18,7 @@ from auto_memory import extract_memory_candidate
 from chat_stream import request_chat, Stopped
 from chat_tools import add_code, ChatToolsMixin
 from cloud_sync import snapshot_digest
+from code_edits import EditRequest, request_completion
 from context_engine import trim_conversation_context
 from conversation_store import now_iso, pretty_time
 from improvement_delivery import (
@@ -31,7 +32,7 @@ from intelligent_memory import (
     MEMORY_CONTEXT_START,
     select_memory_records,
 )
-from ollama_profile import inference
+from ollama_profile import cloud_model, inference
 from ui_components import RoundedCard, ScrollCanvas, wheel_steps
 from ui_dialogs import messagebox, simpledialog
 from voice_manager import VOICE_CATALOG
@@ -603,6 +604,15 @@ class ChatInterfaceMixin(ChatToolsMixin):
         pressure = bool(settings.get("resource_pressure", False))
         max_tokens = 1024 if pressure else 2048
         conversation = [dict(message) for message in messages]
+        headers = {"Authorization": f"Bearer {key}"}
+        if isinstance(messages, EditRequest):
+            settings = dict(settings, stream_replies=False)
+
+        def send(body):
+            if settings.get("job"):
+                return request_chat(settings, url, body, headers, online=True)
+            return post_json(url, body, headers)
+
         parts: list[str] = []
         for attempt in range(3):
             payload = {
@@ -611,11 +621,7 @@ class ChatInterfaceMixin(ChatToolsMixin):
                 "temperature": float(settings.get("temperature", 0.7)),
                 "max_tokens": max_tokens,
             }
-            headers = {"Authorization": f"Bearer {key}"}
-            if settings.get("job"):
-                data = request_chat(settings, url, payload, headers, online=True)
-            else:
-                data = post_json(url, payload, headers)
+            data = request_completion(messages, payload, send, online=True)
             piece = extract_openai_content(data)
             if not piece:
                 raise RuntimeError("Онлайн-модель вернула пустой ответ.")
@@ -634,6 +640,8 @@ class ChatInterfaceMixin(ChatToolsMixin):
     def _call_ollama(settings: dict[str, Any], messages: list[dict[str, str]]) -> str:
         base = normalize_url(str(settings.get("ollama_url", "")))
         model = str(settings.get("ollama_model", "")).strip()
+        if settings.get("local_only") and cloud_model(model):
+            raise RuntimeError("Для локального режима укажи загруженную модель Ollama.")
         if not base or not model:
             raise RuntimeError("Заполните адрес Ollama и имя локальной модели в настройках.")
         if not base.startswith("http://") and not base.startswith("https://"):
@@ -654,6 +662,16 @@ class ChatInterfaceMixin(ChatToolsMixin):
             max_tokens = 1024 if pressure else 2048
             num_batch = 128 if pressure else 256
             request_timeout = 600 if settings.get("deep_reply") else 240
+        if isinstance(messages, EditRequest):
+            settings = dict(settings, stream_replies=False)
+            if not pressure:
+                context_window, max_tokens = 8192, 2048
+
+        def send(body):
+            if settings.get("job"):
+                return request_chat(settings, base + "/api/chat", body, timeout=request_timeout)
+            return post_json(base + "/api/chat", body, timeout=request_timeout)
+
         conversation = [dict(message) for message in messages]
         if settings.get("images"):
             conversation[-1]["images"] = settings["images"]
@@ -689,11 +707,10 @@ class ChatInterfaceMixin(ChatToolsMixin):
                     "options": options,
                 }
                 try:
-                    with inference(settings, payload):
-                        if settings.get("job"):
-                            data = request_chat(settings, base + "/api/chat", payload, timeout=request_timeout)
-                        else:
-                            data = post_json(base + "/api/chat", payload, timeout=request_timeout)
+                    with inference(settings, payload) as collect:
+                        data = request_completion(messages, payload, send)
+                        if collect:
+                            collect(data)
                     break
                 except RuntimeError as exc:
                     error_body = str(exc)

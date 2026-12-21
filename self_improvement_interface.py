@@ -19,6 +19,7 @@ from background_developer import (
     generate_test_patch,
     run_background_development,
 )
+from code_edits import EditResponseError
 from development_roles import MODEL_ROLES, role_model, role_prompt
 from github_pr import (
     create_draft_pull_request,
@@ -202,6 +203,8 @@ class SelfImprovementInterfaceMixin:
         if mode != "Только локально" and settings["api_key"]:
             try:
                 return self._call_online(settings, messages)
+            except EditResponseError:
+                raise
             except Exception as exc:
                 if mode == "Только онлайн":
                     raise
@@ -211,6 +214,8 @@ class SelfImprovementInterfaceMixin:
         # even if ordinary chat is currently set to "Только онлайн".
         try:
             return self._call_ollama(settings, messages)
+        except EditResponseError:
+            raise
         except Exception as exc:
             errors.append(f"Локально: {exc}")
             raise RuntimeError("Не удалось подключить модель для саморазвития. " + " | ".join(errors)) from exc

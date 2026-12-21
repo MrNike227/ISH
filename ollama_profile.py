@@ -6,10 +6,12 @@ import json
 import os
 import re
 import threading
-from contextlib import contextmanager
+import time
+from contextlib import closing, contextmanager
 from urllib.parse import urlsplit
 
 import offline
+from chat_stream import Stopped, cancellable_connection
 from development_roles import message_role, role_model
 from ollama_storage import check_download
 from resource_governor import gpu_stats, psutil
@@ -24,6 +26,45 @@ TIERS = (
 PROFILE_BUTTON = "Максимальный интеллект · скачать и настроить"
 LARGE = "qwen3:14b"
 _inference = threading.Lock()
+
+
+class ContextLimitError(RuntimeError):
+    """The source does not fit. The caller may retry with a narrower AST excerpt."""
+
+
+class InferenceQueue:
+    """One local job at a time. Foreground requests lead each handoff, FIFO within a class."""
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._waiting = []
+        self._running = False
+
+    @contextmanager
+    def reserve(self, background, cancelled):
+        entry = (int(background), object())
+        with self._changed:
+            self._waiting.append(entry)
+            try:
+                while True:
+                    if cancelled is not None and cancelled.is_set():
+                        raise Stopped()
+                    if not self._running and min(self._waiting, key=lambda pair: pair[0]) is entry:
+                        self._running = True
+                        break
+                    self._changed.wait(.1)
+            finally:
+                self._waiting.remove(entry)
+                self._changed.notify_all()
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._running = False
+                self._changed.notify_all()
+
+
+_queue = InferenceQueue()
 
 
 def select_models(ram_mb, vram_mb, threads, large=False):
@@ -131,45 +172,128 @@ def _measure(base, name, stop, notify):
             return
 
 
+def cloud_model(name: str) -> bool:
+    """Ollama accepts bare model names as aliases of their :latest tag."""
+    return name.strip().casefold().removesuffix(":latest").endswith((":cloud", "-cloud"))
+
+
+def retry_model(config, current, attempt, *, cancel=None):
+    """Retry with a known installed local model. Never pull, redirect or change user settings."""
+    if attempt < 2 or not current or cloud_model(current):
+        return current
+    base = config.get("ollama_url", "")
+    if not offline.local_url(base):
+        return current
+    try:
+        available = installed(base, timeout=3, cancel=cancel)
+    except (OSError, ValueError, RuntimeError, TypeError, AttributeError, KeyError, http.client.HTTPException):
+        return current
+    profile = active_profile(config) or {}
+    candidates = [
+        config.get("developer_coder_model"), profile.get("code"), config.get("ollama_model"),
+        config.get("developer_tester_model"), profile.get("chat"), config.get("developer_analyst_model"),
+        config.get("developer_reviewer_model"), config.get("developer_architect_model"),
+        *(row[3] for row in TIERS), *(row[2] for row in TIERS),
+    ]
+    for name in candidates:
+        if not isinstance(name, str) or not name.strip():
+            continue
+        name = name.strip()
+        if name not in available and (":" in name or name + ":latest" not in available):
+            continue
+        key = name.casefold().removesuffix(":latest")
+        if (key == current.casefold().removesuffix(":latest") or "embed" in key or "rerank" in key
+                or cloud_model(name) or (key == LARGE and not large_model_fits())):
+            continue
+        return name
+    return current
+
+
+def _configure_inference(settings, payload, managed):
+    work = settings.get("task_profile") == "self_improvement"
+    adaptive = settings.get("inference_metrics") is not None
+    options = payload["options"]
+    # Skip a synchronous driver query for short, manually configured chat requests.
+    length = sum(len(m.get("content", "").encode("utf-8")) for m in payload["messages"])
+    gpu = gpu_stats() if managed or work or length > 6000 else None
+    free = gpu[3] - gpu[2] if gpu else None
+    try:
+        ram = psutil.virtual_memory().available // 2**20 if psutil else None
+    except (OSError, RuntimeError):
+        ram = None
+    pressure = settings.get("resource_pressure") or (ram is not None and ram < 4096)
+    tight = pressure or (free is not None and free < 4096)
+    deep = settings.get("deep_reply") and not tight and not work
+    long_input = length > 6000
+    context = 8192 if work or deep or long_input else 4096
+    if tight:
+        context = 4096
+    elif free is not None and free >= 11_500 and (work or long_input):
+        context = 12288
+
+    if adaptive and work:
+        # Conservative UTF-8 estimate plus chat template overhead. Never cut 'old' fragments.
+        prompt = (length + 2) // 3 + 32 * len(payload["messages"]) + 96
+        requested = options["num_predict"]
+        # The loaded model itself may account for most of the used VRAM. Keep
+        # small batches, but allow a larger KV cache when system RAM can help.
+        if (context == 4096 and not pressure and ram is not None and ram >= 8192
+                and prompt + requested > context):
+            context = 8192
+        room = context - prompt
+        minimum = min(1024, requested)
+        if room < minimum:
+            raise ContextLimitError(
+                f"Код не помещается в доступный контекст Ollama ({context} токенов). "
+                f"На вход нужно примерно {prompt}, на ответ — минимум {minimum}. "
+                "Уточни функцию или сократи задание."
+            )
+        options["num_predict"] = min(room, requested)
+    options.update(num_ctx=context, num_batch=min(options.get("num_batch", 128), 32 if tight else 128))
+    if deep:
+        options["num_predict"] = 4096
+    if payload["model"].startswith("qwen3:") and (managed or work):
+        payload["think"] = bool(deep and not work)
+    # A per-request lease is reset by a later client. Never issue an unload for a bystander.
+    if adaptive:
+        minutes = max(0, min(120, int(settings.get("model_idle_minutes", 2))))
+        payload["keep_alive"] = f"{minutes}m" if minutes and not pressure else 0
+    elif managed:
+        payload["keep_alive"] = 0
+
+
 @contextmanager
 def inference(settings, payload):
-    """Serialize managed models across chat and development. Never unload unrelated models."""
+    """Serialize local inference and expose a collector for the response's final counters."""
     profile = settings.get("ollama_profile")
-    if (not profile or settings.get("images") or payload["model"] not in
-            (profile["chat"], profile["deep"], profile["code"])):
-        yield
+    managed = bool(profile and not settings.get("images") and payload["model"] in
+                   (profile["chat"], profile["deep"], profile["code"]))
+    metrics = settings.get("inference_metrics")
+    adaptive = metrics is not None and offline.local_url(settings.get("ollama_url", ""))
+    if not managed and not adaptive:
+        yield None
         return
-    with _inference:
-        job = settings.get("job")
+
+    work = settings.get("task_profile") == "self_improvement"
+    job = settings.get("job")
+    cancel = settings.get("cancel_event") or getattr(job, "cancel", None)
+    with _queue.reserve(work, cancel), _inference:
         if job:
             job.check()
-        gpu = gpu_stats()
-        free = gpu[3] - gpu[2] if gpu else None
-        ram = psutil.virtual_memory().available // 2**20 if psutil else None
-        tight = (settings.get("resource_pressure") or (ram is not None and ram < 4096)
-                 or (free is not None and free < 4096))
-        deep = settings.get("deep_reply") and not tight
-        work = settings.get("task_profile") == "self_improvement"
-        long_input = sum(len(m.get("content", "")) for m in payload["messages"]) > 6000
-        options = payload["options"]
-        context = 8192 if work or deep or long_input else 4096
-        if tight:
-            context = 4096
-        elif free is not None and free >= 11_500 and (work or long_input):
-            context = 12288
-        options.update(num_ctx=context, num_batch=min(options.get("num_batch", 128), 32 if tight else 128))
-        if deep:
-            options["num_predict"] = 4096
-        if payload["model"].startswith("qwen3:"):
-            # Reasoning tokens must not consume the JSON or patch budget.
-            payload["think"] = bool(deep and not work)
-        payload["keep_alive"] = 0
+        _configure_inference(settings, payload, managed)
         stop = threading.Event()
-        if settings.get("ollama_usage"):
+        if managed and settings.get("ollama_usage"):
             threading.Thread(target=_measure, args=(profile["url"], payload["model"], stop, settings["ollama_usage"]),
                              daemon=True, name="ISH-Ollama-Memory").start()
+        measure_first = job is not None and settings.get("stream_replies") and job.first_token is None
+        if measure_first:
+            job.started = time.monotonic()
+
+        def collect(data):
+            metrics.record(payload, data, work, job.first_token if measure_first else None)
+
         try:
-            yield
+            yield collect if adaptive else None
         finally:
             stop.set()
 
@@ -184,15 +308,18 @@ def _connection(base, timeout=90):
     return kind(host, url.port or 11434, timeout=timeout)
 
 
-def installed(base):
-    conn = _connection(base)
+def installed(base, *, timeout=90, cancel=None):
+    conn = _connection(base, timeout=timeout)
     try:
-        conn.request("GET", "/api/tags")
-        response = conn.getresponse()
-        if response.status != 200:
-            raise RuntimeError(f"Не удалось получить список моделей Ollama (HTTP {response.status}).")
-        items = json.loads(response.read(4 << 20))["models"]
-        return {m.get("name") or m.get("model") for m in items}
+        with cancellable_connection(conn, cancel):
+            conn.request("GET", "/api/tags")
+            with closing(conn.getresponse()) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"Не удалось получить список моделей Ollama (HTTP {response.status}).")
+                items = json.loads(response.read(4 << 20))["models"]
+        # Cloud aliases may be listed by /api/tags alongside installed weights.
+        return {m.get("name") or m.get("model") for m in items
+                if isinstance(m, dict) and not (m.get("remote_host") or m.get("remote_model"))}
     finally:
         conn.close()
 

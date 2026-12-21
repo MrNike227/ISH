@@ -279,6 +279,16 @@ class CloudInterfaceMixin:
         }
 
     def _merge_cloud_snapshot(self, snapshot: dict[str, Any]) -> tuple[int, int, int]:
+        new_conversations, new_messages = self._merge_cloud_conversations(snapshot)
+        self._merge_cloud_preferences(snapshot)
+        docs = snapshot.get("research", [])
+        if not isinstance(docs, list):
+            docs = []
+        added_docs = self.research_library.add_documents([d for d in docs[:1000] if isinstance(d, dict)])
+        self._refresh_after_cloud_merge()
+        return new_conversations, new_messages, added_docs
+
+    def _merge_cloud_conversations(self, snapshot: dict[str, Any]) -> tuple[int, int]:
         if not isinstance(snapshot, dict) or int(snapshot.get("schema_version", 0)) != 1:
             raise CloudSyncError("Структура облачной копии не поддерживается.")
         conversations = snapshot.get("conversations", [])
@@ -328,6 +338,9 @@ class CloudInterfaceMixin:
             db.rollback()
             raise
 
+        return new_conversations, new_messages
+
+    def _merge_cloud_preferences(self, snapshot: dict[str, Any]) -> None:
         local_memory = self.config.get("memory", []) if isinstance(self.config.get("memory", []), list) else []
         remote_memory = snapshot.get("memory", []) if isinstance(snapshot.get("memory", []), list) else []
         merged_memory, merged_metadata = merge_memory_data(
@@ -347,21 +360,21 @@ class CloudInterfaceMixin:
                     self.config[key] = value
             normalize_config(self.config)
             self.config["cloud_modified_at"] = remote_config_time
-            try:
-                self._reload_settings_controls()
-            except Exception:
-                pass
+        self._save_merged_config()
+
+    def _save_merged_config(self) -> None:
         atomic_json_save(CONFIG_PATH, self.config)
-        docs = snapshot.get("research", [])
-        if not isinstance(docs, list):
-            docs = []
-        added_docs = self.research_library.add_documents([d for d in docs[:1000] if isinstance(d, dict)])
+        try:
+            self._reload_settings_controls()
+        except Exception:
+            pass
+
+    def _refresh_after_cloud_merge(self) -> None:
         if self.store.get_conversation(self.current_chat_id) is None:
             self.current_chat_id = self.store.ensure_conversation()
         self._render_current_chat()
         self._refresh_memory_list()
         self._refresh_research_list()
-        return new_conversations, new_messages, added_docs
 
     @staticmethod
     def _cloud_preference_keys() -> tuple[str, ...]:

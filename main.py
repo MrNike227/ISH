@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """ISH — настраиваемый настольный ИИ-помощник для Windows 10/11.
 
-Базовая версия использует только стандартную библиотеку Python и Tkinter.
+Основное окно использует PySide6. Классический режим доступен через --legacy-tk.
 Для чтения PDF и DOCX поддерживаются необязательные пакеты pypdf и python-docx.
 """
 from __future__ import annotations
@@ -12,6 +12,12 @@ import atexit
 import ctypes
 import faulthandler
 import json
+import multiprocessing
+
+# PyInstaller dispatches pool workers here, before any UI or startup handlers run.
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+
 import os
 import queue
 import re
@@ -410,7 +416,7 @@ def _packaged_startup_smoke_test() -> int:
             except Exception:
                 pass
         workspace = prepare_source_workspace()
-        for module in ("main.py", "ai_router.py", "architecture_knowledge.py", "workspace_store.py", "chat_tools.py",
+        for module in ("main.py", "qt_app.py", "qt_tasks.py", "qt_workshop.py", "qt_chat.py", "ai_router.py", "architecture_knowledge.py", "workspace_store.py", "chat_tools.py",
                        "autonomous_skills.py", "autonomous_build.py", "autonomous_development.py", "autonomy_interface.py",
                        "development_roles.py", "evolution_memory.py", "ollama_profile.py", "ollama_storage.py",
                        "improvement_target.py", "update_window.py", "code_edits.py",
@@ -421,7 +427,8 @@ def _packaged_startup_smoke_test() -> int:
         root = tk.Tk()
         root.geometry("1000x700+0+0")
         app = ISHApp(root)
-        if getattr(sys, "frozen", False):
+        # BUILD_EXE ships the win-x64 Tk extension for classic mode.
+        if sys.platform == "win32" and getattr(sys, "frozen", False):
             root.tk.call("package", "present", "tkdnd")
         _handle_update_confirmation_args(root)
         root.update_idletasks()
@@ -491,7 +498,11 @@ def _packaged_startup_smoke_test() -> int:
 def _run_desktop_application() -> None:
     """Persist ordinary Python startup exceptions in windowed EXE builds."""
     try:
-        main()
+        if "--legacy-tk" in sys.argv:
+            main()
+        else:
+            from qt_app import run_qt
+            run_qt()
     except BaseException:
         if _NATIVE_CRASH_LOG_HANDLE is not None:
             try:
@@ -508,7 +519,19 @@ def _run_desktop_application() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-startup":
-        raise SystemExit(_packaged_startup_smoke_test())
+        status = _packaged_startup_smoke_test()
+        if not status:
+            try:
+                from qt_app import run_qt
+                run_qt(smoke=True)
+            except Exception:
+                if _NATIVE_CRASH_LOG_HANDLE is not None:
+                    traceback.print_exc(file=_NATIVE_CRASH_LOG_HANDLE)
+                    _NATIVE_CRASH_LOG_HANDLE.flush()
+                if sys.stderr is not None:
+                    traceback.print_exc()
+                status = 76
+        raise SystemExit(status)
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-ui":
         raise SystemExit(_packaged_ui_smoke_test())
     if len(sys.argv) >= 2 and sys.argv[1] == "--self-test-imports":
