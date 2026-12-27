@@ -14,6 +14,7 @@ from attachments import AttachmentMixin, Draft, text_dialog
 from chat_stream import Generation, Stopped
 from offline import local_url
 from ollama_profile import chat_settings
+from project_memory import chat_memory_config
 from ui_dialogs import messagebox, simpledialog
 
 
@@ -219,10 +220,11 @@ class ChatToolsMixin(AttachmentMixin):
                         memory_query=prompt[:4000], latencies=dict(self.latencies))
         if images:
             settings["ollama_model"] = self.config.get("vision_model", "")
-        if self.store.options(cid)["excluded"] or requires_local(settings):
+        if self.store.options(cid)["excluded"]:
+            # An excluded conversation must not leak via the web or cloud fallback.
+            settings["temporary"] = True
+        if requires_local(settings):
             settings.update(memory_semantic_enabled=False, memory_cache_path=None)
-        if settings["temporary"]:
-            settings.update(memory=[], memory_metadata=[])
         try:
             messages = self._build_api_messages(cid, through=through)
         except ValueError as exc:
@@ -234,9 +236,12 @@ class ChatToolsMixin(AttachmentMixin):
                 self._set_status("Для локального режима укажи адрес Ollama на этом компьютере.")
                 return
         settings["sensitive_input"] = sensitive_input or sensitive_text(prompt)
-        if mode == "Только локально" or sensitive_request(mode, messages, settings):
+        sensitive = settings["sensitive_input"] or sensitive_request(mode, messages, settings)
+        if mode == "Только локально" or sensitive:
             settings.update(memory_semantic_enabled=False, memory_cache_path=None)
             web = ""
+        scoped = chat_memory_config(self._chat_memory_host(), cid, sensitive or requires_local(settings))
+        settings.update(memory=scoped["memory"], memory_metadata=scoped["memory_metadata"])
         if web and settings["confirm_online"] and text_dialog(
                 self.root, "Запрос поисковой системе", web, "Искать", False) is None:
             self._set_status("Поиск отменён")

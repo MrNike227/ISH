@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import offline
 from chat_stream import Stopped, cancellable_connection
+from development_context import fit_messages
 from development_roles import message_role, role_model
 from ollama_storage import check_download
 from resource_governor import gpu_stats, psutil
@@ -65,6 +66,15 @@ class InferenceQueue:
 
 
 _queue = InferenceQueue()
+
+
+@contextmanager
+def background_request(cancel):
+    """Use the chat-aware local inference queue for a single background job."""
+    with _queue.reserve(True, cancel), _inference:
+        if cancel is not None and cancel.is_set():
+            raise Stopped()
+        yield
 
 
 def select_models(ram_mb, vram_mb, threads, large=False):
@@ -231,17 +241,42 @@ def _configure_inference(settings, payload, managed):
     elif free is not None and free >= 11_500 and (work or long_input):
         context = 12288
 
-    if adaptive and work:
+    role = message_role(payload["messages"]) if work else ""
+    if work and (adaptive or role):
         # Conservative UTF-8 estimate plus chat template overhead. Never cut 'old' fragments.
-        prompt = (length + 2) // 3 + 32 * len(payload["messages"]) + 96
+        overhead = 32 * len(payload["messages"]) + 96
+        prompt = (length + 2) // 3 + overhead
         requested = options["num_predict"]
         # The loaded model itself may account for most of the used VRAM. Keep
         # small batches, but allow a larger KV cache when system RAM can help.
         if (context == 4096 and not pressure and ram is not None and ram >= 8192
                 and prompt + requested > context):
             context = 8192
+        if role:
+            # Busy CPU or an already resident model does not imply RAM exhaustion.
+            # Expand only when the actual request needs it. Never alter ordinary chat.
+            limit = settings.get("development_context_limit", 12288)
+            if type(limit) is not int or limit not in (4096, 8192, 12288, 16384):
+                limit = 12288
+            if ram is not None and ram < 4096:
+                limit = 4096
+            context = min(context, limit)
+            if ram is not None:
+                for size, reserve in ((8192, 6144), (12288, 10240), (16384, 12288)):
+                    if context < size <= limit and ram >= reserve and prompt + requested > context:
+                        context = size
         room = context - prompt
         minimum = min(1024, requested)
+        if room < minimum:
+            # Only typed ISH prompts can be rebuilt. Keep all instructions, the
+            # retry hint and the reserve, including a margin for the tokenizer.
+            budget = (context - overhead - minimum - 128) * 3
+            fitted = fit_messages(payload["messages"], budget)
+            if fitted:
+                payload["messages"] = fitted
+                length = sum(len(m["content"].encode("utf-8")) for m in fitted)
+                prompt = (length + 2) // 3 + overhead
+                room = context - prompt
         if room < minimum:
             raise ContextLimitError(
                 f"Код не помещается в доступный контекст Ollama ({context} токенов). "
@@ -270,7 +305,10 @@ def inference(settings, payload):
                    (profile["chat"], profile["deep"], profile["code"]))
     metrics = settings.get("inference_metrics")
     adaptive = metrics is not None and offline.local_url(settings.get("ollama_url", ""))
-    if not managed and not adaptive:
+    local_development = (settings.get("task_profile") == "self_improvement"
+                         and message_role(payload.get("messages", []))
+                         and offline.local_url(settings.get("ollama_url", "")))
+    if not managed and not adaptive and not local_development:
         yield None
         return
 

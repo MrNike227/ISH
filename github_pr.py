@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 # Application module
+from development_roles import quality_gate
 from self_improvement import apply_unified_diff, split_multi_file_unified_diff
 
 API_ROOT = "https://api.github.com"
@@ -335,6 +336,38 @@ def load_tested_proposal_bundle(bundle_dir: str | Path) -> dict[str, Any]:
     ):
         raise GitHubProposalError("Отчёт не подтверждает успешный запуск unit-тестов в Windows Sandbox.")
 
+    for key in ("agent", "review"):
+        if key in manifest:
+            decision = manifest[key]
+            if not isinstance(decision, dict) or decision.get("status") != "approved":
+                raise GitHubProposalError("Проверка предложения ещё не завершена или изменение отклонено.")
+    if "baseline" in report or "agent" in manifest:
+        baseline = report.get("baseline")
+        timing = report.get("performance")
+        if (not isinstance(baseline, dict) or type(baseline.get("tests_run")) is not int
+                or baseline["tests_run"] < 1 or baseline["tests_run"] > report["tests_run"]):
+            raise GitHubProposalError("Сравнение с исходной версией не подтверждает сохранность тестов.")
+        if "agent" in manifest and (
+                not isinstance(timing, dict) or type(timing.get("count")) is not int
+                or timing["count"] > baseline["tests_run"] or not quality_gate(report)):
+            raise GitHubProposalError("Пакет агента не прошёл сравнение с исходной версией в Windows Sandbox.")
+        if "agent" in manifest:
+            regression = report.get("regression")
+            if (not isinstance(regression, dict) or regression.get("available") is not True
+                    or regression.get("missing") != []
+                    or type(regression.get("baseline_success")) is not int
+                    or not 0 < regression["baseline_success"] <= baseline["tests_run"]
+                    or type(regression.get("retained")) is not int
+                    or regression["retained"] != regression["baseline_success"]
+                    or not isinstance(regression.get("added"), list) or not regression["added"]):
+                raise GitHubProposalError("Отчёт агента не подтверждает сохранность прежних и успех новых тестов.")
+            if "startup" in report:
+                startup = report["startup"]
+                if (not isinstance(startup, dict) or startup.get("available") is not True
+                        or not all(type(startup.get(k)) in (int, float) for k in ("before_ms", "after_ms"))
+                        or not 0 < startup["after_ms"] < startup["before_ms"] <= 600000):
+                    raise GitHubProposalError("Пакет агента не подтверждает ускорение запуска в Sandbox.")
+
     patch_meta = manifest.get("patch")
     if not isinstance(patch_meta, dict) or patch_meta.get("path") != "changes.patch":
         raise GitHubProposalError("В манифесте отсутствует корректная ссылка на diff.")
@@ -383,6 +416,13 @@ def load_tested_proposal_bundle(bundle_dir: str | Path) -> dict[str, Any]:
             raise GitHubProposalError("Пакет предложения превышает общий лимит 8 МБ.")
         file_payloads[path] = updated
 
+    # Older reports predate the digest fields. New reports must identify
+    # every source, every result and the exact diff that was evaluated.
+    if "checked_hashes" in report or "patch_sha256" in report or "agent" in manifest or "review" in manifest:
+        hashes = {item["path"]: [item["base_sha256"], item["sha256"]] for item in entries}
+        if report.get("checked_hashes") != hashes or report.get("patch_sha256") != patch_meta["sha256"]:
+            raise GitHubProposalError("Отчёт Sandbox относится к другой версии пакета.")
+
     if set(patches) != seen:
         missing = sorted(seen - set(patches))
         extra = sorted(set(patches) - seen)
@@ -407,27 +447,53 @@ def load_tested_proposal_bundle(bundle_dir: str | Path) -> dict[str, Any]:
 
 
 def find_matching_tested_proposal_bundle(updates_dir: str | Path, patch_text: str) -> Path | None:
-    """Locate a saved, passing bundle that exactly matches the diff currently shown in the UI."""
+    """A later manual rerun cannot bypass the critic or resurrect a failed reviewed bundle."""
     proposals = Path(updates_dir).expanduser() / "Proposals"
     if not proposals.is_dir() or _is_reparse_point(proposals):
         return None
-    expected = patch_text.replace("\r\n", "\n").replace("\r", "\n").strip("\n") + "\n"
-    matches: list[Path] = []
+    expected = patch_text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n"
+    digest = hashlib.sha256(expected.encode("utf-8")).hexdigest()
+    matches = []
     try:
         candidates = list(proposals.iterdir())
     except OSError:
         return None
     for candidate in candidates:
         try:
-            if not candidate.is_dir() or candidate.name in {"Inbox"} or candidate.name.startswith("."):
+            if (not candidate.is_dir() or candidate.name == "Inbox" or candidate.name.startswith(".")
+                    or _is_reparse_point(candidate)):
                 continue
-            bundle = load_tested_proposal_bundle(candidate)
-            saved = bundle["patch_text"].replace("\r\n", "\n").replace("\r", "\n").strip("\n") + "\n"
-            if saved == expected:
-                matches.append(candidate)
-        except (OSError, ValueError, GitHubProposalError):
+            root = candidate.resolve(strict=True)
+            data = json.loads(_read_bundle_file(root, "manifest.json", 128 * 1024).decode("utf-8-sig"))
+            if not isinstance(data, dict) or not isinstance(data.get("patch"), dict):
+                continue
+            if data["patch"].get("sha256") == digest and {"test", "review", "agent"}.intersection(data):
+                matches.append(((root / "manifest.json").stat().st_mtime_ns, candidate, data))
+        except (OSError, ValueError, RecursionError, GitHubProposalError):
             continue
-    return max(matches, key=lambda item: item.stat().st_mtime) if matches else None
+    if not matches:
+        return None
+    matches.sort(key=lambda row: row[0], reverse=True)
+    # Validate both the latest test and the latest assessment from each pipeline.
+    # An unreviewed duplicate of an identical patch can never supersede a rejection.
+    # Filesystems with coarse timestamps can report a tie. Never pick an
+    # arbitrary successful entry over a failed test with the same timestamp.
+    required = {candidate for stamp, candidate, _ in matches if stamp == matches[0][0]}
+    for key in ("agent", "review"):
+        last = next((stamp for stamp, _, meta in matches if key in meta), None)
+        for stamp, candidate, meta in matches:
+            if stamp == last and key in meta:
+                if not isinstance(meta[key], dict) or meta[key].get("status") != "approved":
+                    raise GitHubProposalError("Этот diff не одобрен. Повтори разработку и проверку критиком.")
+                required.add(candidate)
+    try:
+        for path in required:
+            if load_tested_proposal_bundle(path)["patch_text"] != expected:
+                return None
+    except (OSError, ValueError, GitHubProposalError):
+        return None
+    return next((candidate for _, candidate, meta in matches if "agent" in meta or "review" in meta),
+                matches[0][1])
 
 
 def create_draft_pull_request_from_bundle(
@@ -451,6 +517,13 @@ def create_draft_pull_request_from_bundle(
         raise GitHubProposalError("Указана небезопасная базовая ветка.")
 
     bundle = load_tested_proposal_bundle(bundle_dir)
+    # Check again at the actual publication boundary. Another run may have
+    # rejected this diff while a confirmation dialog was open.
+    root = bundle["root"]
+    if root.parent.name == "Proposals":
+        approved = find_matching_tested_proposal_bundle(root.parent.parent, bundle["patch_text"])
+        if approved != root:
+            raise GitHubProposalError("Проверенный пакет изменился. Открой актуальное предложение.")
     api = request or _api_request
     prefix = "/repos/" + repo
     repo_info = api(token, "GET", prefix)

@@ -1,6 +1,10 @@
 """ISH desktop entry point. Qt owns one main loop and all visible widgets."""
 from __future__ import annotations
 
+from startup_probe import StartupTimer
+
+_startup = StartupTimer()
+
 import ctypes
 import os
 import queue
@@ -29,6 +33,7 @@ from qt_backup import BackupController, CLOUD_PREFERENCES, finish_restore
 from qt_chat import ChatPage, preview
 from qt_diagnostics import DiagnosticsPage, resource_text
 from qt_drafts import DraftStore
+from qt_evaluation import EvaluationPage
 from qt_health import ProblemLog, StartupGuard, Watchdog
 from qt_memory import MemoryPage
 from qt_research import ResearchPage
@@ -75,6 +80,7 @@ PAGES = {
     "workshop": ("Саморазвитие", WorkshopPage),
     "settings": ("Настройки", SettingsPage),
     "diagnostics": ("Диагностика", DiagnosticsPage),
+    "evaluation": ("Оценка ИШ", EvaluationPage),
 }
 
 
@@ -164,7 +170,7 @@ class MainWindow(QMainWindow):
         row.addSpacing(12)
         self.nav = {}
         for key, (title, _) in PAGES.items():
-            if key == "diagnostics":
+            if key in ("diagnostics", "evaluation"):
                 continue
             button = QPushButton(title)
             button.setCheckable(True)
@@ -181,7 +187,8 @@ class MainWindow(QMainWindow):
         more.setAccessibleName("Ещё")
         more.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(more)
-        for key, title in (("diagnostics", "Производительность"), ("plugins", "Центр плагинов"),
+        for key, title in (("diagnostics", "Производительность"), ("evaluation", "Оценка ИШ"),
+                           ("plugins", "Центр плагинов"),
                            ("discord", "Discord-бот")):
             menu.addAction(title, lambda checked=False, name=key: self.show_page(name))
         menu.addAction("Журнал ошибок", lambda: self.show_page("diagnostics").open_errors())
@@ -338,7 +345,8 @@ class MainWindow(QMainWindow):
         if self.backups.busy or self._database_restore_in_progress:
             self.notify("Дождитесь завершения операции с резервной копией.")
             return False
-        if self.busy or self.background_development_busy or self.workshop.running:
+        if (self.busy or self.background_development_busy or self.workshop.running
+                or ("evaluation" in self.pages and self.evaluation.running)):
             if QMessageBox.question(self, "Завершить работу", "Прервать текущую задачу и закрыть ИШ?",
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return False
@@ -367,6 +375,8 @@ class MainWindow(QMainWindow):
             self.settings.cancel_pending()
         if "memory" in self.pages:
             self.memory.shutdown()
+        if "evaluation" in self.pages:
+            self.evaluation.shutdown()
         self.backups.shutdown()
         for page in (self.chat, self.workshop, self.workspace, self.windows, self.research):
             page.shutdown()
@@ -461,6 +471,7 @@ def run_qt(*, smoke=False):
 
 
 def _desktop(smoke, problems, automatic, updating):
+    _startup.mark("imports")
     if os.name == "nt":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MrNike227.ISH.Desktop")
     app = QApplication([sys.argv[0]])
@@ -482,14 +493,20 @@ def _desktop(smoke, problems, automatic, updating):
 
     _write_startup_checkpoint("preparing Qt desktop")
     try:
+        _startup.mark("qt")
         config = load_config(smoke=smoke)
     except Exception as error:
         if not smoke:
             Dialogs.showerror("Не удалось подготовить ИШ", error)
         raise
     apply_style(app, config)
+    _startup.mark("config")
     window = MainWindow(config, smoke=smoke, problems=problems, reset_layout=reset_layout)
+    _startup.mark("window")
     window.show()
+    _startup.mark("show")
+    if not smoke and not automatic and "--safe-mode" not in sys.argv and not updating:
+        _startup.save(DATA_DIR)
     app.aboutToQuit.connect(window.shutdown)
     _write_startup_checkpoint("Qt desktop ready")
     if smoke:

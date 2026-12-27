@@ -226,6 +226,10 @@ class SettingsPage(QWidget):
         self._field("background_min_available_ram_mb", "Резерв ОЗУ, МБ", limits=(1024, 131072))
         self._field("background_cpu_limit_percent", "Порог ЦП, %", limits=(60, 98))
         self._field("model_idle_minutes", "Выгрузка модели, мин", limits=(0, 120))
+        limit = self._field("development_context_limit", "Контекст саморазвития",
+                            choices={f"До {n} токенов": n for n in (4096, 8192, 12288, 16384)})
+        limit.setToolTip("Общий предел для задания и ответа Ollama. Большие запросы требуют больше памяти. "
+                         "При нехватке ОЗУ ИШ сократит справочные данные.")
         self._field("auto_game_mode", "Снижать фоновую нагрузку во время игры")
         profile.currentIndexChanged.connect(self._preview)
         for key in ("background_ram_limit_mb", "background_min_available_ram_mb", "background_cpu_limit_percent"):

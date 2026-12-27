@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
+import agent_workflow
 import workshop_service as service
 from app_configuration import APP_VERSION
 from background_developer import run_background_development
@@ -22,6 +23,7 @@ from development_roles import MODEL_ROLES
 from github_pr import create_draft_pull_request_from_bundle
 from improvement_target import find_improvement_target
 from improvement_testing import test_change_bundle
+from qt_agent import AgentPage, CompactTabs
 from qt_autonomy import AutonomyPage, busy, button, confirm, note, row
 from qt_comparison import open_comparison
 from qt_drafts import bind_workshop
@@ -36,12 +38,17 @@ def _report_text(report):
     summary = performance.get("summary", "") if isinstance(performance, dict) else performance
     lines = [report.get("measured_benefit"), report.get("message"), "Проверка пройдена" if report.get("passed") else "Проверка не пройдена",
              f"Тестов {report.get('tests_run', 0)} · сбоев {report.get('failures', 0)} · ошибок {report.get('errors', 0)}",
-             report.get("review_summary"), report.get("evaluation"), report.get("error"), summary]
+             report.get("skip_summary"), report.get("review_summary"), report.get("evaluation"), report.get("error"), summary]
     if isinstance(performance, dict):
         lines += [f"{test['name']} · {test['before_ms']:.2f} → {test['after_ms']:.2f} мс"
                   for test in performance.get("tests", [])[:40]]
     lines.extend([report.get("stdout"), report.get("stderr"), report.get("report_path")])
     return "\n".join(str(line) for line in lines if line)
+
+
+class _TaskInput(QPlainTextEdit):
+    def sizeHint(self):
+        return self.minimumSizeHint().expandedTo(self.minimumSize())
 
 
 class WorkshopPage(QWidget):
@@ -78,6 +85,8 @@ class WorkshopPage(QWidget):
         self.autonomy = AutonomyPage(window)
         self._tab("autonomy", "Автономия", self.autonomy)
         self._github(self._tab("github", "GitHub"))
+        self.agent = AgentPage(lambda: self.open_tab("task"), self._execute_agent)
+        self._tab("agent", "Агент ИШ", self.agent)
         self.timeline = ProgressPage()
         self._tab("progress", "Ход работы", self.timeline)
         self.tabs.setTabVisible(self.tabs.indexOf(self.pages["progress"]), False)
@@ -135,6 +144,7 @@ class WorkshopPage(QWidget):
         self.autonomy.shutdown()
 
     def _task(self, layout):
+        layout.setSpacing(6)
         self.target = QComboBox()
         self.target.setMinimumContentsLength(25)
         self.target.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -144,22 +154,22 @@ class WorkshopPage(QWidget):
             button("Исходники", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(project_dir())))))
         self.hint = note("Укажи цель, имя файла или функции. ISH найдёт подходящий модуль.")
         layout.addWidget(self.hint)
-        self.prompt = QPlainTextEdit()
-        self.prompt.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.prompt = _TaskInput()
+        self.prompt.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.prompt.setMinimumHeight(85)
         self.prompt.setPlaceholderText("Что изменить и как проверить результат?")
         self.prompt.textChanged.connect(self._changed)
         layout.addWidget(self.prompt, 1)
-        self.auto = QCheckBox("Раз в сутки анализировать выбранный модуль через локальную Ollama")
-        self.auto.setChecked(bool(self.app.config.get("self_improve_auto_enabled")))
-        self.auto.toggled.connect(self._toggle_daily)
-        layout.addWidget(self.auto)
         row(layout, button("Подготовить изменения", lambda: self.develop("patch"), primary=True),
             button("Анализ", lambda: self.develop("analysis")),
             button("Фоновая разработка", lambda: self.develop("background")), None)
-        layout.addWidget(note(
-            "Разработчик и тестировщик подготовят изменения для просмотра. Фоновая разработка дополнительно "
-            "проводит ревью и запускает тесты в Windows Sandbox. Исходники сохраняются без изменений."))
+        self.plan_button = button("План агента", self.start_agent)
+        self.plan_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        row(layout, self.plan_button, note("До трёх связанных модулей и проверка в Sandbox."))
+        self.auto = QCheckBox("Ежедневно анализировать модуль в локальной Ollama")
+        self.auto.setChecked(bool(self.app.config.get("self_improve_auto_enabled")))
+        self.auto.toggled.connect(self._toggle_daily)
+        layout.addWidget(self.auto)
 
     def _review(self, layout):
         self.section = QComboBox()
@@ -192,8 +202,8 @@ class WorkshopPage(QWidget):
         self.patch.setPlaceholderText("Подготовь изменения или открой сохранённый diff.")
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
-        self.preview = QTabWidget()
-        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.preview = CompactTabs()
+        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview.setMinimumHeight(136)
         self.preview.addTab(self.patch, "Diff")
         self.preview.addTab(self.report, "Отчёт")
@@ -203,13 +213,13 @@ class WorkshopPage(QWidget):
         layout.addWidget(self.preview, 1)
         row(layout, button("Открыть diff", self._open_patch), button("Сохранить diff", self._export),
             button("Сохранить пакет", self._save_bundle), button("Применить", self._apply), None)
-        self.compare = QCheckBox("Сравнить время тестов до и после изменений (два запуска Sandbox)")
+        self.compare = QCheckBox("Сравнить время тестов до и после (два запуска Sandbox)")
         self.compare.setChecked(True)
         layout.addWidget(self.compare)
         row(layout, button("Тестировать в Sandbox", self._test, primary=True),
             button("Состояние", self._sandbox), button("Включить Sandbox", lambda: self._sandbox(True)), None)
-        layout.addWidget(note("Локально можно применить один проверенный модуль. "
-                              "Пакет с тестами отправляется через вкладку GitHub."))
+        layout.addWidget(note("Пакет применяется целиком с резервной копией. "
+                              "Повторный тест не заменяет одобрение критика."))
 
     def _roles(self, layout):
         layout.addWidget(note("Координатор ведёт задачу от анализа до проверки. Тестировщик получает исходный код "
@@ -302,6 +312,8 @@ class WorkshopPage(QWidget):
             self.target.setCurrentIndex(self.target.findData(previous))
 
     def _changed(self):
+        if self.agent.goal:
+            self.agent.reset()
         self.find_delay.stop()
         self.verified = None
         if self.pending_target is not None:
@@ -425,6 +437,75 @@ class WorkshopPage(QWidget):
 
             self.app.tasks.submit(name, work, finish, failure)
 
+    def start_agent(self, task=None):
+        """A chat command must not overwrite a separate unsent workshop draft."""
+        if self.closed or self.running or busy(self.app):
+            self._status("Дождись завершения текущей задачи.")
+            return False
+        goal = (self.prompt.toPlainText() if task is None else task).strip()
+        if not goal:
+            self._status("Опиши, что изменить.")
+            self.open_tab("task")
+            self.prompt.setFocus()
+            return False
+        if task is None and self.target.currentData():
+            goal = f"{self.target.currentData()} · {goal}"
+        if len(goal) > agent_workflow.MAX_GOAL:
+            self._status(f"Сократи цель до {agent_workflow.MAX_GOAL} символов, включая имя файла.")
+            return False
+        if task is not None and not self.prompt.toPlainText().strip():
+            self.target.setCurrentIndex(0)
+            self.prompt.setPlainText(goal)
+        self.agent.reset(goal)
+        self.open_tab("agent")
+
+        def ready(plan):
+            # Editing the task while the map was built invalidates that plan.
+            if self.agent.goal != goal:
+                self._status("Задание изменилось. Составь новый план.")
+                return
+            self.agent.display(plan)
+            self._status("План готов. Проверь файлы и карту связей перед запуском.")
+
+        self._run("План агента", lambda stop, emit: agent_workflow.plan(goal, cancelled=stop, progress=emit),
+                  ready, cancellable=True)
+        return True
+
+    def _execute_agent(self):
+        plan = self.agent.plan
+        if not plan or self.closed or self.running or busy(self.app):
+            return self._status("Проверь план и дождись завершения текущей задачи.")
+        files = "\n".join((*plan.modules, *plan.tests))
+        if not confirm(self, "Запуск агента",
+                       "Передать задачу и фрагменты кода локальной Ollama и сравнить обе версии в Windows Sandbox? "
+                       "При сбое тестов возможна одна повторная проверка. "
+                       f"Изменения не применяются автоматически.\n\n{files}"):
+            return
+        if self.agent.plan is not plan:
+            return self._status("Составь новый план для изменившегося задания.")
+        updates = service.updates_directory(self.app.config)
+        request = self.app.ask
+        cancel_event = threading.Event()
+
+        def run(stop, emit):
+            def ask(messages, attempt):
+                if stop():
+                    raise InterruptedError()
+                return request(messages, development=True, local_only=True, attempt=attempt,
+                               cancel_event=cancel_event, progress=emit)
+
+            return agent_workflow.run(plan, updates, ask, emit, cancelled=stop)
+
+        def finish(result):
+            if result.get("patch"):
+                self._show_patch(result["patch"])
+                self._report(result)
+            else:
+                self._status(result.get("message") or "Нет подтверждённых изменений.")
+
+        self._run("Агент ИШ · " + ", ".join(plan.modules), run, finish, track="background",
+                  cancellable=True, cancel_event=cancel_event)
+
     def develop(self, kind, scheduled=False):
         task = self.prompt.toPlainText().strip()
         if kind == "patch" and not task:
@@ -545,7 +626,7 @@ class WorkshopPage(QWidget):
         if entry.patch:
             self._load_patch(entry.patch)
         elif entry.undo:
-            if confirm(self, "Откат", f"Восстановить предыдущую версию?\n{entry.title}"):
+            if confirm(self, "Откат", f"Восстановить все файлы этой записи и убрать добавленные ею файлы?\n{entry.title}"):
                 self._run("Откат", lambda *_: rollback_change(project_dir(), entry.undo), self._changed_files)
         elif entry.module:
             index = self.target.findData(entry.module)
@@ -559,11 +640,12 @@ class WorkshopPage(QWidget):
             self.prompt.setFocus()
 
     def _changed_files(self, backup):
+        self.agent.reset()
         self.verified = None
         self._show_patch("")
         self.analysis_rows.clear()
         self._rows([])
-        self._status(f"Файл изменён. Резервная копия · {backup}")
+        self._status(f"Исходники обновлены. Резервная копия · {backup}")
 
     def _open_patch(self):
         updates = service.updates_directory(self.app.config)
@@ -668,13 +750,12 @@ class WorkshopPage(QWidget):
         patch = self._current_patch()
         if not patch:
             return
-        paths = service.split_multi_file_unified_diff(patch)
-        if len(paths) != 1:
-            return self._status("Для нескольких файлов создай Draft PR на вкладке GitHub.")
+        paths = "\n".join(service.split_multi_file_unified_diff(patch))
         updates = service.updates_directory(self.app.config)
         if confirm(self, "Применить изменения",
-                   f"Применить проверенный diff к {next(iter(paths))} в {project_dir()}?\n"
-                   "Будет сохранена резервная копия для отката."):
+                   f"Применить проверенный пакет к исходникам в {project_dir()}?\n\n{paths}\n\n"
+                   "Будет сохранена общая резервная копия. При сбое записи или проверки "
+                   "ИШ откатит пакет, сохранив сторонние изменения."):
             self._run("Применение diff", lambda *_: service.apply_verified(updates, patch), self._changed_files)
 
     def _publish(self):

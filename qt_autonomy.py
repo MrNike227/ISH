@@ -282,6 +282,7 @@ class AutonomyPage(QWidget):
         updates = updates_directory(config)
         progress = queue.SimpleQueue()
         settings.update(model_idle_minutes=config.get("model_idle_minutes", 2),
+                        development_context_limit=config.get("development_context_limit", 12288),
                         inference_metrics=getattr(getattr(self.app, "models", None), "metrics", None),
                         resource_pressure=getattr(snapshot, "system_pressure", False))
 

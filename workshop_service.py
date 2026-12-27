@@ -10,10 +10,11 @@ from pathlib import Path
 from app_configuration import APP_VERSION, DATA_DIR
 from architecture_knowledge import format_recent_architecture_lessons
 from background_developer import CODE_CONTEXT_CHARS, TEST_CONTEXT_CHARS, generate_test_patch
-from change_history import commit_change, list_changes
+from change_history import commit_changes, list_changes
 from code_edits import make_unified_diff
+from development_context import DevelopmentText, fragment as source_fragment
 from development_roles import role_prompt
-from github_pr import find_matching_tested_proposal_bundle, load_tested_proposal_bundle
+from github_pr import GitHubProposalError, find_matching_tested_proposal_bundle, load_tested_proposal_bundle
 from improvement_delivery import (
     load_chat_improvement_ideas, resolve_updates_directory, save_improvement_suggestions, save_multi_change_bundle,
 )
@@ -70,7 +71,15 @@ def _context(relative, source, task, *, deps=None, fragment=None):
         deps = analyze_module_dependencies(root, relative)
     api = build_dependency_context(root, deps, prompt=task, max_chars=1200)
     context = fragment or build_model_source_context(source, task, max_chars=CODE_CONTEXT_CHARS)
-    return f"Файл {relative}\nЗадача: {task}\nСвязанные API для справки:\n{api}\nИсходник:\n{context}"
+    heading = f"Файл {relative}\nЗадача: {task}\n"
+    full = f"{heading}Связанные API для справки:\n{api}\nИсходник:\n{context}"
+
+    def compact(limit):
+        # A step explicitly scoped to a fragment must never expand to another function.
+        body = context if limit is None or fragment else source_fragment(source, task, limit)
+        return f"{heading}Исходник:\n{body}"
+
+    return DevelopmentText(full, compact)
 
 
 def _messages(role, instruction, content):
@@ -245,29 +254,49 @@ def read_patch(path):
 
 
 def tested_bundle(updates, patch):
-    path = find_matching_tested_proposal_bundle(updates, patch)
+    updates = Path(updates).expanduser().absolute()
+    if _contains_reparse_component(updates / "Proposals", updates):
+        raise ValueError("Папка предложений содержит ссылку или точку подключения.")
+    try:
+        path = find_matching_tested_proposal_bundle(updates, patch)
+    except GitHubProposalError as exc:
+        raise ValueError(str(exc)) from exc
     if path is None:
         raise ValueError("Сначала выполни проверку именно этих изменений в Windows Sandbox.")
     bundle = load_tested_proposal_bundle(path)
-    if bundle["patch_text"].strip("\r\n") != patch.strip("\r\n"):
+    if bundle["patch_text"] != patch.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n":
         raise ValueError("Пакет изменился после проверки.")
     return bundle
 
 
 def apply_verified(updates, patch):
-    """Preserve the single-module policy. Never run generated tests on the host."""
-    if len(split_multi_file_unified_diff(patch)) != 1:
-        raise ValueError("Для многофайлового изменения используй проверенный GitHub Draft PR.")
+    """Bind the exact reviewed patch and every base to the same passing Sandbox run."""
     bundle = tested_bundle(updates, patch)
+    root = project_dir()
     sources, changes = validate_patch(patch)
-    relative, text = next(iter(changes.items()))
-    original = sources[relative]
-    raw = (project_dir() / relative).read_bytes()
-    if (raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n") != original
-            or hashlib.sha256(original.encode()).hexdigest() != bundle["entries"][relative]["base_sha256"]
-            or text.encode() != bundle["files"][relative]):
-        raise ValueError("Исходник или результат изменился после проверки. Повтори тестирование.")
-    return commit_change(project_dir(), relative, raw, text.encode())
+    if len(changes) > 1 and "checked_hashes" not in bundle["report"]:
+        raise ValueError("Старый отчёт не содержит контрольных сумм. Повтори проверку пакета в Windows Sandbox.")
+    transaction = {}
+    for relative, text in changes.items():
+        original = sources[relative]
+        path = root / relative
+        if _contains_reparse_component(path, root):
+            raise ValueError(f"Недоступный путь или ссылка. {relative}")
+        raw = path.read_bytes() if original is not None else None
+        base = hashlib.sha256(original.encode()).hexdigest() if original is not None else "absent"
+        if ((raw is not None and raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n") != original)
+                or base != bundle["entries"][relative]["base_sha256"]
+                or text.encode() != bundle["files"][relative]):
+            raise ValueError(f"После проверки изменился файл {relative}. Повтори тестирование.")
+        transaction[relative] = raw, bundle["files"][relative]
+
+    def verify():
+        # No generated code is imported or run on this computer.
+        checked = tested_bundle(updates, patch)
+        if checked != bundle:
+            raise ValueError("Пакет или отчёт изменился во время применения.")
+
+    return commit_changes(root, transaction, verify=verify)
 
 
 def install_sandbox():
@@ -316,8 +345,14 @@ def inspect_project(section, updates, relative):
     """Invoked in a separate Python process. Return plain data for the Qt model."""
     root = project_dir()
     if section == "История":
-        return [Entry(f"{r['path']} · {r['date'][:19]}", f"До\n{r['before']}\nПосле\n{r['after']}", undo=r["id"])
-                for r in list_changes(root)]
+        rows = []
+        for record in list_changes(root):
+            files = record.get("files", [record])
+            kind = "Откат" if record["undo_of"] else "Применено"
+            title = f"{kind} · {record['date'][:19]} · {record['path']}"
+            detail = "\n\n".join(f"{r['path']}\nДо · {r['before']}\nПосле · {r['after']}" for r in files)
+            rows.append(Entry(title, detail, undo=record["id"]))
+        return rows
     if section == "Предложения":
         return proposal_rows(updates)
     editable = set(editable_project_files())

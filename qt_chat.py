@@ -26,18 +26,19 @@ from PySide6.QtWidgets import (
 from ai_router import requires_local, sensitive_text
 from app_configuration import DATA_DIR, MAX_ATTACHMENT_CHARS, MAX_CONTEXT_MESSAGES
 from attachments import DOCUMENTS, IMAGES, Draft, process_files
-from auto_memory import extract_memory_candidate
 from chat_interface import ChatInterfaceMixin
 from chat_stream import Generation, Stopped
 from chat_tools import export_pdf
 from context_engine import trim_conversation_context
 from conversation_store import pretty_time
+from history_search import protected_text
 from improvement_delivery import (
     build_improvement_chat_context, resolve_updates_directory, save_chat_improvement_idea,
 )
-from intelligent_memory import add_or_update_memory
-from qt_conversations import ConversationSidebar, HistoryReader
+from project_memory import chat_memory_config, chat_project, remember_chat
+from qt_conversations import ConversationSidebar, HistoryDialog, HistoryReader
 from qt_drafts import DraftBinding
+from qt_memory import add_memory_actions
 from research_interface import ResearchInterfaceMixin
 from web_research import format_research_digest, search_and_fetch
 from windows_control import handle_voice_command
@@ -278,6 +279,7 @@ class ChatPage(QWidget):
         self.generation = None
         self._approval = None
         self._find_stop = threading.Event()
+        self.history_dialog = None
         self._pages = [None]
         self._closed = False
         self._poll = QTimer(self, interval=32)
@@ -290,6 +292,7 @@ class ChatPage(QWidget):
         self.sidebar = ConversationSidebar(window)
         self.sidebar.opened.connect(self.open_chat)
         self.sidebar.created.connect(self.new_chat)
+        self.sidebar.history_requested.connect(self.find_history)
         self.sidebar.menu_requested.connect(self._context_menu)
         self.split.addWidget(self.sidebar)
         main = QWidget()
@@ -397,7 +400,8 @@ class ChatPage(QWidget):
         compose.addLayout(tools)
         column.addWidget(card)
         for key, command in (("Ctrl+N", self.new_chat), ("Ctrl+Shift+N", lambda: self.new_chat(True)),
-                             ("Ctrl+F", self.find), ("Ctrl+B", self.toggle_sidebar)):
+                             ("Ctrl+F", self.find), ("Ctrl+Shift+F", self.find_history),
+                             ("Ctrl+B", self.toggle_sidebar)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(command)
@@ -472,13 +476,16 @@ class ChatPage(QWidget):
         model = self.host.config.get(model_key, "")
         if self.drafts.get(cid) and self.drafts[cid].images():
             model = self.host.config.get("vision_model", "")
-        self.subtitle.show_text(prefix + " · ".join(filter(None, [self.mode.currentText(), model, opts["folder"]])))
+        _, project = chat_project(self.store, cid)
+        self.subtitle.show_text(prefix + " · ".join(filter(None, [
+            "Проект «" + project + "»" if project else "", self.mode.currentText(), model, opts["folder"],
+        ])))
         self.hint.setText("Этот диалог хранится в памяти до выхода из ISH. Ответит локальная модель."
                           if temp else "Задайте вопрос или прикрепите файл для анализа.")
         self.send_button.setText("Остановить" if self.generation else "Отправить")
         self._show_files()
 
-    def _render(self):
+    def _render(self, focus_hit=None):
         self._heading()
         cid = self.current_id
         page = self.store.get_message_page(cid, before_id=self._pages[-1], limit=PAGE_SIZE + 1)
@@ -493,7 +500,10 @@ class ChatPage(QWidget):
         light = self.transcript.palette().base().color().lightness() > 128
         user_color, reply_color, muted = (("#6945ad", "#077662", "#545f74") if light else
                                           ("#c6b4ff", "#84dfc9", "#9daac0"))
+        focus = None
         for row in rows:
+            if focus_hit is not None and row["id"] == focus_hit.message:
+                focus = cursor.position()
             user = row["role"] == "user"
             who = "Вы" if user else self.host.config.get("assistant_name") or "ISH"
             add_text(cursor, who, color=user_color if user else reply_color, bold=True)
@@ -510,6 +520,15 @@ class ChatPage(QWidget):
             add_text(cursor, "ISH  ·  Готовлю ответ…\n", color=reply_color, bold=True)
             add_text(cursor, self.generation.partial)
         cursor.endEditBlock()
+        if focus is not None:
+            # Scroll to the matching passage, even inside a long answer.
+            fragment = focus_hit.excerpt.strip("…")[:75]
+            match = self.transcript.document().find(fragment, focus)
+            if match.isNull():
+                cursor.setPosition(focus)
+                cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+            else:
+                cursor = match
         self.transcript.setTextCursor(cursor)
         self.transcript.ensureCursorVisible()
 
@@ -527,9 +546,11 @@ class ChatPage(QWidget):
         action = QMenu(self)
         opts = self.store.options(self.current_id)
         action.addAction("Найти сообщение…", self.find)
+        action.addAction("Поиск по смыслу…", self.find_history)
         action.addAction("Копировать ответ", self._copy)
         action.addAction("Озвучить ответ", self._speak)
         action.addSeparator()
+        add_memory_actions(action, self)
         action.addAction("Изменить вопрос в новой ветке", lambda: self.revise(True))
         action.addAction("Повторить ответ", lambda: self.revise(False))
         action.addSeparator()
@@ -643,6 +664,29 @@ class ChatPage(QWidget):
                 target.write_text(markdown, encoding="utf-8")
 
         self.host.tasks.submit("Экспорт диалога", write, lambda _: self.host.notify("Диалог сохранён"))
+
+    def find_history(self):
+        if self.history_dialog is not None:
+            self.history_dialog.raise_()
+            return
+        if self.store.options(self.current_id)["excluded"] or str(self.store.path) == ":memory:":
+            self.host.notify("Для поиска по истории откройте обычный сохранённый диалог.")
+            return
+        project, _ = chat_project(self.store, self.current_id)
+        dialog = self.history_dialog = HistoryDialog(self, self.host, project, self.sidebar.search.text())
+        dialog.selected.connect(self._jump_to_hit)
+        dialog.finished.connect(lambda: setattr(self, "history_dialog", None))
+        dialog.open()
+
+    def _jump_to_hit(self, hit):
+        if self._closed:
+            return
+        self.sidebar.search.clear()
+        self.sidebar.folders.setCurrentIndex(0)
+        self.open_chat(hit.conversation)
+        self._pages = [None, hit.message + 1]
+        self._render(hit)
+        self.transcript.setFocus()
 
     def find(self):
         query, ok = QInputDialog.getText(self, "Поиск в диалоге", "Слово или фраза")
@@ -838,6 +882,15 @@ class ChatPage(QWidget):
         if not (prompt or draft.files):
             return
         images = draft.images()
+        if re.match(r"^/агент(?:\s|$)", prompt, re.I):
+            task = prompt[len("/агент"):].strip()
+            if draft.files or self.store.options(cid)["excluded"] or protected_text(task):
+                self.host.notify("Для агента нужен обычный чат без вложений и личных данных.")
+            elif not task:
+                self.host.notify("После /агент опишите задание для саморазвития.")
+            elif self.host.show_page("workshop").start_agent(task) is not False:
+                self.input.clear()
+            return
         if re.match(r"^/(?:иш|ish)(?:\s|$)", prompt, re.I):
             if draft.files or self._private() or sensitive_text(prompt):
                 self.host.notify("Для локального навыка нужен обычный чат без вложений и секретных данных.")
@@ -869,15 +922,11 @@ class ChatPage(QWidget):
         config = self.host.config
         private = self._private()
         web = ""
-        if plain and not private and not any(sensitive_text(item["content"]) for item in history):
+        protected = private or any(sensitive_text(item["content"]) for item in history)
+        if plain and not protected:
             self.host.workshop.observe(prompt)
             if config.get("auto_memory", True):
-                candidate = extract_memory_candidate(prompt)
-                if candidate:
-                    memories, meta, _ = add_or_update_memory(
-                        config.get("memory", []), config.get("memory_metadata", []),
-                        candidate, source="automatic")
-                    self.host.save_config({"memory": memories, "memory_metadata": meta})
+                remember_chat(self.host, cid, prompt)
             if config.get("web_search_enabled", True) and config.get("mode") != "Только локально":
                 web = ResearchInterfaceMixin._extract_web_query(SimpleNamespace(config=config), prompt)
         job = self.generation = Generation(self.events, cid)
@@ -887,7 +936,8 @@ class ChatPage(QWidget):
         self.refresh()
         self.host.notify("Ищу в интернете…" if web else "Готовлю ответ…")
         self._poll.start()
-        request = ReplyRequest(job, history, dict(config), self.host.ask, self.host.plugin_manager,
+        snapshot = chat_memory_config(self.host, cid, protected)
+        request = ReplyRequest(job, history, snapshot, self.host.ask, self.host.plugin_manager,
                                copy(self.host.research_library), private, images or [], plain, web)
         submit = getattr(self.host.tasks, "submit_chat", self.host.tasks.submit)
         submit("Ответ на сообщение", request.run,
@@ -986,6 +1036,8 @@ class ChatPage(QWidget):
         self._closed = True
         self.message_draft.flush()
         self.sidebar.cancel()
+        if self.history_dialog is not None:
+            self.history_dialog.reject()
         self._find_stop.set()
         self._poll.stop()
         self.stop()

@@ -106,6 +106,7 @@ class ModelService:
             "ollama_profile": active_profile(config),
             "temperature": float(config.get("temperature", 0.7)),
             "resource_pressure": pressure,
+            "development_context_limit": config.get("development_context_limit", 12288),
             "latencies": self.latencies.copy(),
             "images": images, "sensitive_input": sensitive_input,
             "job": job or BackgroundRequest(self.approve, cancel_event),

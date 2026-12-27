@@ -12,6 +12,7 @@ from autonomous_build import TARGETS, archive_path, develop, local_model
 from autonomous_skills import GOALS, InputError, SkillRejected, build, checksum, design, execute, intent, verify
 from development_roles import ROLE_NAMES, role_prompt
 from evolution_memory import LABELS, ROLLBACK, failure_reason, lessons, remember, validate_memory
+from ollama_profile import ContextLimitError
 from project_review import review_project
 from web_research import fetch_page
 
@@ -147,6 +148,8 @@ def plan(state, settings, review, now):
     def eligible(key):
         failure = state["failures"].get(key, {})
         # Repeating the same deterministic search without new input cannot help.
+        if failure.get("context_goal") == hashlib.sha256(goal.encode()).hexdigest():
+            return False
         if failure.get("local_exhausted") and not settings.get("model"):
             return False
         return (key not in state["blocked"] and failure.get("count", 0) < 3
@@ -298,6 +301,9 @@ def cycle(state, settings, root: Path, folder: Path, updates: Path, cancelled, *
             count = state["failures"].get(key, {}).get("count", 0) + 1
             state["failures"][key] = dict(count=count, retry=now + interval * 2 ** (count - 1))
             note = "Задача приостановлена." if count >= 3 else f"Попытка {count} из 3."
+            if isinstance(exc, ContextLimitError):
+                state["failures"][key]["context_goal"] = hashlib.sha256(settings["goal"].strip().encode()).hexdigest()
+                note = "Автоповтор остановлен. Уточни цель или сбрось ошибки."
             if reason == "examples":
                 state["failures"][key]["local_exhausted"] = True
                 if not settings.get("model"):

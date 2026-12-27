@@ -154,6 +154,7 @@ class ImportOrganizationTests(unittest.TestCase):
             "improvement_testing.py": {
                 "windows_sandbox", "ctypes", "ctypes.wintypes",
                 "importlib.machinery", "unittest",
+                "qt_app",  # Import only the authenticated guest copy for the startup probe.
             },
             "plugin_manager.py": {"windows_control"},
             "resource_governor.py": {"psutil", "ctypes"},

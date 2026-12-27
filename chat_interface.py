@@ -9,12 +9,12 @@ import threading
 import tkinter as tk
 from datetime import datetime
 from tkinter import ttk
+from types import SimpleNamespace
 from typing import Any
 
 from ai_router import requires_local, sensitive_text
 from app_configuration import CONFIG_PATH, MAX_CONTEXT_MESSAGES
 from app_helpers import atomic_json_save, extract_openai_content, normalize_url, post_json
-from auto_memory import extract_memory_candidate
 from chat_stream import request_chat, Stopped
 from chat_tools import add_code, ChatToolsMixin
 from cloud_sync import snapshot_digest
@@ -27,12 +27,12 @@ from improvement_delivery import (
     save_improvement_suggestions,
 )
 from intelligent_memory import (
-    add_or_update_memory,
     MEMORY_CONTEXT_END,
     MEMORY_CONTEXT_START,
     select_memory_records,
 )
 from ollama_profile import cloud_model, inference
+from project_memory import remember_chat
 from ui_components import RoundedCard, ScrollCanvas, wheel_steps
 from ui_dialogs import messagebox, simpledialog
 from voice_manager import VOICE_CATALOG
@@ -396,6 +396,17 @@ class ChatInterfaceMixin(ChatToolsMixin):
         self.send_message()
         return "break"
 
+    def _chat_memory_host(self):
+        # Both desktop clients open the same database. Keep their record selection
+        # and conflict rules identical without storing project records in config.json.
+        def save(changes):
+            atomic_json_save(CONFIG_PATH, {**self.config, **changes})
+            self.config.update(changes)
+            self._refresh_memory_list()
+            self._schedule_cloud_sync()
+
+        return SimpleNamespace(config=self.config, store=self.store, save_config=save, notify=self._set_status)
+
     def send_message(self) -> None:
         if self.busy:
             return
@@ -404,6 +415,9 @@ class ChatInterfaceMixin(ChatToolsMixin):
             return
         prompt = self.input_box.get("1.0", "end").strip()
         if not prompt and not self.pending_attachment:
+            return
+        if re.match(r"^/агент(?:\s|$)", prompt, re.I):
+            self._set_status("Открой ИШ в режиме Qt, чтобы выполнить команду агента.")
             return
         if self.pending_attachment:
             filename, file_text = self.pending_attachment
@@ -450,22 +464,11 @@ class ChatInterfaceMixin(ChatToolsMixin):
                 idea_saved = False
         self._schedule_cloud_sync()
         if bool(self.config.get("auto_memory", True)) and not had_attachment and not private:
-            candidate = extract_memory_candidate(prompt)
-            if candidate:
-                memories, metadata, action = add_or_update_memory(
-                    self.config.get("memory", []), self.config.get("memory_metadata", []),
-                    candidate, source="automatic",
-                )
-                if action in {"added", "superseded", "duplicate"}:
-                    self.config["memory"] = memories
-                    self.config["memory_metadata"] = metadata
-                    atomic_json_save(CONFIG_PATH, self.config)
-                    self._refresh_memory_list()
-                    self._schedule_cloud_sync()
-                    status = "Полезный факт сохранён в память"
-                    if action == "superseded":
-                        status = "Новое сведение обновило противоречащую запись памяти"
-                    self._set_status(status)
+            action = remember_chat(self._chat_memory_host(), self.current_chat_id, prompt)
+            if action in {"added", "duplicate", "reactivated"}:
+                self._set_status("Полезный факт сохранён в память")
+            elif action == "superseded":
+                self._set_status("Новое сведение обновило противоречащую запись памяти")
         web_query = self._extract_web_query(prompt) if not (had_attachment or private) else ""
         if web_query and bool(self.config.get("web_search_enabled", True)):
             self._render_current_chat()
