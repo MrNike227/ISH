@@ -9,6 +9,7 @@ deterministic lexical fallback works without Ollama or additional packages.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import math
 import re
@@ -20,7 +21,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from ai_router import sensitive_text
+from chat_stream import open_request
+from ollama_profile import installed
+
 MAX_MEMORIES = 2000
+_SLOT_RULES = 2
 MAX_MEMORY_TEXT = 500
 MAX_EMBEDDING_ITEMS = 120
 MAX_CACHE_BYTES = 5 * 1024 * 1024
@@ -28,6 +34,7 @@ MEMORY_CONTEXT_START = "[[MOYA_MEMORY_CONTEXT_START]]"
 MEMORY_CONTEXT_END = "[[MOYA_MEMORY_CONTEXT_END]]"
 
 _BLOCKED = re.compile(
+    r"\b(?:github_pat_|gh[pousr]_|sb_secret_)\S+|\b(?:mfa\.[\w-]{30,}|[\w-]{20,}\.[\w-]{6,}\.[\w-]{20,})\b|"
     r"парол|password|api[_ -]?key|токен|token|секрет|cvv|cvc|банковск|номер карт|паспорт|"
     r"медицин|диагноз|болезн|лекарств|религи|вероисповед|политическ|ориентац|"
     r"социальн\w* номер|личн\w* код|одноразов\w* код|"
@@ -83,7 +90,9 @@ def normalize_text(value: object) -> str:
 
 
 def contains_sensitive_data(value: object) -> bool:
-    return bool(_BLOCKED.search(str(value or "")))
+    text = str(value or "")
+    return bool(_BLOCKED.search(text) or sensitive_text(text) or
+                MEMORY_CONTEXT_START in text or MEMORY_CONTEXT_END in text)
 
 
 def _tokens(value: str) -> list[str]:
@@ -114,7 +123,7 @@ def _category(text: str) -> str:
     value = text.casefold()
     if re.search(r"\b(сегодня|завтра|временно|на этой неделе|до конца недели|в ближайшие дни|пока что)\b|сейчас (?:работаю|занимаюсь|делаю|готовлю)", value):
         return "Временные задачи"
-    if re.search(r"предпочита|нравится|люблю|не люблю|мне важно|мой стиль", value):
+    if _slot_key(text).startswith("preference:") or re.search(r"предпочита|нравится|люблю|не люблю|мне важно|мой стиль", value):
         return "Предпочтения"
     if re.search(r"проект|приложени|репозитор|разработ|код", value):
         return "Проекты"
@@ -138,6 +147,14 @@ def _slot_key(text: str) -> str:
     value = text.casefold()
     if re.search(r"(?:коротк|кратк|лаконич|подробн|детальн|развернут)", value) and re.search(r"ответ|отвеч", value):
         return "preference:answer_style"
+    if re.search(r"язык ответов|(?:отвечай|отвечать|пиши|общайся) (?:мне |со мной )?(?:на |по-)[а-я]+", value):
+        return "preference:answer_language"
+    if re.search(r"обращайся ко мне на (?:ты|вы)\b", value):
+        return "preference:formality"
+    if re.search(r"(?:мой часовой пояс|моя временная зона)\b", value):
+        return "profile:time_zone"
+    if re.search(r"^(?:пользователь сообщил: )?(?:мой |моя )?(?:видеокарта|графический процессор)\s*(?:[—:=]|это |[a-zа-я]+ [0-9])", value):
+        return "device:gpu"
     if re.search(r"(?:меня зовут|моё имя|мое имя)", value):
         return "profile:name"
     if re.search(r"(?:мой проект называется|проект называется)", value):
@@ -165,14 +182,15 @@ def _new_metadata(text: str, *, source: str = "legacy", now: datetime | None = N
     stamp = _iso(now or _now())
     return {
         "id": uuid.uuid4().hex,
-        "category": _category(text),
-        "importance": _importance(text),
+        "category": "Исправления" if source == "correction" else _category(text),
+        "importance": 5 if source == "correction" else _importance(text),
         "created_at": stamp,
         "updated_at": stamp,
         "expires_at": _expiry(text, now),
         "status": "active",
         "source": str(source)[:20],
         "slot_key": _slot_key(text),
+        "slot_rules": _SLOT_RULES,
         "superseded_by": "",
     }
 
@@ -206,6 +224,13 @@ def normalize_memory_metadata(
         for key in ("id", "category", "created_at", "updated_at", "expires_at", "source", "slot_key", "superseded_by"):
             if isinstance(old.get(key), str) and old.get(key):
                 record[key] = old[key][:100] if key in {"id", "source", "slot_key", "superseded_by"} else old[key][:64] if key in {"created_at", "updated_at", "expires_at"} else old[key][:60]
+        # A fully populated 4.4.3 record can still lack the new conflict
+        # key (e.g. answer language). Upgrade it once, retaining identity and age.
+        if complete and not record["slot_key"] and old.get("slot_rules") != _SLOT_RULES:
+            record["slot_key"] = _slot_key(text)
+            if record["slot_key"].startswith("preference:") and record["source"] != "correction":
+                record["category"] = "Предпочтения"
+        record["slot_rules"] = _SLOT_RULES
         try:
             record["importance"] = max(1, min(5, int(old.get("importance", inferred["importance"]))))
         except (TypeError, ValueError, OverflowError):
@@ -217,7 +242,51 @@ def normalize_memory_metadata(
             record["status"] = "expired"
         clean_memories.append(text)
         clean_metadata.append(record)
+    _resolve_conflicts(clean_metadata)
     return clean_memories, clean_metadata
+
+
+def _resolve_conflicts(details):
+    """Suppress competing values of recognized single-valued attributes on import as well as edit."""
+    winners = {}
+    for entry in details:
+        key = entry["slot_key"]
+        if not key or entry["status"] != "active":
+            continue
+        previous = winners.get(key)
+        if previous is None:
+            winners[key] = entry
+            continue
+        newest, older = entry, previous
+        floor = datetime.min.replace(tzinfo=timezone.utc)
+        if (_parse_time(previous["updated_at"]) or floor) > (_parse_time(entry["updated_at"]) or floor):
+            newest, older = previous, entry
+        winners[key] = newest
+        older.update(status="superseded", superseded_by=newest["id"])
+
+
+def relevance_label(record):
+    """A review cue, never a reason to delete the user's data."""
+    if record["status"] == "superseded":
+        return "Заменено"
+    if record["status"] == "expired":
+        return "Срок истёк"
+    updated = _parse_time(record.get("updated_at"))
+    if not updated or (_now() - updated).days >= 90:
+        return "Проверьте актуальность"
+    return "Актуально"
+
+
+def reaffirm_record(details, index):
+    """Confirm a fact or make an older value current again while preserving its original ID."""
+    record = details[index]
+    now = _iso(_now())
+    slot = record["slot_key"]
+    if slot:
+        for i, other in enumerate(details):
+            if i != index and other["slot_key"] == slot and other["status"] == "active":
+                other.update(status="superseded", superseded_by=record["id"], updated_at=now)
+    record.update(status="active", superseded_by="", updated_at=now)
 
 
 def add_or_update_memory(
@@ -237,9 +306,13 @@ def add_or_update_memory(
     key = clean_text.casefold()
     for index, existing in enumerate(current):
         if existing.casefold() == key:
-            details[index]["updated_at"] = _iso(_now())
+            status = details[index]["status"]
+            reaffirm_record(details, index)
+            details[index]["expires_at"] = _expiry(clean_text)
+            if source == "correction":
+                details[index].update(category="Исправления", source="correction", importance=5)
             details[index]["importance"] = max(int(details[index].get("importance", 3)), _importance(clean_text))
-            return current, details, "duplicate"
+            return current, details, "duplicate" if status == "active" else "reactivated"
     slot = _slot_key(clean_text)
     new_record = _new_metadata(clean_text, source=source)
     if slot:
@@ -273,7 +346,7 @@ def edit_memory_entry(
             return current, details, "duplicate"
     old = details[index]
     slot = _slot_key(clean_text)
-    updated = _new_metadata(clean_text, source="edited")
+    updated = _new_metadata(clean_text, source="correction" if old["source"] == "correction" else "edited")
     updated["id"] = old["id"]
     updated["created_at"] = old["created_at"]
     updated["updated_at"] = _iso(_now())
@@ -310,19 +383,7 @@ def merge_memory_data(
             if new_time >= old_time:
                 merged[key] = (text, dict(record))
     ordered = sorted(merged.values(), key=lambda item: str(item[1].get("created_at", "")))[-MAX_MEMORIES:]
-    # Resolve duplicate active values only for explicit, high-confidence slots.
-    by_slot: dict[str, list[dict[str, Any]]] = {}
-    for _, record in ordered:
-        slot = str(record.get("slot_key", ""))
-        if slot and record.get("status") == "active":
-            by_slot.setdefault(slot, []).append(record)
-    for records in by_slot.values():
-        if len(records) > 1:
-            winner = max(records, key=lambda item: str(item.get("updated_at", "")))
-            for record in records:
-                if record is not winner:
-                    record["status"] = "superseded"
-                    record["superseded_by"] = str(winner.get("id", ""))
+    _resolve_conflicts([entry for _, entry in ordered])
     return [item[0] for item in ordered], [item[1] for item in ordered]
 
 
@@ -384,6 +445,9 @@ def _save_cache(path: Path | None, model: str, vectors: dict[str, list[float]]) 
 def _embed_texts(ollama_url: str, model: str, texts: list[str], timeout: float = 10.0) -> list[list[float]] | None:
     """Get vectors only from a local Ollama server; memory never goes to a remote host."""
     try:
+        if (not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,120}", model)
+                or model.casefold().removesuffix(":latest").endswith((":cloud", "-cloud"))):
+            return None
         parsed = urllib.parse.urlsplit(str(ollama_url or "").strip().rstrip("/"))
         host = (parsed.hostname or "").lower()
         if parsed.scheme not in {"http", "https"} or host not in {"localhost", "127.0.0.1", "::1"}:
@@ -392,11 +456,17 @@ def _embed_texts(ollama_url: str, model: str, texts: list[str], timeout: float =
             return None
         if parsed.port not in {None, 80, 443, 11434}:
             return None
-        base = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
+        # A local /api/embed endpoint can still proxy cloud weights through an
+        # innocently named alias. Check the same endpoint before sharing any text.
+        netloc = parsed.netloc if parsed.port else parsed.netloc + ":11434"
+        base = urllib.parse.urlunsplit((parsed.scheme, netloc, "", "", ""))
+        local_names = installed(base, timeout=3)
+        if model not in local_names and model + ":latest" not in local_names:
+            return None
         url = base + "/api/embed"
         payload = json.dumps({"model": model, "input": texts, "keep_alive": "0"}, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=max(1.0, min(float(timeout), 12.0))) as response:
+        with open_request(request, max(1.0, min(float(timeout), 12.0)), local_only=True) as response:
             data = json.loads(response.read(8 * 1024 * 1024 + 1).decode("utf-8"))
         embeddings = data.get("embeddings") if isinstance(data, dict) else None
         if not isinstance(embeddings, list) or len(embeddings) != len(texts):
@@ -410,7 +480,8 @@ def _embed_texts(ollama_url: str, model: str, texts: list[str], timeout: float =
                 return None
             result.append(values)
         return result
-    except (OSError, ValueError, TypeError, KeyError, urllib.error.URLError):
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, urllib.error.URLError,
+            http.client.HTTPException, RecursionError):
         return None
 
 
@@ -503,6 +574,12 @@ def select_memory_records(
         else:
             score = 0.82 * lexical + 0.12 * importance_score + 0.06 * recency_score
             relevant = lexical > 0
+        # Style and language preferences apply across topics, corrections only to relevant questions.
+        if record.get("slot_key", "").startswith("preference:"):
+            relevant = True
+            score = max(score, .35 + .10 * recency_score)
+        elif record["source"] == "correction" and relevant:
+            score += .15
         if relevant or not query.strip():
             ranked.append((score, text, record))
     if not ranked:
@@ -511,7 +588,7 @@ def select_memory_records(
             (0.12 * max(1, min(5, int(record.get("importance", 3)))) / 5 + 0.06 * math.exp(
                 -max(0.0, (now - (_parse_time(record.get("updated_at")) or now)).total_seconds()) / (120 * 86400)
             ), text, record)
-            for text, record, _ in active
+            for text, record, _ in active if record["source"] != "correction"
         ]
     ranked.sort(key=lambda item: item[0], reverse=True)
 

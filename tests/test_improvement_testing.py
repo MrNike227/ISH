@@ -49,6 +49,7 @@ class ImprovementTestingTests(unittest.TestCase):
             f"--- a/sample.py\n+++ b/sample.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = {value}",
         )
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_passed_proposal_runs_in_copy_and_preserves_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "project"; root.mkdir(); self.make_project(root)
@@ -59,6 +60,7 @@ class ImprovementTestingTests(unittest.TestCase):
             self.assertTrue((bundle / "test_report.json").is_file())
             self.assertEqual(json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))["test"]["status"], "passed")
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_failed_proposal_is_reported_without_source_changes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "project"; root.mkdir(); self.make_project(root)
@@ -98,6 +100,7 @@ class ImprovementTestingTests(unittest.TestCase):
             self.assertFalse(result["passed"])
             self.assertFalse(result["sandboxed"])
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_source_hash_accepts_crlf_line_endings(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "project"; root.mkdir(); self.make_project(root)
@@ -132,6 +135,7 @@ class ImprovementTestingTests(unittest.TestCase):
             with self.assertRaisesRegex(ProposalTestError, "diff не соответствует"):
                 test_change_bundle(bundle, root)
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_empty_test_suite_is_not_reported_as_passed(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "project"; root.mkdir(); self.make_project(root)
@@ -206,6 +210,7 @@ class ImprovementTestingTests(unittest.TestCase):
             patch,
         )
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_multi_file_bundle_runs_new_test_with_feature_change(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "project"

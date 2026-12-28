@@ -7,6 +7,15 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE
 );
+CREATE TABLE IF NOT EXISTS conversation_projects (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS project_chats ON conversation_projects(project_id);
+CREATE TABLE IF NOT EXISTS project_memory (
+    project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    records TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS materials (
     id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     type TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, changed TEXT DEFAULT CURRENT_TIMESTAMP

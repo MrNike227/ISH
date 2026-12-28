@@ -55,6 +55,7 @@ class BotRuntimeTests(unittest.TestCase):
         self.addCleanup(self.runner.stop)
         return worker
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_round_trip_with_child_process(self):
         def receive(event):
             self.events.append(event)
@@ -106,6 +107,7 @@ print('ISH_EVENT {{"type":"offline"}}')
         self.assertEqual(self.events, [READY, status, failed, OFFLINE, READY, ASK])
         self.assertEqual(self.log, ["Запускаю bot.py…"])
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_wrong_application_kills_process_and_refuses_messages(self):
         wrong = dict(READY, application_id="1" * 18)
         worker = self.start_child(f"import time\nprint({frame(wrong)!r})\ntime.sleep(30)\n")
@@ -157,6 +159,7 @@ print('ISH_EVENT {{"type":"offline"}}')
             self.launch()
         self.assertEqual(self.events, [READY, OFFLINE])
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_full_pipe_cannot_block_sender_or_stop(self):
         online = threading.Event()
         self.runner.emit = lambda event: online.set()

@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-echo Building ISH 4.4.3 onedir Windows application...
+echo Building ISH 4.4.4 onedir Windows application...
 
 if defined MOYA_BUILD_PYTHON (
   set "PY=%MOYA_BUILD_PYTHON%"
@@ -59,6 +59,12 @@ if errorlevel 1 goto failed
   --add-data "app_icon_16.png;." ^
   --add-data "main.py;source_project" ^
   --add-data "qt_*.py;source_project" ^
+  --add-data "agent_workflow.py;source_project" ^
+  --add-data "evaluation_center.py;source_project" ^
+  --add-data "history_search.py;source_project" ^
+  --add-data "project_memory.py;source_project" ^
+  --add-data "startup_probe.py;source_project" ^
+  --add-data "development_context.py;source_project" ^
   --add-data "workshop_service.py;source_project" ^
   --add-data "shared_knowledge.py;source_project" ^
   --add-data "conversation_store.py;source_project" ^
@@ -160,16 +166,8 @@ if errorlevel 1 goto failed
   --add-data "SHARED_KNOWLEDGE_SETUP_RU.md;source_project" ^
   --add-data "GOOGLE_DRIVE_SETUP_RU.md;source_project" ^
   --add-data "CHANGELOG_RU.md;source_project" ^
-  --add-data "PLAN_4.3.4_RU.md;source_project" ^
-  --add-data "PLAN_4.3.5_RU.md;source_project" ^
-  --add-data "PLAN_4.3.6_RU.md;source_project" ^
-  --add-data "PLAN_4.3.7_RU.md;source_project" ^
-  --add-data "PLAN_4.3.8_RU.md;source_project" ^
-  --add-data "PLAN_4.3.9_RU.md;source_project" ^
-  --add-data "PLAN_4.4.0_RU.md;source_project" ^
-  --add-data "PLAN_4.4.1_RU.md;source_project" ^
-  --add-data "PLAN_4.4.2_RU.md;source_project" ^
-  --add-data "PLAN_4.4.3_RU.md;source_project" ^
+  --add-data "PLAN_4.*_RU.md;source_project" ^
+  --hidden-import=PySide6.QtTest --hidden-import=unittest.mock ^
   --add-data "licenses\APACHE-2.0.txt;source_project\licenses" ^
   --add-data "LICENSE.txt;source_project" ^
   --add-data "THIRD_PARTY_NOTICES.md;source_project" ^
@@ -213,9 +211,9 @@ if errorlevel 1 goto dependency_failed
 if errorlevel 1 goto crypto_bundle_failed
 %PY% -c "import shutil; shutil.copy2('TEST_WINDOWS10.ps1', 'dist/ISH/TEST_WINDOWS10.ps1')"
 if errorlevel 1 goto failed
-%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.4.3
+%PY% package_onedir.py --dist-dir "dist\ISH" --output "dist\ISH.zip" --version 4.4.4
 if errorlevel 1 goto failed
-%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.4.3')"
+%PY% -c "from updater_helper import validate_app_directory; validate_app_directory('dist/ISH', '4.4.4')"
 if errorlevel 1 goto failed
 
 echo.

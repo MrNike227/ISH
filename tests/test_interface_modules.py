@@ -185,6 +185,7 @@ class InterfaceModuleTests(unittest.TestCase):
         app_runtime.bind_main_globals({"NESTED_REQUIRED_VALUE": 7}, module)
         self.assertEqual(module.Feature().read(), [7])
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_feature_modules_can_be_imported_without_importing_main(self):
         module_names = (
             "app_initialization_interface", "app_lifecycle_interface",
@@ -796,9 +797,9 @@ class InterfaceModuleTests(unittest.TestCase):
                 self.assertNotIn("from tkinter import messagebox", source)
                 self.assertNotIn("from tkinter import simpledialog", source)
         version = (root / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(4, 4, 3, 0)", version)
-        self.assertIn("prodvers=(4, 4, 3, 0)", version)
-        self.assertIn("APP_VERSION = \"4.4.3\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
+        self.assertIn("filevers=(4, 4, 4, 0)", version)
+        self.assertIn("prodvers=(4, 4, 4, 0)", version)
+        self.assertIn("APP_VERSION = \"4.4.4\"", (root / "app_configuration.py").read_text(encoding="utf-8"))
 
     def test_assistant_name_fallbacks_use_ish(self):
         settings = Path(settings_interface.__file__).read_text(encoding="utf-8")

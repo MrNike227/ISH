@@ -277,6 +277,11 @@ class Store:
                 (branch, cid),
             )
             db.execute(
+                "INSERT INTO conversation_projects(conversation_id,project_id) "
+                "SELECT ?,project_id FROM conversation_projects WHERE conversation_id=?",
+                (branch, cid),
+            )
+            db.execute(
                 "INSERT INTO messages(conversation_id,role,content,source,created_at,sync_id) "
                 "SELECT ?,role,content,source,created_at,lower(hex(randomblob(16))) FROM messages "
                 "WHERE conversation_id=? AND id<? ORDER BY id", (branch, cid, message_id),

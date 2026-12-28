@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from typing import Any, Callable
 
 from improvement_delivery import _is_test_module_path, _safe_relative_path, _write_text_atomic
 from self_improvement import split_multi_file_unified_diff, apply_multi_file_unified_diff
+from startup_probe import GUEST_MODE, compare_startups, launch_guest_probe
 from temporary_storage import get_temp_directory
 from windows_sandbox import _is_reparse_point
 
@@ -94,8 +96,9 @@ def _prepare_guest_runner(readonly_root: Path) -> Path:
     return runner / executable.name
 
 
-def _guest_script(timeout_seconds: int) -> str:
-    timeout_ms = max(30_000, min(int(timeout_seconds), 600)) * 1000
+def _guest_script(timeout_seconds: int, *, measure_startup=False) -> str:
+    timeout_ms = max(30, min(int(timeout_seconds), 600)) * 1000
+    probe = "tests" if measure_startup else ""
     return rf"""$ErrorActionPreference = 'Stop'
 $root = 'C:\MoyaTest\ReadOnly'
 $result = 'C:\MoyaTest\Result'
@@ -122,6 +125,7 @@ try {{
     $psi.EnvironmentVariables['LOCALAPPDATA'] = 'C:\MoyaTemp\LocalAppData'
     $psi.EnvironmentVariables['PYTHONDONTWRITEBYTECODE'] = '1'
     $psi.EnvironmentVariables['MOYA_WINDOWS_SANDBOX'] = '1'
+    $psi.EnvironmentVariables['{GUEST_MODE}'] = '{probe}'
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $psi
     if (-not $process.Start()) {{ throw 'Не удалось запустить тестовый EXE в песочнице.' }}
@@ -157,7 +161,13 @@ $report = [ordered]@{{
     tests_run = if ($null -ne $testData) {{ [int]$testData.tests_run }} else {{ 0 }}
     failures = if ($null -ne $testData) {{ [int]$testData.failures }} else {{ 0 }}
     errors = if ($null -ne $testData) {{ [int]$testData.errors }} else {{ 0 }}
+    skipped = [int]$testData.skipped
+    requires_python_cli = [int]$testData.requires_python_cli
     timings = @($testData.timings)
+    successful_ids = @($testData.successful_ids)
+    ids_complete = [bool]$testData.ids_complete
+    failed_tests = @($testData.failed_tests)
+    startup = $testData.startup
     tests_exit_code = $exitCode
     stdout = if ($null -ne $testData) {{ [string]$testData.stdout }} else {{ '' }}
     stderr = if ($null -ne $testData) {{ [string]$testData.stderr }} else {{ '' }}
@@ -176,6 +186,7 @@ def _run_windows_sandbox(
     writable_root: Path,
     *,
     timeout_seconds: int,
+    measure_startup: bool = False,
 ) -> dict[str, Any]:
     """Launch the real Windows Sandbox. There is deliberately no local fallback."""
     from windows_sandbox import (
@@ -192,7 +203,7 @@ def _run_windows_sandbox(
             + str(status.get("reason") or "Установи и включи Windows Sandbox.")
         )
     runner = _prepare_guest_runner(readonly_root)
-    (readonly_root / "run_tests.ps1").write_text(_guest_script(timeout_seconds), encoding="utf-8")
+    (readonly_root / "run_tests.ps1").write_text(_guest_script(timeout_seconds, measure_startup=measure_startup), encoding="utf-8-sig")
     config = readonly_root.parent / "ISH_Tests.wsb"
     create_sandbox_config(readonly_root, writable_root, config, memory_mb=4096)
     try:
@@ -229,21 +240,105 @@ def _run_windows_sandbox(
     return report
 
 
+_TEST_ID = re.compile(r"[\w.]{1,250}")
+_MAX_TESTS = 1800
+
+
+def _failed_tests(entries):
+    if not isinstance(entries, list):
+        return []
+    result = []
+    for item in entries[:40]:
+        if (isinstance(item, dict) and isinstance(item.get("name"), str)
+                and _TEST_ID.fullmatch(item["name"]) and isinstance(item.get("reason"), str)
+                and re.fullmatch(r"[a-zA-Z]{1,64}", item["reason"])):
+            result.append({"name": item["name"], "reason": item["reason"]})
+    return result
+
+
+def _skip_counts(result):
+    # Report only fixed categories. Never copy arbitrary skip reasons into the summary.
+    count = result.get("skipped", 0)
+    cli = result.get("requires_python_cli", 0)
+    if type(count) is not int or type(cli) is not int or not 0 <= cli <= count:
+        raise ProposalTestError("Неверное количество пропущенных тестов в отчёте.")
+    summary = f"Пропущено проверок {count}." if count else ""
+    if cli:
+        summary += f" Для {cli} нужен интерпретатор Python с командной строкой. Их выполняет Windows CI."
+    return dict(skipped=count, requires_python_cli=cli, skip_summary=summary)
+
+
+def compare_successful_tests(before, after):
+    """IDs complement the method fingerprints used exclusively for timing comparisons."""
+    def ids(report):
+        rows = report.get("successful_ids")
+        if (report.get("ids_complete") is True and isinstance(rows, list) and len(rows) <= _MAX_TESTS
+                and all(isinstance(item, str) and _TEST_ID.fullmatch(item) for item in rows)
+                and len(set(rows)) == len(rows)):
+            return set(rows)
+        return None
+
+    old, new = ids(before), ids(after)
+    if old is None or new is None:
+        return {"available": False, "summary": "Полный список успешных проверок недоступен."}
+    missing, added = sorted(old - new), sorted(new - old)
+    return {
+        "available": True, "baseline_success": len(old), "retained": len(old & new),
+        "missing": missing, "added": added,
+        "summary": (f"Сохранено успешных тестов {len(old & new)} из {len(old)}. "
+                    f"Новых успешных {len(added)}, потеряно {len(missing)}."),
+    }
+
+
 class TimedTestResult(unittest.TextTestResult):
     """Time individual successful tests, excluding discovery and VM startup."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.timings = []
+        self.successful_ids = []
+        self.ids_complete = True
+        self.failed_tests = []
+        self.skipped_cases = 0
+        self.current_case = None
+
+    def addSkip(self, test, reason):
+        # A skipped subtest or class fixture does not correspond to a call to startTest.
+        if test is self.current_case:
+            self.skipped_cases += 1
+        super().addSkip(test, reason)
+
+    def totals(self):
+        return dict(tests_run=self.testsRun - self.skipped_cases, skipped=len(self.skipped),
+                    requires_python_cli=sum(reason == "Requires Python CLI" for _, reason in self.skipped))
+
+
+    def _record_failure(self, test, err):
+        if len(self.failed_tests) < 40:
+            self.failed_tests.extend(_failed_tests([dict(name=test.id(), reason=err[0].__name__)]))
+
+    def addError(self, test, err):
+        self._record_failure(test, err)
+        super().addError(test, err)
+
+    def addFailure(self, test, err):
+        self._record_failure(test, err)
+        super().addFailure(test, err)
 
     def startTest(self, test):
+        self.current_case = test
         super().startTest(test)
         self.started_ns = time.perf_counter_ns()
 
     def addSuccess(self, test):
         elapsed = time.perf_counter_ns() - self.started_ns
         super().addSuccess(test)
-        if len(self.timings) >= 1800:
+        name = test.id()
+        if len(self.successful_ids) < _MAX_TESTS and _TEST_ID.fullmatch(name):
+            self.successful_ids.append(name)
+        else:
+            self.ids_complete = False
+        if len(self.timings) >= _MAX_TESTS:
             return
         try:
             method = getattr(test, test._testMethodName)
@@ -284,6 +379,7 @@ def test_change_bundle(
     *,
     timeout_seconds: int = 600,
     compare_performance: bool = True,
+    measure_startup: bool = False,
     cancelled: Callable[[], bool] | None = None,
     sandbox_executor: Callable[[Path, Path, int], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -291,6 +387,8 @@ def test_change_bundle(
 
     New Python test files are supported. Production callers never execute generated code on the host.
     """
+    if measure_startup:
+        compare_performance = True
     bundle_input = Path(bundle_dir).expanduser()
     source_input = Path(source_root).expanduser()
     if _path_has_reparse_component(bundle_input) or _path_has_reparse_component(source_input):
@@ -451,6 +549,8 @@ def test_change_bundle(
     report: dict[str, Any] = {
         "schema": 1, "tested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "passed": False, "checked_files": len(checked), "tests_exit_code": None,
+        "patch_sha256": _sha256(patch_bytes),
+        "checked_hashes": {item["path"]: [item["base_sha256"], item["sha256"]] for item in entries},
         "tests_run": 0, "failures": 0, "errors": 0, "stdout": "", "stderr": "",
         "error": "", "sandboxed": False, "sandbox": "Windows Sandbox",
     }
@@ -464,7 +564,8 @@ def test_change_bundle(
             results = directory / "results"
             results.mkdir(parents=True)
             if sandbox_executor is None:
-                result = _run_windows_sandbox(readonly, results, timeout_seconds=timeout_seconds)
+                result = _run_windows_sandbox(readonly, results, timeout_seconds=timeout_seconds,
+                                              measure_startup=measure_startup)
             else:
                 result = sandbox_executor(readonly / "Project", results, timeout_seconds)
             if not isinstance(result, dict):
@@ -485,6 +586,7 @@ def test_change_bundle(
                 time.sleep(3)
             report["baseline"] = {key: before.get(key) for key in
                                   ("passed", "tests_run", "errors", "failures", "tests_exit_code", "error")}
+            report["baseline"].update(_skip_counts(before))
         for relative, _old, updated, _old_text in checked:
             destination = project_copy / Path(*relative.parts)
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -493,6 +595,11 @@ def test_change_bundle(
         sandbox_report = run_copy(workspace)
         if compare_performance:
             report["performance"] = compare_timings(before, sandbox_report)
+            report["regression"] = compare_successful_tests(before, sandbox_report)
+            if measure_startup:
+                report["startup"] = compare_startups(before, sandbox_report)
+        report["failed_tests"] = _failed_tests(sandbox_report.get("failed_tests"))
+        report.update(_skip_counts(sandbox_report))
         report.update(
             passed=bool(sandbox_report.get("passed")),
             tests_exit_code=sandbox_report.get("tests_exit_code"),
@@ -517,6 +624,12 @@ def test_change_bundle(
             and report["errors"] == 0
             and (sandbox_executor is not None or report["sandboxed"] is True)
         )
+        if measure_startup and not report["startup"]["available"]:
+            report["passed"] = False
+            report["error"] = report["error"] or report["startup"]["summary"]
+        if report.get("regression", {}).get("missing"):
+            report["passed"] = False
+            report["error"] = report["error"] or report["regression"]["summary"]
         if not report["tests_run"] and not report["error"]:
             report["error"] = "В копии проекта не найдено ни одного unit-теста."
         if sandbox_report.get("workspace_must_be_kept"):
@@ -524,6 +637,8 @@ def test_change_bundle(
             report["workspace_path"] = str(workspace)
         elif sandbox_executor is None:
             time.sleep(3)
+    except InterruptedError:
+        raise
     except subprocess.TimeoutExpired as exc:
         report["error"] = f"Превышено время выполнения тестов ({exc.timeout} секунд)."
         report["stdout"] = str(exc.stdout or "")[-12000:]
@@ -657,6 +772,34 @@ def _is_windows_sandbox_guest() -> bool:
     return bool(current_sid and guest_sid and current_sid == guest_sid)
 
 
+def _probe_child(root, output_path):
+    """Only callable in the authenticated guest, from a dedicated short-lived process."""
+    if not _is_windows_sandbox_guest() or os.environ.get(GUEST_MODE) != "child":
+        return 3
+    import qt_app
+
+    if Path(qt_app.__file__).resolve() != root / "qt_app.py":
+        return 2  # Do not accidentally compare the two identical frozen runtimes.
+    sample = {}
+
+    def first_window(app, window):
+        try:
+            app.processEvents()
+            if window.isVisible():
+                sample.update(qt_app._startup.stages)
+        finally:
+            window.close()
+
+    # run_qt uses the production constructor and style with network and plugins disabled.
+    # Do not enter the normal smoke suite, which also spawns a multiprocessing worker.
+    qt_app._smoke = first_window
+    qt_app.run_qt(smoke=True)
+    if not sample:
+        return 2
+    output_path.write_text(json.dumps(sample), encoding="utf-8")
+    return 0
+
+
 def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) -> int:
     """Entry point used by the frozen EXE guest runner to test source files from the mapped project."""
     import importlib.machinery
@@ -675,6 +818,9 @@ def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) ->
     original_meta_path = list(sys.meta_path)
     original_path = list(sys.path)
     try:
+        mode = os.environ.get(GUEST_MODE)
+        if mode == "tests":
+            result_data["startup"] = launch_guest_probe(root)
         os.chdir(root)
         sys.path.insert(0, str(root))
         # Prefer proposed source files over the modules frozen into the EXE.
@@ -688,13 +834,18 @@ def run_proposal_tests_cli(project_root: str | Path, result_path: str | Path) ->
         }
         for module_name in project_modules:
             sys.modules.pop(module_name, None)
+        if mode == "child":
+            return _probe_child(root, output_path)
         loader = unittest.TestLoader()
         suite = loader.discover(str(root / "tests"), pattern="test_*.py")
         test_result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=TimedTestResult).run(suite)
         result_data.update(
-            passed=test_result.wasSuccessful() and test_result.testsRun > 0,
-            tests_run=test_result.testsRun,
+            passed=test_result.wasSuccessful() and bool(test_result.successful_ids),
+            **test_result.totals(),
             timings=test_result.timings,
+            successful_ids=test_result.successful_ids,
+            ids_complete=test_result.ids_complete,
+            failed_tests=test_result.failed_tests,
             failures=len(test_result.failures),
             errors=len(test_result.errors),
             stdout=stream.getvalue()[-12000:],

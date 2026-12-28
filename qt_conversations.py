@@ -3,17 +3,19 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections import deque
 from contextlib import closing
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListView, QPushButton, QStyledItemDelegate, QStyle, QVBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QListView, QListWidget, QPushButton, QSizePolicy, QStyledItemDelegate, QStyle, QVBoxLayout,
 )
 
 from conversation_store import Store, pretty_time
+from history_search import LIMIT, protected_text, search_history, still_available
 
 
 class HistoryReader(Store):
@@ -111,6 +113,7 @@ class ConversationSidebar(QFrame):
     opened = Signal(str)
     created = Signal(bool)
     menu_requested = Signal(str)
+    history_requested = Signal()
 
     def __init__(self, window):
         super().__init__()
@@ -133,6 +136,10 @@ class ConversationSidebar(QFrame):
         self.search.setPlaceholderText("Поиск в чатах")
         self.search.setClearButtonEnabled(True)
         layout.addWidget(self.search)
+        history = QPushButton("Поиск по смыслу")
+        history.setToolTip("Искать по сообщениям в сохранённых диалогах (Ctrl+Shift+F)")
+        history.clicked.connect(self.history_requested)
+        layout.addWidget(history)
         self.folders = QComboBox()
         self.folders.addItem("Все папки", "")
         self.folders.currentIndexChanged.connect(self._apply_filter)
@@ -226,3 +233,172 @@ class ConversationSidebar(QFrame):
         self.model.replace([r for r in self.rows if r["folder"] == folder] if folder else self.rows)
         self.count.setText(str(self.model.rowCount()))
         self.select(self.current_id)
+
+
+class HistoryDialog(QDialog):
+    """Search only after an explicit request. Workers own SQL and local embedding calls."""
+
+    selected = Signal(object)
+
+    def __init__(self, parent, host, project, query=""):
+        super().__init__(parent)
+        self.host = host
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowTitle("Поиск по смыслу")
+        self.resize(730, 480)
+        self.stop = None
+        self.task = None
+        self.counts = deque(maxlen=1)
+        self.timer = QTimer(self, interval=300)
+        self.timer.timeout.connect(self._progress)
+        self.finished.connect(self.cancel)
+        layout = QVBoxLayout(self)
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel("Область поиска"))
+        self.scope = QComboBox()
+        self.scope.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.scope.addItem("Диалоги без проекта", None)
+        for row in host.store.workspace.projects():
+            self.scope.addItem("Проект · " + row["title"], row["id"])
+        self.scope.addItem("Все доступные диалоги", "all")
+        if project is not None:
+            self.scope.setCurrentIndex(self.scope.findData(project))
+        heading.addWidget(self.scope, 1)
+        layout.addLayout(heading)
+        note = QLabel("Только локальный поиск. Временные и исключённые диалоги, вложения "
+                      "и сообщения с распознанными секретами пропускаются.")
+        note.setWordWrap(True)
+        note.setProperty("role", "muted")
+        layout.addWidget(note)
+        form = QHBoxLayout()
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("Что мы обсуждали?")
+        self.query.setMaxLength(300)
+        self.query.setText(query)
+        self.query.setClearButtonEnabled(True)
+        self.query.returnPressed.connect(self.start)
+        form.addWidget(self.query, 1)
+        self.run = QPushButton("Найти")
+        self.run.setAutoDefault(False)
+        self.run.clicked.connect(self.start)
+        self.run.setProperty("role", "primary")
+        form.addWidget(self.run)
+        layout.addLayout(form)
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.matches = QListWidget()
+        self.matches.setWordWrap(True)
+        self.matches.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.matches.setSpacing(4)
+        self.matches.itemActivated.connect(self._show_result)
+        layout.addWidget(self.matches, 1)
+        footer = QHBoxLayout()
+        back = QPushButton("Закрыть")
+        back.setAutoDefault(False)
+        back.clicked.connect(self.reject)
+        footer.addWidget(back)
+        footer.addStretch()
+        self.jump = QPushButton("Показать сообщение")
+        self.jump.setAutoDefault(False)
+        self.jump.clicked.connect(self._show_result)
+        self.jump.setEnabled(False)
+        footer.addWidget(self.jump)
+        layout.addLayout(footer)
+        self.scope.currentIndexChanged.connect(self._reset)
+        self.query.textChanged.connect(self._reset)
+        self.query.setFocus()
+
+    def cancel(self):
+        if self.stop is not None:
+            self.stop.set()
+            self.task.cancel()
+            self._busy(False)
+
+    def _reset(self):
+        self.cancel()
+        self.matches.clear()
+        self.jump.setEnabled(False)
+        self.status.clear()
+
+    def _busy(self, active):
+        self.run.setText("Остановить" if active else "Найти")
+        self.query.setEnabled(not active)
+        self.scope.setEnabled(not active)
+        if active:
+            self.timer.start()
+        else:
+            self.stop = self.task = None
+            self.timer.stop()
+
+    def _progress(self):
+        if self.counts:
+            self.status.setText(f"Поиск по истории · просмотрено сообщений {self.counts[-1]}")
+
+    def start(self):
+        if self.stop is not None:
+            self.cancel()
+            self.status.setText("Поиск остановлен.")
+            return
+        self._reset()
+        query = self.query.text().strip()
+        if not query or protected_text(query):
+            self.status.setText("Введите запрос без личных данных и ключей.")
+            return
+        path = self.host.store.path
+        cfg = self.host.config
+        project = self.scope.currentData()
+        pressure = getattr(getattr(self.host, "resource_governor", None), "last_snapshot", None)
+        settings = dict(
+            enabled=cfg.get("memory_semantic_enabled", True),
+            pressure=getattr(pressure, "system_pressure", False) is True,
+            model=cfg.get("memory_embedding_model", "nomic-embed-text"),
+            base=cfg.get("ollama_url", ""),
+            project=project, all_projects=project == "all",
+        )
+        self.status.setText("Ищу в сохранённых сообщениях…")
+        self._busy(True)
+        counts = self.counts = deque(maxlen=1)
+        stop = self.stop = threading.Event()
+
+        def done(result):
+            if stop.is_set():
+                return
+            self._busy(False)
+            mode = "Смысловой поиск" if result.semantic else "Поиск по словам"
+            text = f"{mode} · проверено сообщений {result.scanned} · показано {len(result.hits)}"
+            if len(result.hits) == LIMIT:
+                text += " лучших совпадений"
+            if not result.hits:
+                text = f"Совпадений нет. Проверено сообщений {result.scanned}."
+            self.status.setText(" ".join((result.reason, text)).strip())
+            for hit in result.hits:
+                title = "  ·  ".join(filter(None, (hit.title, hit.project, hit.author, pretty_time(hit.timestamp))))
+                self.matches.addItem(title + "\n" + hit.excerpt)
+                self.matches.item(self.matches.count() - 1).setData(Qt.UserRole, hit)
+            if result.hits:
+                self.matches.setCurrentRow(0)
+                self.jump.setEnabled(True)
+                self.matches.setFocus()
+
+        def failed(_):
+            if not stop.is_set():
+                self._busy(False)
+                self.status.setText("Не удалось прочитать историю. Повторите поиск.")
+
+        self.task = self.host.tasks.submit("Поиск по смыслу", lambda: search_history(
+            path, query, stop, progress=counts.append, **settings), done, failed)
+
+    def _show_result(self):
+        item = self.matches.currentItem()
+        if item is None:
+            return
+        hit = item.data(Qt.UserRole)
+        project = self.scope.currentData()
+        if not still_available(self.host.store.db, hit, project, project == "all"):
+            self._reset()
+            self.status.setText("Сообщение больше недоступно. Повторите поиск.")
+            return
+        self.selected.emit(hit)
+        self.accept()

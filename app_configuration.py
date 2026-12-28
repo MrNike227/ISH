@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "ISH"
-APP_VERSION = "4.4.3"
+APP_VERSION = "4.4.4"
 MAX_CONTEXT_MESSAGES = 32
 MAX_ATTACHMENT_CHARS = 40_000
 
@@ -105,6 +105,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "resource_profile": "custom",
     "auto_game_mode": False,
     "model_idle_minutes": 2,
+    "development_context_limit": 12288,
     "smart_routing_preference": "balanced",
     "allow_sensitive_cloud_fallback": False,
     "online_url": "https://api.openai.com/v1/chat/completions",
@@ -179,6 +180,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 
 _INTEGER_LIMITS = {
+    "development_context_limit": (4096, 16384),
     "font_size": (10, 16), "model_idle_minutes": (0, 120),
     "backup_retention_count": (3, 30), "backup_cloud_retention_count": (3, 30),
     "backup_supabase_retention_count": (3, 30),
@@ -205,6 +207,8 @@ def normalize_config(config: dict[str, Any]) -> None:
             if key in _INTEGER_LIMITS:
                 low, high = _INTEGER_LIMITS[key]
                 number = max(low, min(high, number))
+            if key == "development_context_limit" and number not in (4096, 8192, 12288, 16384):
+                number = default
             config[key] = number
         elif isinstance(default, str) and not isinstance(value, str):
             config[key] = default

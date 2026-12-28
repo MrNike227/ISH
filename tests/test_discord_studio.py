@@ -118,6 +118,7 @@ class DiscordProjectTests(unittest.TestCase):
                     self.assertIn("ready [скрыто]", self.log)
         self.assertIsNone(self.runner.process)
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_real_child_can_be_stopped_and_never_uses_discord(self):
         ready = threading.Event()
         self.bot.save("demo.py", "import time\nprint('READY', flush=True)\ntime.sleep(30)\n", None)
@@ -267,6 +268,7 @@ class DiscordUITests(unittest.TestCase):
         other.send.assert_not_called()
         self.assertNotIn("old reply", view.chat.get("1.0", "end"))
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_end_to_end_local_child_to_ollama_and_back_with_no_network(self):
         view = self.view
         before = view.project.read("bot.py")

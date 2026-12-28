@@ -238,6 +238,7 @@ class BackgroundDeveloperTests(unittest.TestCase):
             self.assertIn("Тесты не прошли", lessons[0])
             self.assertIn("Нарушен контракт API", lessons[0])
 
+    @unittest.skipIf(getattr(sys, "frozen", False), "Requires Python CLI")
     def test_background_developer_generates_feature_and_matching_test_together(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "project"

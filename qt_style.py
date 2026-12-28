@@ -1,8 +1,55 @@
 """One palette for native controls, popups, editors and model/view delegates."""
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
+from PySide6.QtWidgets import QComboBox, QWidget
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 
 
+class ComboPopups(QObject):
+    """Fit the transient list to the owner, even in a small, unmaximized window."""
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Show and isinstance(obj, QWidget)
+                and obj.windowType() == Qt.Popup and isinstance(obj.parentWidget(), QComboBox)):
+            combo = obj.parentWidget()
+            self.fit(combo, obj)
+            # Some platforms finalize native popup placement during show().
+            QTimer.singleShot(0, obj, lambda: self.fit(combo, obj) if obj.isVisible() else None)
+        return False
+
+    @staticmethod
+    def fit(combo, popup):
+        owner = combo.window()
+        bounds = QRect(owner.mapToGlobal(QPoint()), owner.size())
+        screen = combo.screen()
+        if screen is not None:
+            bounds = bounds.intersected(screen.availableGeometry())
+        bounds.adjust(4, 4, -4, -4)
+        if bounds.isEmpty():
+            return
+        view = combo.view()
+        anchor = QRect(combo.mapToGlobal(QPoint()), combo.size())
+        row = max(1, view.sizeHintForRow(max(0, combo.currentIndex())))
+        frame = max(2, popup.height() - view.viewport().height())
+        desired = min(popup.height(), row * min(9, combo.maxVisibleItems()) + frame)
+        above = anchor.top() - bounds.top()
+        below = bounds.bottom() - anchor.bottom()
+        down = below >= desired or below >= above
+        height = min(desired, below if down else above, bounds.height())
+        if height > frame + row:
+            height -= (height - frame) % row
+        width = min(max(combo.width(), popup.width()), bounds.width())
+        x = max(bounds.left(), min(anchor.x(), bounds.right() + 1 - width))
+        y = anchor.bottom() + 1 if down else anchor.top() - height
+        y = max(bounds.top(), min(y, bounds.bottom() + 1 - height))
+        popup.setGeometry(x, y, width, max(1, height))
+        if view.currentIndex().isValid():
+            view.scrollTo(view.currentIndex())
+
+
 def apply_style(app, config):
+    if not hasattr(app, "_ish_combo_popups"):
+        app._ish_combo_popups = ComboPopups(app)
+        app.installEventFilter(app._ish_combo_popups)
     dark = config.get("theme") != "Светлая"
     bg, panel, field, edge, fg, quiet, hover, selected, accent = (
         ("#101319", "#191e29", "#111620", "#303849", "#edf1fa", "#a4b0c6", "#2a3346", "#342c50", "#c5afff")
@@ -53,6 +100,7 @@ def apply_style(app, config):
         QCheckBox::indicator:unchecked {{ border: 1px solid {quiet}; border-radius: 3px; background: {field}; }}
         QCheckBox::indicator:unchecked:hover {{ border-color: {accent}; }}
         QCheckBox::indicator {{ width: 15px; height: 15px; }}
+        QComboBox {{ combobox-popup: 0; }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QTextEdit, QPlainTextEdit,
         QAbstractItemView {{ background: {field}; border: 1px solid {edge}; border-radius: 6px; padding: 5px; }}
         QLineEdit:focus, QComboBox:focus, QTextEdit:focus, QPlainTextEdit:focus,

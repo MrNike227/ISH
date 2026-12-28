@@ -178,9 +178,11 @@ class ProgressPage(QWidget):
             self._line("Ошибка. Подробности в сообщении ниже.")
         elif isinstance(result, dict):
             if "sandbox" in self.rows:
-                if result.get("tests_passed", result.get("passed")) is False:
+                if (self.rows["sandbox"].text(1) != "Не запускался"
+                        and result.get("tests_passed", result.get("passed")) is False):
                     self._state("sandbox", "Не пройдено")
-                if result.get("review_approved") is False and "reviewer" in self.rows:
+                if (result.get("review_approved") is False and "reviewer" in self.rows
+                        and self.rows["reviewer"].text(1) != "Не запускался"):
                     self._state("reviewer", "Отклонено")
             message = result.get("message") or ("Проверка пройдена." if result.get("passed")
                                                 else "Проверка не пройдена.")

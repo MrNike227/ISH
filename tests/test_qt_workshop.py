@@ -126,7 +126,7 @@ class WorkshopServiceTests(TemporaryProject):
         self.assertEqual(changes[self.path.name], "VALUE = 2\n")
         self.assertEqual(self.path.read_bytes(), b"VALUE = 1\n")
         self.assertFalse((self.project / test).exists())
-        with self.assertRaisesRegex(ValueError, "Draft PR"):
+        with self.assertRaisesRegex(ValueError, "Sandbox"):
             service.apply_verified(self.updates, result)
 
     def test_analysis_without_prompt_can_review_large_sources(self):

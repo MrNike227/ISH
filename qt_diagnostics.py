@@ -16,6 +16,7 @@ from offline import local_url
 from qt_inference import loaded_models
 from qt_session import Problems
 from resource_governor import gpu_load
+from startup_probe import startup_hint
 
 
 def metrics(tasks):
@@ -239,6 +240,10 @@ class DiagnosticsPage(QWidget):
             label.setWordWrap(True)
             layout.addWidget(label)
         self.hint.setProperty("role", "muted")
+        self.startup = QLabel()
+        self.startup.setWordWrap(True)
+        self.startup.setVisible(False)
+        layout.addWidget(self.startup)
         self.table = QTableView()
         self.table.setMinimumHeight(84)
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
@@ -264,6 +269,9 @@ class DiagnosticsPage(QWidget):
         super().showEvent(event)
         self.model.refresh()
         self.refresh()
+        if not self.app.smoke:
+            self.startup.setText(startup_hint())
+            self.startup.setVisible(bool(self.startup.text()))
         self.timer.start()
 
     def hideEvent(self, event):

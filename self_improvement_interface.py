@@ -20,6 +20,7 @@ from background_developer import (
     run_background_development,
 )
 from code_edits import EditResponseError
+from development_context import DevelopmentText, fragment
 from development_roles import MODEL_ROLES, role_model, role_prompt
 from github_pr import (
     create_draft_pull_request,
@@ -189,6 +190,7 @@ class SelfImprovementInterfaceMixin:
             "api_key": self.api_key,
             "ollama_url": self.config.get("ollama_url", ""),
             "ollama_model": role_local_name(self.config, messages),
+            "development_context_limit": self.config.get("development_context_limit", 12288),
             "ollama_profile": active_profile(self.config),
             "ollama_usage": lambda label: self.events.put(("ollama_usage", label)),
             "temperature": min(0.35, 0.15 + max(0, int(generation_attempt)) * 0.10),
@@ -543,6 +545,11 @@ class SelfImprovementInterfaceMixin:
             f"КОНТЕКСТ СВЯЗАННЫХ МОДУЛЕЙ:\n{dependency_context}\n\n"
             f"ИСХОДНИК ВЫБРАННОГО МОДУЛЯ:\n{model_context}"
         )
+        def compact_analysis(limit):
+            body = model_context if limit is None else fragment(source, review_prompt, limit)
+            return f"Файл: {relative}\nИСХОДНИК ВЫБРАННОГО МОДУЛЯ:\n{body}"
+
+        user = DevelopmentText(user, compact_analysis)
         try:
             chat_ideas = load_chat_improvement_ideas(self._updates_directory())
         except Exception:
