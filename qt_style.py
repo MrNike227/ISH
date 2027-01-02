@@ -100,6 +100,8 @@ def apply_style(app, config):
         QCheckBox::indicator:unchecked {{ border: 1px solid {quiet}; border-radius: 3px; background: {field}; }}
         QCheckBox::indicator:unchecked:hover {{ border-color: {accent}; }}
         QCheckBox::indicator {{ width: 15px; height: 15px; }}
+        QTableView#diskFiles::indicator:unchecked {{ border: 1px solid {quiet}; border-radius: 3px; background: {field}; }}
+        QTabBar#diskTabs QToolButton {{ padding: 0px; }}
         QComboBox {{ combobox-popup: 0; }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QTextEdit, QPlainTextEdit,
         QAbstractItemView {{ background: {field}; border: 1px solid {edge}; border-radius: 6px; padding: 5px; }}

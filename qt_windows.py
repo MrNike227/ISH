@@ -99,6 +99,9 @@ class WindowsPage(QWidget):
             ("Изображения", "изображения"), ("Музыка", "музыка"), ("Видео", "видео"),
             ("Домашняя папка", "домой"),
         ))
+        disk = QPushButton("Анализ и очистка системного диска")
+        disk.clicked.connect(lambda: self.host.show_page("disk"))
+        left.addWidget(disk)
         left.addStretch()
         mic = QVBoxLayout(microphone)
         help_text = QLabel("Микрофон включается по кнопке. Для распознавания запись отправляется "
