@@ -1,4 +1,4 @@
-name: Build Windows release — verified 4.4.4 onedir
+name: Build Windows release — verified 4.4.5 onedir
 
 on:
   push:
@@ -41,6 +41,13 @@ jobs:
           python -m pip install --upgrade -r requirements.txt
           python -c "import cryptography, cffi, _cffi_backend; from cryptography.exceptions import InvalidTag; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; from cryptography.hazmat.primitives.kdf.scrypt import Scrypt; print('cryptography preflight OK:', cryptography.__version__)"
 
+      # Isolate native file-handle checks before the OCR download and GUI suite.
+      - name: Verify Windows file locks, identity and copy publication
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -X faulthandler -m unittest discover -s tests -p "test_disk_*.py" -v
+
       - name: Prepare offline Cyrillic OCR model
         shell: pwsh
         run: python prepare_ocr_models.py --output-dir build_runtime/ocr_models
@@ -49,7 +56,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         shell: pwsh
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: python -X faulthandler -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Build standalone onedir application
         shell: cmd
@@ -77,7 +84,7 @@ jobs:
           }
 
           $workspace = 'dist/ISH/_internal/source_project'
-          $sources = Get-Item -Path 'qt_*.py', 'workshop_service.py', 'tests/test_qt_*.py', 'licenses/LGPL-3.0.txt',
+          $sources = Get-Item -Path 'qt_*.py', 'disk_*.py', 'tests/test_disk_*.py', 'workshop_service.py', 'tests/test_qt_*.py', 'licenses/LGPL-3.0.txt',
             'agent_workflow.py', 'evaluation_center.py', 'development_context.py', 'startup_probe.py',
             'project_memory.py', 'history_search.py', 'PLAN_4.*_RU.md', 'tests/test_development_context.py'
           foreach ($source in $sources) {
@@ -132,7 +139,7 @@ jobs:
 
       - name: Verify package manifest and all file hashes
         shell: pwsh
-        run: python -c "from updater_helper import validate_app_directory; print('Validated package:', validate_app_directory('dist/ISH', '4.4.4')['version'])"
+        run: python -c "from updater_helper import validate_app_directory; print('Validated package:', validate_app_directory('dist/ISH', '4.4.5')['version'])"
 
       - name: Verify onedir EXE starts without Python on PATH
         shell: pwsh
@@ -193,13 +200,13 @@ jobs:
           if (-not (Test-Path 'dist/ISH.zip')) { throw 'Onedir ZIP package was not created.' }
           if (-not (Test-Path 'dist/ISH.zip.sha256')) { throw 'ZIP SHA-256 sidecar was not created.' }
           $manifest = Get-Content 'dist/ISH/build_manifest.json' -Raw | ConvertFrom-Json
-          if ($manifest.version -ne '4.4.4') { throw "Unexpected package version: $($manifest.version)" }
+          if ($manifest.version -ne '4.4.5') { throw "Unexpected package version: $($manifest.version)" }
           if (@($manifest.files).Count -lt 100) { throw 'Onedir manifest unexpectedly contains too few runtime files.' }
 
       - name: Upload onedir package artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ISH-4.4.4-onedir
+          name: ISH-4.4.5-onedir
           path: |
             dist/ISH.zip
             dist/ISH.zip.sha256
@@ -207,11 +214,11 @@ jobs:
           retention-days: 14
 
       - name: Create release or replace assets
-        if: github.ref == 'refs/tags/v4.4.4' || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.4.4]'))
+        if: github.ref == 'refs/tags/v4.4.5' || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.4.5]'))
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.4.4' }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v4.4.5' }}
         run: |
           $tag = $env:RELEASE_TAG
           gh release view "$tag" --repo "$env:GITHUB_REPOSITORY" *> $null
@@ -223,8 +230,8 @@ jobs:
             gh release create "$tag" 'dist/ISH.zip' 'dist/ISH.zip.sha256' --title "ISH $tag" --generate-notes --repo "$env:GITHUB_REPOSITORY"
           }
 
-      - name: Update v4.4.4 tag to validated root source
-        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.4.4]')
+      - name: Update v4.4.5 tag to validated root source
+        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[refresh-v4.4.5]')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -232,5 +239,5 @@ jobs:
           gh auth setup-git
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag --force --annotate --message "ISH 4.4.4 — onedir Windows 10 package" v4.4.4 $env:GITHUB_SHA
-          git push --force origin refs/tags/v4.4.4
+          git tag --force --annotate --message "ISH 4.4.5 — onedir Windows 10 package" v4.4.5 $env:GITHUB_SHA
+          git push --force origin refs/tags/v4.4.5

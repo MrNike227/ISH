@@ -28,10 +28,12 @@ from app_configuration import (
 from app_helpers import atomic_json_save, resource_path
 from app_startup import _handle_update_confirmation_args, _write_startup_checkpoint
 from conversation_store import Store, now_iso
+from disk_inventory import system_drive
 from plugin_manager import PluginManager
 from qt_backup import BackupController, CLOUD_PREFERENCES, finish_restore
 from qt_chat import ChatPage, preview
 from qt_diagnostics import DiagnosticsPage, resource_text
+from qt_disk import DiskPage
 from qt_drafts import DraftStore
 from qt_evaluation import EvaluationPage
 from qt_health import ProblemLog, StartupGuard, Watchdog
@@ -81,6 +83,7 @@ PAGES = {
     "settings": ("Настройки", SettingsPage),
     "diagnostics": ("Диагностика", DiagnosticsPage),
     "evaluation": ("Оценка ИШ", EvaluationPage),
+    "disk": (f"Диск {system_drive()}", DiskPage),
 }
 
 
@@ -170,7 +173,7 @@ class MainWindow(QMainWindow):
         row.addSpacing(12)
         self.nav = {}
         for key, (title, _) in PAGES.items():
-            if key in ("diagnostics", "evaluation"):
+            if key in ("diagnostics", "evaluation", "disk"):
                 continue
             button = QPushButton(title)
             button.setCheckable(True)
@@ -188,6 +191,7 @@ class MainWindow(QMainWindow):
         more.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(more)
         for key, title in (("diagnostics", "Производительность"), ("evaluation", "Оценка ИШ"),
+                           ("disk", f"Очистка диска {system_drive()}"),
                            ("plugins", "Центр плагинов"),
                            ("discord", "Discord-бот")):
             menu.addAction(title, lambda checked=False, name=key: self.show_page(name))
@@ -335,6 +339,10 @@ class MainWindow(QMainWindow):
             self.close()
 
     def can_close(self):
+        if "disk" in self.pages and self.disk.writing:
+            self.disk.request_stop()
+            self.notify("Останавливаю операции с файлами. Дождитесь окончания и закройте ИШ ещё раз.")
+            return False
         if "settings" in self.pages and self.settings.stop is not None:
             self.settings.cancel_pending()
             self.notify("Завершается операция с моделями. Дождись её окончания.")
@@ -377,6 +385,8 @@ class MainWindow(QMainWindow):
             self.memory.shutdown()
         if "evaluation" in self.pages:
             self.evaluation.shutdown()
+        if "disk" in self.pages:
+            self.disk.shutdown()
         self.backups.shutdown()
         for page in (self.chat, self.workshop, self.workspace, self.windows, self.research):
             page.shutdown()
@@ -400,6 +410,8 @@ def _smoke(app, window):
             for button in page.findChildren(QPushButton)
         ):
             raise RuntimeError("В настройках Qt недоступна папка моделей Ollama.")
+        if name == "disk" and (page.running or page.scan.isEnabled() or page.inventory is not None):
+            raise RuntimeError("В автономной проверке должны быть отключены операции с диском.")
         if name == "diagnostics":
             page.tabs.setCurrentWidget(page.inference)
             app.processEvents()
