@@ -41,6 +41,13 @@ jobs:
           python -m pip install --upgrade -r requirements.txt
           python -c "import cryptography, cffi, _cffi_backend; from cryptography.exceptions import InvalidTag; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; from cryptography.hazmat.primitives.kdf.scrypt import Scrypt; print('cryptography preflight OK:', cryptography.__version__)"
 
+      # Isolate native file-handle checks before the OCR download and GUI suite.
+      - name: Verify Windows file locks, identity and copy publication
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -X faulthandler -m unittest discover -s tests -p "test_disk_*.py" -v
+
       - name: Prepare offline Cyrillic OCR model
         shell: pwsh
         run: python prepare_ocr_models.py --output-dir build_runtime/ocr_models
@@ -49,7 +56,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         shell: pwsh
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: python -X faulthandler -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Build standalone onedir application
         shell: cmd
